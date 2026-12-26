@@ -1,0 +1,33 @@
+Clipboard: open a history with 5,000 copies	5168.10	us
+Clipboard: check 4 MB for damage	1131.80	us
+Tasks: read every running program	3741.60	us
+Launcher: filter 600 apps, five letters typed	289.60	us
+Launcher: read the installed apps	189273.30	us
+Launcher: show the apps saved from last time	69.60	us
+Launcher: ask the Windows index for files	77194.00	us
+Settings: search, six letters typed	511.80	us
+Files: compare 100,000 names with a search	3421.50	us
+Files: search 2,000 folders with 60,000 files	81727.00	us
+Files: sort 20,000 items by name	2274.60	us
+Files: group 20,000 items by date	2886.30	us
+Files: filter 20,000 items while typing	894.70	us
+Files: read a folder with 20,000 files	11526.10	us
+Files: measure 2,000 folders with 60,000 files	30648.90	us
+Clipboard: search 5,000 copies, four letters typed	2514.80	us
+Images: open a 24 MP photo	20837.30	us
+Images: thumbnail of a 24 MP photo	5698.50	us
+Bar and launcher: draw one frame	250.00	us
+Files: draw one frame	720.00	us
+Settings: draw one frame	880.00	us
+Tasks: draw one frame	920.00	us
+Clipboard: draw one frame	370.00	us
+Files: open the window	74343.70	us
+Files: memory after opening	64708.00	kb
+Settings: open the window	65688.80	us
+Settings: memory after opening	51508.00	kb
+Images: open the window	60386.40	us
+Images: memory after opening	59892.00	kb
+Tasks: open the window	57596.40	us
+Tasks: memory after opening	65428.00	kb
+Notes: open the window	41003.90	us
+Notes: memory after opening	2800.00	kb

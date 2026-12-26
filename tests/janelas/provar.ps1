@@ -3,7 +3,7 @@
 if (-not $env:GITHUB_ACTIONS) { throw 'Only for a disposable machine.' }
 $ErrorActionPreference = 'Stop'
 $raiz = Resolve-Path "$PSScriptRoot/../.."
-$bin = "$raiz/target/debug"; $fotos = "$raiz/target/telas"; New-Item -ItemType Directory -Force $fotos | Out-Null
+$bin = "$raiz/target/release"; $fotos = "$raiz/target/telas"; New-Item -ItemType Directory -Force $fotos | Out-Null
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
@@ -48,20 +48,21 @@ function Foto($n) {
   $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$fotos/$n.png"); $g.Dispose(); $b.Dispose()
 }
 function Onde($t) { $r = [W]::Livre(); Diz "       $t`: free $($r.L),$($r.T) to $($r.D),$($r.B); taskbar found: $([W]::Quem([W]::FindWindowW('Shell_TrayWnd', $null))); in front: $([W]::Quem([W]::GetForegroundWindow()))" }
-# Sem um terminal novo para cada programa: a compilação de teste escreve no desta prova.
-function Abre($p, $a) { if ($a) { Start-Process -NoNewWindow "$bin/$p.exe" $a } else { Start-Process -NoNewWindow "$bin/$p.exe" } }
+function Abre($p, $a) { if ($a) { $x = Start-Process -PassThru "$bin/$p.exe" $a } else { $x = Start-Process -PassThru "$bin/$p.exe" }; Start-Sleep 2; if ($x.HasExited) { Diz ('       {0} left: 0x{1:X8}' -f $p, $x.ExitCode) } }
 function Tecla([byte[]]$k) { foreach ($x in $k) { [W]::keybd_event($x, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }; [array]::Reverse($k); foreach ($x in $k) { [W]::keybd_event($x, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 } }
 function Clique($x, $y) { [void][W]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300; [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
 function Nossas { [W]::Janelas() | ForEach-Object { $p = $_.Split('|'); [pscustomobject]@{ H = [IntPtr][long]$p[0]; Classe = $p[1]; Titulo = $p[2]; X = [int]$p[3]; Y = [int]$p[4]; L = [int]$p[5]; A = [int]$p[6] } } }
 $apps = { Nossas | Where-Object { $_.Classe -in 'WinshellArquivos', 'WinshellTarefas', 'WinshellAjustes', 'WinshellImagens', 'Notepad', 'MSPaintApp', 'WordPadClass' } }
-$chave = 'HKCU:\Software\winshell\Teste\Rolagem'
+$chave = 'HKCU:\Software\winshell\Rolagem'
 function Jeito($m) {
-  New-Item -Force $chave | Out-Null; Set-ItemProperty $chave Modo $m -Type DWord
+  if (-not (Test-Path $chave)) { New-Item -Force $chave | Out-Null }; Set-ItemProperty $chave Modo $m -Type DWord
   [void][W]::PostMessageW([IntPtr]0xffff, [W]::RegisterWindowMessageW('winshell.rolagem'), 0, 0); Start-Sleep 2
 }
 function Cobre($l) { $n = 0; for ($i = 0; $i -lt $l.Count; $i++) { for ($j = $i + 1; $j -lt $l.Count; $j++) { $a = $l[$i]; $b = $l[$j]; if ([Math]::Min($a.X + $a.L, $b.X + $b.L) - [Math]::Max($a.X, $b.X) -gt 2 -and [Math]::Min($a.Y + $a.A, $b.Y + $b.A) - [Math]::Max($a.Y, $b.Y) -gt 2) { $n++ } } }; $n }
 function Mostra($l) { $l | ForEach-Object { Diz "       $($_.Classe) $($_.X),$($_.Y) $($_.L)x$($_.A)" } }
 
+# As janelas têm tamanho mínimo: em 1024 de largura elas não caberiam lado a lado.
+try { Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 3 } catch { Diz "resolution: $_" }
 $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; Diz "screen $($tela.Width)x$($tela.Height)"
 # As telas de boas-vindas da máquina não são assunto nosso.
 Get-Process ServerManager, SystemPropertiesAdvanced -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -133,7 +134,7 @@ $l = @(& $apps); Mostra $l; Foto '6-soltas'
 $livre = [W]::Livre(); Confere 'floating: the Dock is gone, with its space' (-not (Nossas | Where-Object Classe -eq 'WinshellDoca') -and $livre.B -ge $tela.Height - 4)
 $volta = 0; foreach ($s in $soltas) { $a = $l | Where-Object H -eq $s.H; if ($a -and [Math]::Abs($a.X - $s.X) -le 4 -and [Math]::Abs($a.Y - $s.Y) -le 4 -and [Math]::Abs($a.L - $s.L) -le 4) { $volta++ } }
 Confere "floating: the windows went back to where they were ($volta of $($soltas.Count))" ($volta -eq $soltas.Count)
-foreach ($m in 1, 2, 3, 2, 0, 3, 1) { New-Item -Force $chave | Out-Null; Set-ItemProperty $chave Modo $m -Type DWord; [void][W]::PostMessageW([IntPtr]0xffff, [W]::RegisterWindowMessageW('winshell.rolagem'), 0, 0); Start-Sleep -Milliseconds 250 }
+foreach ($m in 1, 2, 3, 2, 0, 3, 1) { Set-ItemProperty $chave Modo $m -Type DWord; [void][W]::PostMessageW([IntPtr]0xffff, [W]::RegisterWindowMessageW('winshell.rolagem'), 0, 0); Start-Sleep -Milliseconds 250 }
 Start-Sleep 2; Confere 'still running after switching quickly' ([bool](Get-Process winshell -ErrorAction SilentlyContinue)); Foto '7-depressa'
 & "$bin/winshell.exe" --sair; Start-Sleep 4; Foto '8-saiu'
 Confere 'quitting brings the Windows taskbar back' ([bool](Nossas | Where-Object Classe -eq 'Shell_TrayWnd'))

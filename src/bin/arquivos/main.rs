@@ -42,9 +42,7 @@ use std::process::ExitCode;
 use windows::{
     core::*,
     Win32::{
-        Foundation::*,
-        Security::*,
-        System::{Ole::*, Threading::*},
+        System::Ole::*,
         UI::WindowsAndMessaging::*,
     },
 };
@@ -173,28 +171,14 @@ impl Arquivos {
 /// Um explorador elevado passaria os poderes de administrador para tudo que você abrisse a partir dele.
 /// Se alguém o abriu assim, ele se abre de novo como você, pelo Explorer do Windows, e este sai.
 fn reabrir_sem_administrador(pedido: &str) -> bool {
-    fn elevado() -> bool {
-        // SAFETY: a leitura cabe em `e`, com o tamanho informado, e o identificador é fechado em seguida.
-        unsafe {
-            let mut t = HANDLE::default();
-            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).is_err() {
-                return false;
-            }
-            let (mut e, mut n) = (TOKEN_ELEVATION::default(), 0);
-            let ok = GetTokenInformation(t, TokenElevation, Some(&mut e as *mut _ as _), size_of::<TOKEN_ELEVATION>() as u32, &mut n).is_ok();
-            let _ = CloseHandle(t);
-            ok && e.TokenIsElevated != 0
-        }
-    }
-    if !elevado() {
+    if !tela::elevado_a_toa() {
         return false;
     }
-    let Ok(exe) = std::env::current_exe() else { return false };
     // O Explorer não repassa argumentos: o destino fica guardado por alguns segundos.
     if let Some(p) = Preferencias::abrir("Arquivos") {
         p.gravar_texto("Pendente", &format!("{}|{pedido}", itens::agora() / itens::SEGUNDO));
     }
-    std::process::Command::new("explorer.exe").arg(exe).spawn().is_ok()
+    tela::reabrir_sem_administrador()
 }
 fn pendente() -> Option<String> {
     let p = Preferencias::abrir("Arquivos")?;

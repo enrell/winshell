@@ -117,7 +117,11 @@ fn elevado(processo: HANDLE) -> Option<bool> { unsafe {
 /// O Windows eleva o `taskmgr` sozinho, e o substituto herdaria isso. Aqui a janela volta para a conta comum, pedindo ao Explorador que a abra.
 /// Sem Explorador, ou com ele elevado, segue como está: o gerenciador precisa abrir mesmo com a área de trabalho quebrada.
 pub fn reabrir_sem_administrador() -> bool { unsafe {
-    if elevado(GetCurrentProcess()) != Some(true) { return false; } let mut pid = 0; GetWindowThreadProcessId(GetShellWindow(), Some(&mut pid)); if pid == 0 { return false; }
-    let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false }; let e = elevado(p); let _ = CloseHandle(p); if e != Some(false) { return false; }
+    if !elevado_a_toa() { return false; }
     let mut b = [0u16; 260]; let n = GetWindowsDirectoryW(Some(&mut b)) as usize; let Ok(eu) = std::env::current_exe() else { return false }; std::process::Command::new(format!(r"{}\explorer.exe", String::from_utf16_lossy(&b[..n]))).arg(eu).spawn().is_ok()
+} }
+/// Este programa está como administrador e o Explorador não. Com os dois elevados (UAC desligado, conta Administrador) reabrir daria no mesmo, sem fim.
+pub fn elevado_a_toa() -> bool { unsafe {
+    if elevado(GetCurrentProcess()) != Some(true) { return false; } let mut pid = 0; GetWindowThreadProcessId(GetShellWindow(), Some(&mut pid)); if pid == 0 { return false; }
+    let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false }; let e = elevado(p); let _ = CloseHandle(p); e == Some(false)
 } }

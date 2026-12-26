@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-      - run: cargo build --locked --bins
+      - run: cargo build --release --locked --bins
       - run: pwsh -NoProfile -File tests/janelas/provar.ps1
       - uses: actions/upload-artifact@v4
         if: always()

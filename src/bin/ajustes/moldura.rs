@@ -243,7 +243,7 @@ impl Ajustes {
     }
     fn paginas(&mut self, q: &mut Quadro, r: Ret) {
         let t = q.t;
-        let a = (r.a / Pagina::TODAS.len() as f32).clamp(38.0, 66.0);
+        let a = (r.a / Pagina::TODAS.len() as f32).clamp(30.0, 66.0);
         let atual = self.pagina as usize as f32;
         let y = q.mola(id("aba y"), atual, FIRME);
         q.d.ret(ret(r.x, r.y + y * a, r.l, a), BRANCO);
