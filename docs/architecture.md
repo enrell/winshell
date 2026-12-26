@@ -22,7 +22,9 @@ The executables have Portuguese names, as does the code: `arquivos` files, `ajus
 - **The tray is relayed.** Our `Shell_TrayWnd` receives the icons and forwards everything to Explorer, so nothing is lost on exit.
 - **One keyboard hook.** There's no other documented way to replace the Windows key menu. It only reacts to that key, its combinations and the paste ones, stores nothing and doesn't enter other programs.
 - **Clipboard history is its own program.** It keeps running when the bar restarts, and its memory is closed to other programs without administrator rights.
-- **Tiling is math, then movement.** `motor/rolar.rs` computes the layout without touching a window; `motor/mover.rs` moves them. When turned off, each window returns to where it was.
+- **Arranging windows is math, then movement.** `motor/rolar.rs` (scrolling) and `motor/ladrilho.rs` (tiling) implement `Arranjo` and compute the layout without touching a window; `motor/mover.rs` moves them. When turned off, each window returns to where it was. The layout in use lives in `src/rolagem.rs`; changing it broadcasts a message, so the bar and every open program switch at once.
+- **A theme changes colors in one place.** Code asks for winshell's own colors, and `src/ui/temas.rs` swaps them as they reach the screen. A color that isn't ours, such as one in a photo, passes untouched.
+- **Rarely used Windows libraries load on first use.** `build.rs` lists them. Programs open faster, and they open where a library doesn't exist, as in Windows N and Windows Server. Call them only after `sistema::tem`.
 - **Windows draw on the GPU, the bar on the CPU.** The video driver costs 40 to 60 MB per process. That's fine for a window that opens and closes, not for a bar that stays all day.
 - **One dependency.** `windows`, from Microsoft. `unsafe` is confined, and each file that uses it says why at the top.
 

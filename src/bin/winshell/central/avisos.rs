@@ -335,6 +335,7 @@ impl Central {
                     CONFERIR => self.conferir_icones(),
                     COPIAS => self.cuidar_copias(),
                     RESERVA => self.conferir_reserva(),
+                    DEVOLVER => self.conferir_devolvidas(),
                     LIMPAR => {
                         if self.com(|e| e.bandeja.limpar()) == Some(true) {
                             self.redesenhar();

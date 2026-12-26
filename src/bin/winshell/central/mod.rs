@@ -72,6 +72,8 @@ const RESERVA: usize = 10;
 /// O histórico de cópias saiu: é hora de reabri-lo?
 const COPIAS: usize = 11;
 const RECOLHER_DOCA: usize = 12;
+/// O Windows tirou do lugar as janelas que acabamos de devolver?
+const DEVOLVER: usize = 13;
 /// Quantas vezes insistir quando a do Explorer não sai da frente.
 const INSISTIR: u8 = 20;
 
@@ -121,6 +123,8 @@ pub struct Central {
     pedido: Cell<Option<Instant>>,
     tentativas: Cell<u8>,
     rolar: RefCell<Option<rolagem::Faixa>>,
+    /// As que saíram da arrumação: a janela, o lugar de antes e o que ela ocupava arrumada.
+    devolvidas: RefCell<Vec<rolagem::Devolvida>>,
     /// Quantas vezes seguidas o histórico de cópias precisou ser aberto.
     copias_caiu: Cell<u8>,
     shell: u32,
@@ -228,6 +232,7 @@ impl Central {
             pedido: Cell::new(None),
             tentativas: Cell::new(0),
             rolar: RefCell::default(),
+            devolvidas: RefCell::default(),
             copias_caiu: Cell::new(0),
             shell: m(w!("SHELLHOOK")),
             renasceu: m(w!("TaskbarCreated")),

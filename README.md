@@ -1,13 +1,14 @@
 # winshell
 
-**A colorful desktop shell for Windows 11, written in Rust.** A bar, a launcher, scrollable tiling, a file manager, settings, clipboard history, a task manager and more, all sharing one look.
+**A colorful desktop shell for Windows 11, written in Rust.** A bar, a launcher, three ways to arrange windows, 16 themes, a file manager, settings, clipboard history, a task manager and more, all sharing one look.
 
 *[Leia em português](README.pt-BR.md)*
 
 ![The bar and the launcher](docs/images/launcher.png)
 
 - **Flat, high contrast, with motion.** Solid colors, vector shapes, springs. Glass is optional.
-- **Scrollable tiling.** Windows sit in columns on a strip that scrolls sideways, as in [niri](https://github.com/YaLTeR/niri). Opening one never shrinks the others.
+- **Your way of using windows.** Scrolling like niri, tiling like Hyprland, a Dock and menu bar like macOS, or floating like Windows. Switch any time, without closing anything.
+- **16 themes.** Catppuccin, Tokyo Night, Gruvbox, Nord, Dracula, Rosé Pine and more. One click changes every program at once.
 - **Light.** Native code, one dependency (Microsoft's own [`windows`](https://crates.io/crates/windows) crate), no web view. Idle, the bar uses 0% CPU.
 - **Private.** No telemetry, no account, no automatic updates.
 - **Reversible.** Windows stays underneath. Uninstalling puts back every setting it changed.
@@ -33,10 +34,26 @@ To change your choices or remove it, go to Windows Settings, **Apps**, **Install
 | `Win` `I` | Settings |
 | `Win` `V` | What you copied |
 | `Win` `A` / `Win` `N` | Quick settings / notifications |
+| `Win` `Tab` | See every open window at once |
 | `Win` `W` | Close the window in use |
-| `Win` `O` | Turn scrollable tiling on or off |
+| `Win` `O` | Let the windows float, or go back |
 
-With tiling on:
+Every shortcut can be changed in Settings, **Shortcuts**.
+
+## Ways to use windows
+
+Choose in Settings, **Window layout**, or right-click the bar. The change is immediate, and floating puts each window back where it was.
+
+![The four layouts](docs/images/layouts.png)
+
+- **Scrolling** (the default). Windows sit in columns on a strip that scrolls sideways, as in [niri](https://github.com/YaLTeR/niri). Opening one never shrinks the others.
+- **Tiling.** The whole screen is split between the open windows, as in [Hyprland](https://hypr.land). A new window takes half the space of the one in use. Drag a window onto another to swap them, or drag an edge to resize.
+- **macOS.** Floating windows, a menu bar on top and a Dock with magnification, running dots and the Recycle Bin. winshell's own windows get the three round buttons on the left. `Win` `Tab` spreads every window over the screen.
+- **Floating.** The way Windows does it.
+
+![macOS layout with every window in view](docs/images/macos.png)
+
+Shortcuts for scrolling and tiling:
 
 | Keys | What they do |
 |---|---|
@@ -44,12 +61,34 @@ With tiling on:
 | `Win` `Shift` arrows | Move the window |
 | `Win` `Ctrl` arrows | Resize it, down to the smallest size the program accepts |
 | `Win` `Ctrl` `R` | Cycle through preset widths |
-| `Win` `Page Up` / `Page Down`, or `1` to `9` | Go to another workspace; with `Shift`, take the column along |
-| `Win` `F` / `Win` `C` | Fill the screen / center |
-| `Win` `J` | Stack on the left column, or leave the stack |
-| `Win` `S` | Release from the strip, or put back |
+| `Win` `Page Up` / `Page Down`, or `1` to `9` | Go to another workspace; with `Shift`, take the window along |
+| `Win` `F` | Fill the screen |
+| `Win` `C` | Scrolling: center. Tiling: make the split even |
+| `Win` `J` | Scrolling: stack on the left column, or leave it. Tiling: turn the split |
+| `Win` `S` | Let one window float, or put it back |
 
-Every shortcut can be changed in Settings, **Shortcuts**.
+## Themes
+
+winshell, Catppuccin Mocha and Macchiato, Tokyo Night, Gruvbox, Nord, Dracula, Rosé Pine, Everforest, Kanagawa, Synthwave '84, One Dark, Ayu Dark, Solarized Dark, Monokai and Matte Black. In Settings, **Appearance**.
+
+![Tokyo Night, Gruvbox, Nord and Dracula](docs/images/themes.png)
+
+## Speed
+
+On the author's PC, compared with 0.1.0. The [full table and how to run the suite](docs/benchmarks/README.md).
+
+| | 0.1.0 | 0.2.0 |
+|---|---:|---:|
+| Files: search 60,000 files in 2,000 folders | 275.7 ms | 81.7 ms |
+| Files: read a folder with 20,000 files | 21.3 ms | 11.5 ms |
+| Files: filter 20,000 items while typing | 4.7 ms | 895 µs |
+| Clipboard: open a history of 5,000 copies | 16.9 ms | 5.2 ms |
+| Settings: search | 2.0 ms | 512 µs |
+| Launcher: find files in the Windows index | 97.1 ms | 77.2 ms |
+| Open Files | 99.7 ms | 74.3 ms |
+| Open Settings | 82.9 ms | 65.7 ms |
+| Open Tasks | 73.3 ms | 57.6 ms |
+| Open Images | 73.5 ms | 60.4 ms |
 
 ## What's inside
 
@@ -62,7 +101,7 @@ Picks a view for what's in the folder: details, by date, photos, album or drives
 ![Files](docs/images/files.png)
 
 ### Settings
-Look, bar, tiling, sound, display, network, startup, system, default apps and shortcuts. What Windows doesn't let other programs change opens the right Windows page.
+Theme, bar, window layout, sound, display, network, startup, system, default apps and shortcuts. What Windows doesn't let other programs change opens the right Windows page.
 
 ![Settings](docs/images/settings.png)
 
@@ -83,8 +122,9 @@ Text, links, colors and images, encrypted on disk with a key only your account o
 
 ## Good to know
 
-- This is an early release. It runs every day on its author's PC, on one monitor. Only the main monitor gets the bar and tiling.
+- This is an early release. It runs every day on its author's PC, on one monitor. Only the main monitor gets the bar, the Dock and arranged windows.
 - Explorer still runs, hidden, taking care of the desktop, notifications and startup programs. If winshell ever crashes, the Windows bar comes back by itself.
+- The macOS layout can't move other programs' menus to the top bar, change their buttons, or group windows like Stage Manager.
 - The *Open file* dialog in other programs belongs to Windows and can't be replaced.
 - winshell itself never runs as administrator. Two tiny helpers do, only when needed: one moves administrator windows, the other reads temperatures. [Why, and what they can't do](docs/architecture.md#administrator).
 - Processor temperature needs an Intel CPU and the [PawnIO](https://pawnio.eu) driver, which you install separately, or MSI Afterburner open.

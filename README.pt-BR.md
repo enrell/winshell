@@ -1,13 +1,14 @@
 # winshell
 
-**Um shell colorido para o Windows 11, feito em Rust.** Barra, lançador, janelas roláveis, explorador de arquivos, ajustes, histórico de cópias, gerenciador de tarefas e mais, todos com a mesma cara.
+**Um shell colorido para o Windows 11, feito em Rust.** Barra, lançador, três jeitos de arrumar as janelas, 16 temas, explorador de arquivos, ajustes, histórico de cópias, gerenciador de tarefas e mais, todos com a mesma cara.
 
 *[Read in English](README.md)*
 
 ![A barra e o lançador](docs/images/launcher.png)
 
 - **Cores chapadas, alto contraste e movimento.** Formas vetoriais e molas. O vidro é opcional.
-- **Janelas roláveis.** Elas ficam em colunas, numa faixa que rola para os lados, como no [niri](https://github.com/YaLTeR/niri). Abrir uma nunca encolhe as outras.
+- **As janelas do seu jeito.** Roláveis como no niri, lado a lado como no Hyprland, com Dock e barra de menus como no macOS, ou soltas como no Windows. Troque quando quiser, sem fechar nada.
+- **16 temas.** Catppuccin, Tokyo Night, Gruvbox, Nord, Dracula, Rosé Pine e outros. Um clique muda todos os programas de uma vez.
 - **Leve.** Código nativo, uma dependência (a biblioteca [`windows`](https://crates.io/crates/windows), da própria Microsoft) e nada de navegador embutido. Parada, a barra usa 0% do processador.
 - **Privado.** Sem telemetria, sem conta, sem atualização automática.
 - **Reversível.** O Windows continua por baixo. Ao desinstalar, cada configuração mudada volta ao que era.
@@ -31,10 +32,26 @@ Para mudar as escolhas ou remover: Configurações do Windows, **Aplicativos**, 
 | `Win` `I` | Ajustes |
 | `Win` `V` | O que você copiou |
 | `Win` `A` / `Win` `N` | Painel rápido / avisos |
+| `Win` `Tab` | Ver todas as janelas de uma vez |
 | `Win` `W` | Fecha a janela em uso |
-| `Win` `O` | Liga e desliga as janelas roláveis |
+| `Win` `O` | Soltar as janelas, ou voltar |
 
-Com as janelas roláveis:
+Todas mudam em Ajustes, **Atalhos**.
+
+## Jeitos de usar as janelas
+
+Escolha em Ajustes, **Janelas**, ou com o botão direito na barra. A troca é na hora, e o modo solto devolve cada janela ao lugar em que estava.
+
+![Os quatro jeitos](docs/images/layouts.png)
+
+- **Roláveis** (o padrão). As janelas ficam em colunas, numa faixa que rola para os lados, como no [niri](https://github.com/YaLTeR/niri). Abrir uma nunca encolhe as outras.
+- **Lado a lado.** A tela inteira é dividida entre as janelas abertas, como no [Hyprland](https://hypr.land). A nova fica com metade do espaço da que está em uso. Arraste uma sobre a outra para trocar as duas de lugar, ou puxe uma borda para mudar o tamanho.
+- **macOS.** Janelas soltas, barra de menus em cima e um Dock que amplia, marca o que está aberto e tem a Lixeira. As janelas do winshell ganham os três botões redondos à esquerda. `Win` `Tab` espalha todas as janelas pela tela.
+- **Soltas.** Como o Windows faz.
+
+![Jeito macOS com todas as janelas à vista](docs/images/macos.png)
+
+Atalhos das roláveis e das lado a lado:
 
 | Teclas | O que fazem |
 |---|---|
@@ -42,12 +59,34 @@ Com as janelas roláveis:
 | `Win` `Shift` setas | Levar a janela |
 | `Win` `Ctrl` setas | Mudar o tamanho, até o mínimo que o programa aceita |
 | `Win` `Ctrl` `R` | Passar pelas larguras prontas |
-| `Win` `Page Up` / `Page Down`, ou `1` a `9` | Ir a outra área; com `Shift`, leva a coluna |
-| `Win` `F` / `Win` `C` | Ocupar a tela / pôr no meio |
-| `Win` `J` | Empilhar na coluna da esquerda, ou sair da pilha |
-| `Win` `S` | Soltar da faixa, ou prender |
+| `Win` `Page Up` / `Page Down`, ou `1` a `9` | Ir a outra área; com `Shift`, leva a janela |
+| `Win` `F` | Ocupar a tela |
+| `Win` `C` | Roláveis: pôr no meio. Lado a lado: igualar a divisão |
+| `Win` `J` | Roláveis: empilhar na coluna da esquerda, ou sair. Lado a lado: virar a divisão |
+| `Win` `S` | Soltar uma janela, ou prender |
 
-Todas mudam em Ajustes, **Atalhos**.
+## Temas
+
+winshell, Catppuccin Mocha e Macchiato, Tokyo Night, Gruvbox, Nord, Dracula, Rosé Pine, Everforest, Kanagawa, Synthwave '84, One Dark, Ayu Dark, Solarized Dark, Monokai e Matte Black. Em Ajustes, **Aparência**.
+
+![Tokyo Night, Gruvbox, Nord e Dracula](docs/images/themes.png)
+
+## Velocidade
+
+No PC de quem o fez, em relação à 0.1.0. A [tabela completa e como rodar as medidas](docs/benchmarks/README.md) (em inglês).
+
+| | 0.1.0 | 0.2.0 |
+|---|---:|---:|
+| Arquivos: buscar em 60 mil arquivos de 2 mil pastas | 275,7 ms | 81,7 ms |
+| Arquivos: ler uma pasta com 20 mil arquivos | 21,3 ms | 11,5 ms |
+| Arquivos: filtrar 20 mil itens ao digitar | 4,7 ms | 895 µs |
+| Cópias: abrir um histórico de 5 mil | 16,9 ms | 5,2 ms |
+| Ajustes: buscar | 2,0 ms | 512 µs |
+| Lançador: achar arquivos no índice do Windows | 97,1 ms | 77,2 ms |
+| Abrir o Arquivos | 99,7 ms | 74,3 ms |
+| Abrir o Ajustes | 82,9 ms | 65,7 ms |
+| Abrir o Tarefas | 73,3 ms | 57,6 ms |
+| Abrir o Imagens | 73,5 ms | 60,4 ms |
 
 ## O que vem junto
 
@@ -62,7 +101,8 @@ Todas mudam em Ajustes, **Atalhos**.
 
 ## Bom saber
 
-- É uma das primeiras versões. Roda todo dia no PC de quem o fez, com um monitor. Só o monitor principal ganha a barra e as janelas roláveis.
+- É uma das primeiras versões. Roda todo dia no PC de quem o fez, com um monitor. Só o monitor principal ganha a barra, o Dock e as janelas arrumadas.
+- O jeito macOS não leva os menus dos outros programas para a barra de cima, não muda os botões deles e não agrupa janelas como o Stage Manager.
 - O Explorer continua rodando, escondido, cuidando da área de trabalho e das notificações. Se o winshell cair, a barra do Windows volta sozinha.
 - O winshell nunca roda como administrador. Dois ajudantes pequenos rodam, só quando preciso: um move janelas de administrador e o outro lê temperaturas.
 - A temperatura do processador precisa de um Intel e do driver [PawnIO](https://pawnio.eu), instalado à parte, ou do MSI Afterburner aberto.

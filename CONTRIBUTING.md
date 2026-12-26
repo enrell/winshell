@@ -19,6 +19,8 @@ cargo test --locked
 cargo build --release --locked
 ```
 
+Making something faster? Measure it first and after with the [benchmark suite](docs/benchmarks/README.md). Changes to how windows are arranged can be tried on a throwaway machine with real windows: push to a branch named `telas` in your fork, and `tests/janelas/provar.ps1` runs there and takes pictures.
+
 ## Security
 
 Found a way to misuse one of the administrator helpers, the installer or the clipboard vault? Please don't open a public issue: use **Security**, **Report a vulnerability** on GitHub.

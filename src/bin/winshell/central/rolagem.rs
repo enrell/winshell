@@ -7,7 +7,7 @@ use crate::motor::{
     mover::{self, Impulso, Mover, Pedido},
     arranjo::Arranjo,
     ladrilho::Ladrilho,
-    rolar::Rolar,
+    rolar::{Caixa, Rolar},
 };
 use std::collections::HashSet;
 use winshell::{
@@ -30,6 +30,7 @@ pub struct Faixa {
     /// Mandada sair de maximizada: até ela obedecer, não conta como pedido seu.
     voltando: Option<(isize, Instant)>,
 }
+pub type Devolvida = (isize, WINDOWPLACEMENT, Caixa);
 /// Cada jeito lembra a própria arrumação.
 fn chave_dos_lugares(m: Jeito) -> &'static str {
     if m == Jeito::Lado { "LugaresLado" } else { "Lugares" }
@@ -101,6 +102,7 @@ impl Central {
             self.arrumar();
             return self.contornar();
         }
+        self.devolvidas.borrow_mut().clear();
         let mut r = novo();
         let abertas = self.que_servem(&HashSet::new());
         if let Some(t) = Preferencias::abrir("Rolagem").and_then(|p| p.texto(chave_dos_lugares(cfg.modo))) {
@@ -133,24 +135,43 @@ impl Central {
     }
     /// Tudo volta para onde estava. `guarda` lembra a arrumação para quando o winshell abrir de novo.
     pub(super) fn soltar_faixa(&self, guarda: bool) {
-        let Some(f) = self.rolar.borrow_mut().take() else { return };
+        let Some(mut f) = self.rolar.borrow_mut().take() else { return };
         guardar_lugares(&f, guarda);
+        let arrumadas: HashMap<isize, Caixa> = f.r.arrumar().into_iter().collect();
         // A linha que move acaba antes, para não desfazer o que vem agora.
         drop(f.mover);
         if f.contornada != 0 {
             mover::contornar(f.contornada, None);
         }
+        let mut devolvidas = vec![];
         for h in f.r.todas() {
             if let Some(p) = f.antes.get(&h) {
                 mover::devolver(h, p);
+                devolvidas.extend(arrumadas.get(&h).map(|r| (h, *p, *r)));
             }
         }
+        *self.devolvidas.borrow_mut() = devolvidas;
+        self.em(DEVOLVER, 700);
         ajudante::largar();
         self.vigia.borrow_mut().seguir_mao(false);
         mover::marcar(false);
         if self.com(|e| e.por_areas(None)) == Some(true) {
             self.redesenhar();
         }
+    }
+    /// Quando a área livre muda, como ao esconder o Dock, o Windows devolve algumas janelas ao último lugar que lembra para aquela área: o da
+    /// arrumação. As que voltaram exatamente para lá são postas de novo onde você as tinha deixado; as outras não são tocadas.
+    pub(super) fn conferir_devolvidas(&self) {
+        let perto = |a: Caixa, b: Caixa| [a.x - b.x, a.y - b.y, a.l - b.l, a.a - b.a].into_iter().all(|d| d.abs() <= 3);
+        self.devolvidas.borrow_mut().retain(|(h, antes, arrumada)| {
+            if !mover::existe(*h) {
+                return false;
+            }
+            if !mover::maximizada(*h) && mover::a_mostra(*h) && mover::lugar(*h).is_some_and(|r| perto(r, *arrumada)) {
+                mover::devolver(*h, antes);
+            }
+            true
+        });
     }
     fn que_servem(&self, fora: &HashSet<isize>) -> Vec<isize> {
         let l: Vec<isize> = self.com(|e| e.janelas.iter().map(|j| j.h).collect()).unwrap_or_default();
@@ -287,6 +308,9 @@ impl Central {
         }) == Some(true)
         {
             self.arrumar();
+        }
+        if !self.devolvidas.borrow().is_empty() {
+            self.em(DEVOLVER, 500);
         }
     }
     pub(super) fn faixa_minimo(&self, h: isize, l: i32, a: i32) {

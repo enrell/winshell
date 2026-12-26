@@ -161,9 +161,16 @@ pub fn largar_teclado() {
 }
 
 // Lugar de antes --------------------------------------------------------------------------------------------------------------
+/// O Windows conta estes lugares a partir da área livre, e ela muda com a barra e o Dock. Aqui ficam guardados a partir da tela.
+fn contar_da_tela(p: &mut WINDOWPLACEMENT, sinal: i32) {
+    let l = monitor().1;
+    let r = &mut p.rcNormalPosition;
+    (r.left, r.right, r.top, r.bottom) = (r.left + l.x * sinal, r.right + l.x * sinal, r.top + l.y * sinal, r.bottom + l.y * sinal);
+}
 pub fn guardar(h: isize) -> Option<WINDOWPLACEMENT> {
     let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
     unsafe { GetWindowPlacement(hwnd(h), &mut p) }.ok()?;
+    contar_da_tela(&mut p, 1);
     Some(p)
 }
 pub fn devolver(h: isize, p: &WINDOWPLACEMENT) {
@@ -172,6 +179,7 @@ pub fn devolver(h: isize, p: &WINDOWPLACEMENT) {
         return;
     }
     let mut p = *p;
+    contar_da_tela(&mut p, -1);
     let mini = unsafe { IsIconic(hwnd(h)) }.as_bool();
     p.flags = WPF_ASYNCWINDOWPLACEMENT;
     p.showCmd = if mini {
