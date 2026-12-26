@@ -169,10 +169,10 @@ Foto '9-captura-area'; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Slee
 Mostra (Nossas | Where-Object Classe -like 'WinshellCaptura*')
 $f = Get-ChildItem "$([Environment]::GetFolderPath('MyPictures'))/Screenshots" -Filter *.png -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
 $i = if ($f) { [Drawing.Image]::FromFile($f.FullName) }; Confere "dragging saves that area ($($i.Width) x $($i.Height))" ([Math]::Abs($i.Width - 400) -le 2 -and [Math]::Abs($i.Height - 200) -le 2)
-$d = [System.Windows.Forms.Clipboard]::GetDataObject(); Diz "       clipboard: $(if ($d) { $d.GetFormats() -join ', ' }), thread $([Threading.Thread]::CurrentThread.GetApartmentState())"
-$i = $null; if ($d -and $d.GetDataPresent('PNG')) { $x = $d.GetData('PNG'); if ($x -is [IO.Stream]) { $i = [Drawing.Image]::FromStream($x) } }
-Confere "and copies it ($($i.Width) x $($i.Height))" ([Math]::Abs($i.Width - 400) -le 2 -and [Math]::Abs($i.Height - 200) -le 2)
-Confere 'in the format older programs read, too' ($d -and $d.GetDataPresent('DeviceIndependentBitmap'))
+# Só os formatos: o conteúdo o winshell entrega a quem cola, e este script está em segundo plano.
+$d = [System.Windows.Forms.Clipboard]::GetDataObject()
+Confere 'and copies it, in both formats programs read' ($d -and $d.GetDataPresent('PNG') -and $d.GetDataPresent('DeviceIndependentBitmap'))
+Confere 'a program in the background only sees that there is something, not what' ($null -eq [System.Windows.Forms.Clipboard]::GetImage())
 Tecla 0x5B, 0x10, 0x53; Start-Sleep 3; $c = [bool](Nossas | Where-Object { $_.Classe -like 'WinshellCaptura*' -and $_.L -ge $tela.Width }); Tecla @(0x1B); Start-Sleep 1
 Confere 'Win+Shift+S does the same, and Esc closes it' ($c -and -not (Nossas | Where-Object { $_.Classe -like 'WinshellCaptura*' -and $_.L -ge $tela.Width }))
 
