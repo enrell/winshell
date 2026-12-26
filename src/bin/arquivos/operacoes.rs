@@ -342,6 +342,7 @@ impl Obra {
                 }
                 Volta::Levar { de, para } => {
                     let ordem = |de: &Path, para: &Path| {
+                        let (de, para) = (&*por_extenso(de), &*por_extenso(para));
                         let pasta = para.parent().unwrap_or(Path::new(""));
                         let alvo = Alvo::de(de);
                         // Só mudou de maiúscula para minúscula: o nome "existe", mas é o próprio arquivo.
@@ -535,6 +536,13 @@ enum Verbo {
     Excluir,
     ExcluirDeVez,
     Restaurar,
+}
+/// A pasta sem nomes curtos (`PROGRA~1`): o Windows responde com o nome inteiro, e os dois lados precisam bater.
+fn por_extenso(p: &Path) -> PathBuf {
+    let (Some(pasta), Some(nome)) = (p.parent().filter(|d| d.to_string_lossy().contains('~')), p.file_name()) else { return p.into() };
+    let mut b = vec![0u16; 32768];
+    let n = unsafe { GetLongPathNameW(&largo(pasta), Some(&mut b)) } as usize;
+    if n == 0 || n > b.len() { p.into() } else { PathBuf::from(String::from_utf16_lossy(&b[..n])).join(nome) }
 }
 struct Ordem {
     alvo: Alvo,

@@ -235,6 +235,8 @@ mod testes {
         let mut e = DROPEFFECT_COPY;
         t.DragEnter(&o, MODIFIERKEYS_FLAGS(0), POINTL::default(), &mut e).unwrap();
         assert!(em.load(Relaxed) && e == DROPEFFECT_COPY);
-        t.Drop(&o, MODIFIERKEYS_FLAGS(0), POINTL::default(), &mut e).unwrap(); assert!(!em.load(Relaxed)); assert_eq!(*veio.lock().unwrap(), [f]);
+        t.Drop(&o, MODIFIERKEYS_FLAGS(0), POINTL::default(), &mut e).unwrap(); assert!(!em.load(Relaxed)); // Pelo mesmo arquivo, e não pelo texto: a pasta temporária pode ter nome curto.
+        let inteiro = |p: &std::path::Path| p.canonicalize().unwrap();
+        assert_eq!(veio.lock().unwrap().iter().map(|p| inteiro(p)).collect::<Vec<_>>(), [inteiro(&f)]);
     } }
 }
