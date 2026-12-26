@@ -47,7 +47,9 @@ Escolha em Ajustes, **Janelas**, ou com o botão direito na barra. A troca é na
 - **Roláveis** (o padrão). As janelas ficam em colunas, numa faixa que rola para os lados, como no [niri](https://github.com/YaLTeR/niri). Abrir uma nunca encolhe as outras.
 - **Lado a lado.** A tela inteira é dividida entre as janelas abertas, como no [Hyprland](https://hypr.land). A nova fica com metade do espaço da que está em uso. Arraste uma sobre a outra para trocar as duas de lugar, ou puxe uma borda para mudar o tamanho.
 - **macOS.** Janelas soltas, barra de menus em cima e um Dock que amplia, marca o que está aberto e tem a Lixeira. As janelas do winshell ganham os três botões redondos à esquerda. `Win` `Tab` espalha todas as janelas pela tela.
-- **Soltas.** Como o Windows faz.
+- **Soltas.** Uma por cima da outra, onde você deixar.
+
+Nas roláveis e lado a lado, a janela em uso é a que está embaixo do mouse; dá para desligar. O encaixe do Windows fica desligado enquanto o winshell roda. No jeito macOS e nas soltas, o winshell tem o dele: `Win` e setas, `Win` `Alt` e setas para as metades, ou arrastar a janela até a borda.
 
 ![Quatro janelas lado a lado](docs/images/tiling.png)
 
@@ -58,7 +60,7 @@ Atalhos das roláveis e das lado a lado:
 | Teclas | O que fazem |
 |---|---|
 | `Win` setas | Andar entre janelas; para cima e para baixo, também entre áreas |
-| `Win` `Shift` setas | Levar a janela |
+| `Win` `Shift` setas, `Win` `Alt` setas | Levar a janela |
 | `Win` `Ctrl` setas | Mudar o tamanho, até o mínimo que o programa aceita |
 | `Win` `Ctrl` `R` | Passar pelas larguras prontas |
 | `Win` `Page Up` / `Page Down`, ou `1` a `9` | Ir a outra área; com `Shift`, leva a janela |

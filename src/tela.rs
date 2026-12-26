@@ -21,8 +21,19 @@ pub fn escrever(h: HWND, t: &str) { unsafe { let _ = SetWindowTextW(h, &HSTRING:
 pub fn largo(t: &str) -> Vec<u16> { t.encode_utf16().chain([0]).collect() }
 pub fn perguntar(h: HWND, titulo: &str, t: &str, tipo: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT { unsafe { MessageBoxW(Some(h), &HSTRING::from(t), &HSTRING::from(titulo), tipo) } }
 
+/// Só em compilações de teste: com `WINSHELL_PROVA` apontando para um arquivo, as preferências deste programa ficam nele, e as suas não são lidas
+/// nem mudadas. SAFETY: a chave fica aberta até o programa acabar, porque tudo que ele lê passa a sair dela.
+#[cfg(debug_assertions)]
+unsafe fn preferencias_de_prova() {
+    let Some(a) = std::env::var_os("WINSHELL_PROVA") else { return };
+    let mut k = HKEY::default();
+    let ok = RegLoadAppKeyW(&HSTRING::from(a.as_os_str()), &mut k, KEY_ALL_ACCESS.0, 0, None).is_ok() && RegOverridePredefKey(HKEY_CURRENT_USER, Some(k)).is_ok();
+    assert!(ok, "preferências de prova");
+}
 /// Primeira chamada de cada programa: nenhuma DLL é procurada na pasta do programa nem na pasta atual.
 pub fn iniciar() -> Result<HINSTANCE> { unsafe {
+    #[cfg(debug_assertions)]
+    preferencias_de_prova();
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)?; let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     let _ = InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES });
     // O Windows ainda não documenta menus escuros; sem esta função eles só ficam claros. 1 = seguir o tema do sistema.

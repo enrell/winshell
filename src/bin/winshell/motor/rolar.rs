@@ -59,10 +59,14 @@ pub struct Rolar {
 }
 const PASSOS: [f32; 3] = [1.0 / 3.0, 0.5, 2.0 / 3.0];
 const ALEM: i32 = 60;
+/// Vai junto com o que é guardado, para saber de que versão veio.
+const FORMATO: &str = "2";
 /// Quanto cada toque muda no tamanho, em parte da tela.
 const PASSO: f32 = 0.05;
 /// Só o que a conta precisa para não passar de zero. O menor tamanho de verdade quem diz é cada programa.
 const MIUDA: f32 = 40.0;
+/// Com menos que isto ao lado, a janela nova não aproveita o que sobrou.
+const SOBRA: f32 = 0.25;
 
 impl Rolar {
     pub fn novo(vista: Caixa, tela: i32, vao: f32, largura: f32) -> Rolar {
@@ -97,9 +101,17 @@ impl Rolar {
     }
 
     // Entrar e sair ----------------------------------------------------------------------------------------------------------
-    /// Uma janela nova entra à direita da que está em uso.
+    /// Uma janela nova entra à direita da que está em uso. Com metade da tela por padrão, ela ocupa exatamente o que sobra ao lado dessa: as
+    /// duas aparecem inteiras, mesmo que você tenha mudado o tamanho da primeira.
     pub fn entrar(&mut self, h: isize, cheia: bool) {
-        let largura = self.largura.min(1.0);
+        let mut largura = self.largura.min(1.0);
+        let a = &self.areas[self.ativa];
+        if let Some(c) = a.colunas.get(a.foco).filter(|c| largura == 0.5 && !c.cheia && self.viva(c)) {
+            let sobra = 1.0 - (self.largura_da(c) + self.vao) / (self.vista.l as f32 - self.vao).max(1.0);
+            if (SOBRA..=1.0 - SOBRA).contains(&sobra) {
+                largura = sobra;
+            }
+        }
         let c = Coluna { janelas: vec![h], foco: 0, largura: if largura >= 1.0 { 0.5 } else { largura }, cheia: cheia || largura >= 1.0 };
         let a = &mut self.areas[self.ativa];
         let i = if a.colunas.is_empty() { 0 } else { a.foco + 1 };
@@ -394,7 +406,23 @@ impl Rolar {
     }
     /// O programa não aceitou ficar mais estreito do que isto.
     pub fn minimo(&mut self, h: isize, l: i32) -> bool {
-        self.tem(h) && self.minimos.insert(h, l as f32) != Some(l as f32)
+        let Some((a, c, _)) = self.onde(h) else { return false };
+        if self.minimos.insert(h, l as f32) == Some(l as f32) {
+            return false;
+        }
+        // As duas cabiam na tela e esta pede mais: a vizinha cede o que puder, para nenhuma ficar com um pedaço de fora.
+        let v = (self.vista.l as f32 - self.vao).max(1.0);
+        let pede = (l as f32 + self.vao) / v;
+        let col = &self.areas[a].colunas;
+        if !col[c].cheia && pede > col[c].largura {
+            let par = [c.checked_sub(1), Some(c + 1)].into_iter().flatten().find(|j| {
+                col.get(*j).is_some_and(|o| !o.cheia && self.viva(o) && o.largura + col[c].largura <= 1.001 && o.largura + pede > 1.0 && 1.0 - pede >= SOBRA)
+            });
+            if let Some(j) = par {
+                self.areas[a].colunas[j].largura = 1.0 - pede;
+            }
+        }
+        true
     }
     /// Você soltou a janela depois de arrastar ou de mudar o tamanho dela com o mouse.
     pub fn soltou(&mut self, h: isize, r: Caixa, era: Caixa) {
@@ -514,7 +542,7 @@ impl Rolar {
         }
         r
     }
-    /// Rola o mínimo para a coluna em uso caber inteira. Se tudo cabe, fica no meio da tela.
+    /// Rola o mínimo para a coluna em uso caber inteira. Se tudo cabe, começa da esquerda: o que sobra fica livre para a próxima janela.
     fn rolar_ate_o_foco(&mut self, a: usize) {
         let l = self.colunas(a);
         let (Some(ultima), Some(primeira)) = (l.last(), l.first()) else { return };
@@ -527,7 +555,7 @@ impl Rolar {
         self.areas[a].rolo = if self.areas[a].no_meio {
             x + foco.2 / 2.0 - v / 2.0
         } else if total <= v + 0.5 {
-            (total - v) / 2.0
+            0.0
         } else if foco.2 + 2.0 * self.vao >= v {
             x - self.vao
         } else {
@@ -540,12 +568,16 @@ impl Rolar {
     pub fn para_texto(&self) -> String {
         let col = |c: &Coluna| format!("{:.4},{},{},{}", c.largura, c.cheia as u8, c.foco, c.janelas.iter().map(|h| h.to_string()).collect::<Vec<_>>().join(","));
         let linhas = self.areas.iter().map(|a| format!("{}|{}", a.foco, a.colunas.iter().map(col).collect::<Vec<_>>().join(";")));
-        std::iter::once(self.ativa.to_string()).chain(linhas).collect::<Vec<_>>().join("\n")
+        std::iter::once(format!("{} {FORMATO}", self.ativa)).chain(linhas).collect::<Vec<_>>().join("\n")
     }
     /// Só volta quem ainda está em `abertas`.
     pub fn de_texto(&mut self, t: &str, abertas: &[isize]) {
         let mut l = t.lines();
-        let ativa = l.next().and_then(|x| x.parse::<usize>().ok()).unwrap_or(0);
+        let mut p = l.next().unwrap_or("").split(' ');
+        let ativa = p.next().and_then(|x| x.parse::<usize>().ok()).unwrap_or(0);
+        // Até a 0.2.0 um arrasto podia gravar larguras que você não pediu: delas só vale a ordem das janelas.
+        let velho = p.next() != Some(FORMATO);
+        let padrao = self.largura.min(1.0);
         let mut vistas: HashSet<isize> = HashSet::new();
         let coluna = |t: &str, vistas: &mut HashSet<isize>| {
             let mut p = t.split(',');
@@ -553,6 +585,7 @@ impl Rolar {
             let cheia = p.next()? == "1";
             let foco = p.next()?.parse::<usize>().ok()?;
             let janelas: Vec<isize> = p.filter_map(|h| h.parse().ok()).filter(|h| abertas.contains(h) && vistas.insert(*h)).collect();
+            let (largura, cheia) = if velho { (if padrao >= 1.0 { 0.5 } else { padrao }, padrao >= 1.0) } else { (largura, cheia) };
             (!janelas.is_empty()).then(|| Coluna { foco: foco.min(janelas.len() - 1), janelas, largura, cheia })
         };
         self.areas = l
@@ -589,12 +622,46 @@ mod testes {
     fn colunas(r: &Rolar, a: usize) -> Vec<Vec<isize>> {
         r.areas[a].colunas.iter().map(|c| c.janelas.clone()).collect()
     }
+    /// A segunda janela ocupa exatamente o que a primeira deixou, com qualquer espaço entre elas.
+    #[test]
+    fn metades_exatas() {
+        for vao in [0.0, 8.0, 14.0, 24.0] {
+            for mexe in [0, 3, -4] {
+                let mut r = Rolar::novo(V, 1080, vao, 0.5);
+                r.sincronizar(&[1], |_| true);
+                r.focou(1);
+                for _ in 0..i32::abs(mexe) {
+                    r.alargar_um(mexe.signum());
+                }
+                r.sincronizar(&[1, 2], |_| true);
+                r.focou(2);
+                let l = r.arrumar();
+                let (a, b, v) = (de(&l, 1), de(&l, 2), vao as i32);
+                assert!((a.x - v).abs() <= 1 && (b.x - a.direita() - v).abs() <= 1 && (b.direita() - 1920 + v).abs() <= 1, "vão {vao}, {mexe}: {a:?} {b:?}");
+                assert!(mexe != 0 || (a.l - b.l).abs() <= 1);
+                // A segunda pede mais do que a metade: a primeira cede.
+                if mexe == 0 {
+                    assert!(r.minimo(2, 1100));
+                    let l = r.arrumar();
+                    assert!(de(&l, 1).x >= 0 && de(&l, 2).l >= 1100 && de(&l, 2).direita() <= 1921 - v, "{l:?}");
+                }
+            }
+        }
+        // Com um terço por padrão, continua sendo um terço.
+        let mut r = Rolar::novo(V, 1080, 8.0, 1.0 / 3.0);
+        r.sincronizar(&[1, 2, 3], |_| true);
+        assert!(r.arrumar().iter().all(|x| (x.1.l - 629).abs() <= 1));
+        // O que uma versão antiga guardou vale pela ordem, não pelas larguras.
+        let mut r = Rolar::novo(V, 1080, 8.0, 0.5);
+        r.de_texto("0\n1|1.0000,0,0,1;0.4615,1,0,2", &[1, 2]);
+        assert!(r.arrumar().iter().all(|x| x.1.l == 948 && x.1.x >= 8 && x.1.direita() <= 1912));
+    }
     #[test]
     fn lado_a_lado_e_rola_so_o_preciso() {
         let mut r = com(1);
-        // Sozinha, no meio.
+        // Sozinha, ocupa a metade da esquerda e deixa a outra livre.
         let l = r.arrumar();
-        assert_eq!((de(&l, 1).x, de(&l, 1).l), (486, 948));
+        assert_eq!((de(&l, 1).x, de(&l, 1).l), (8, 948));
         let mut r2 = com(2);
         let l = r2.arrumar();
         assert_eq!((de(&l, 1).x, de(&l, 2).x, de(&l, 2).direita()), (8, 964, 1912));

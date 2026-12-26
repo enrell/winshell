@@ -76,7 +76,7 @@ fn descrever(j: Jeito) -> &'static str {
         Jeito::Rolar => t!("Columns on a strip that scrolls. Opening a window never shrinks the others"),
         Jeito::Lado => t!("The whole screen, split between the open windows. Nothing overlaps"),
         Jeito::Mac => t!("Loose windows, a Dock at the bottom and a menu bar at the top"),
-        Jeito::Soltas => t!("Loose windows, the way Windows does it"),
+        Jeito::Soltas => t!("Loose windows. Win and the arrows snap them to a side"),
     }
 }
 /// O desenho do cartão: três janelas arrumadas daquele jeito.
@@ -291,7 +291,7 @@ impl Ajustes {
         if !lado {
             let o = LARGURAS.map(|x| t!(x.0));
             let w = q.largura_segmentos(&o);
-            let li = l.linha(q, "largura", t!("Width of new windows"), t!("After that, change each one with the keys or by pulling its edge"), w);
+            let li = l.linha(q, "largura", t!("Width of new windows"), t!("With Half, the next window takes exactly the space left beside this one"), w);
             if let Some(i) = l.segmentos(q, &li, &o, c.largura) {
                 self.rolagem.cfg.largura = i;
                 self.gravar_rolagem(q);
@@ -308,6 +308,11 @@ impl Ajustes {
         let li = l.linha(q, "contorno", t!("Outline on the window in use"), t!("In your accent color"), 54.0);
         if l.chave(q, &li, t!("Outline on the window in use"), c.contorno) {
             self.rolagem.cfg.contorno = !c.contorno;
+            self.gravar_rolagem(q);
+        }
+        let li = l.linha(q, "foco-mouse", t!("Focus follows the mouse"), t!("Moving the pointer onto a window is enough to use it, no click needed"), 54.0);
+        if l.chave(q, &li, t!("Focus follows the mouse"), c.foco_mouse) {
+            self.rolagem.cfg.foco_mouse = !c.foco_mouse;
             self.gravar_rolagem(q);
         }
         for (nome, de, ate) in [(t!("Move around"), Fixo::Esquerda, Fixo::Abaixo), (t!("Carry the window"), Fixo::LevarEsquerda, Fixo::LevarAbaixo), (t!("Workspaces|short"), Fixo::AreaAcima, Fixo::LevarAreaAbaixo), (t!("Size"), Fixo::MaisEstreita, Fixo::Encher), (t!("Position"), Fixo::Centro, Fixo::Flutuar)] {

@@ -1,8 +1,10 @@
 //! Move janelas de outros programas para onde a conta de `rolar` mandou, deslizando. Nada entra nesses programas: só se pede ao
-//! Windows que mude o lugar delas, sem esperar resposta, então um programa travado não trava ninguém.
+//! Windows que mude o lugar delas, sem esperar resposta, então um programa travado não trava ninguém. A única pergunta que se faz a uma
+//! janela é o menor tamanho que ela aceita, a mesma que o Windows faz quando você puxa a borda, e com prazo curto.
 //! `unsafe` aqui: perguntas e pedidos simples ao Windows sobre janelas que podem sumir a qualquer momento; todos toleram isso.
 use super::{ajudante, janelas, rolar::Caixa};
 use std::{
+    collections::HashMap,
     sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError},
     time::{Duration, Instant},
 };
@@ -20,11 +22,14 @@ use winshell::{
     ui::Cor,
 };
 
-/// Um programa não aceitou ficar tão pequeno: `w` é a janela; `l` traz a largura mínima e, nos 32 bits de cima, a altura. Zero: coube.
+/// O menor tamanho que um programa aceita: `w` é a janela; `l` traz a largura e, nos 32 bits de cima, a altura.
 pub const MINIMO: u32 = WM_APP + 8;
 /// Quanto dura o deslize, e quanto dura com um impulso.
 const DURA: f32 = 0.26;
 const DURA_IMPULSO: f32 = 0.36;
+/// Quanto esperar para olhar se todas chegaram, e quantas vezes insistir com uma lenta antes de acreditar que ela não encolhe mais.
+const OLHAR: Duration = Duration::from_millis(180);
+const INSISTIR: u32 = 5;
 
 fn hwnd(h: isize) -> HWND {
     HWND(h as _)
@@ -76,8 +81,11 @@ pub fn foi_embora(h: isize) -> bool {
     let w = hwnd(h);
     unsafe { !IsWindow(Some(w)).as_bool() || !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() }
 }
-/// Janelas comuns, que mudam de tamanho. Diálogos, avisos, janelas sempre por cima e as de outro monitor ficam onde estão.
 pub fn serve(h: isize) -> bool {
+    comum(h) && (!de_administrador(h) || ajudante::pronto())
+}
+/// Janelas comuns, que mudam de tamanho. Diálogos, avisos, janelas sempre por cima e as de outro monitor ficam onde estão.
+pub fn comum(h: isize) -> bool {
     let w = hwnd(h);
     let (e, x) = estilo(w);
     if e & WS_THICKFRAME.0 == 0 || e & WS_CHILD.0 != 0 || x & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW).0 != 0 {
@@ -91,7 +99,7 @@ pub fn serve(h: isize) -> bool {
             return false;
         }
     }
-    !de_administrador(h) || ajudante::pronto()
+    true
 }
 /// Aberta como administrador: não obedece a um programa que não é, só ao ajudante.
 pub fn de_administrador(h: isize) -> bool {
@@ -133,6 +141,60 @@ pub fn restaurar(h: isize) {
     unsafe {
         let _ = ShowWindowAsync(hwnd(h), SW_SHOWNOACTIVATE);
     }
+}
+pub fn minimizar(h: isize) {
+    unsafe {
+        let _ = ShowWindowAsync(hwnd(h), SW_MINIMIZE);
+    }
+}
+pub fn maximizar(h: isize) {
+    if de_administrador(h) {
+        let r = normal(h).unwrap_or_default();
+        return ajudante::mandar(Recado::Devolver { h: h as i64, r: Lugar { x: r.x, y: r.y, l: r.l, a: r.a }, como: Como::Maximizada });
+    }
+    unsafe {
+        let _ = ShowWindowAsync(hwnd(h), SW_MAXIMIZE);
+    }
+}
+/// O que se vê dela quando não está maximizada, mesmo que esteja agora.
+pub fn normal(h: isize) -> Option<Caixa> {
+    if !maximizada(h) {
+        return lugar(h);
+    }
+    Some(caixa(guardar(h)?.rcNormalPosition)).filter(|r| r.l > 0 && r.a > 0)
+}
+/// Leva a janela para o monitor daquele lado, no mesmo ponto dele. Sem outro monitor, nada muda.
+pub fn outro_monitor(h: isize, lado: i8) {
+    unsafe extern "system" fn um(_: HMONITOR, _: HDC, r: *mut RECT, l: LPARAM) -> BOOL {
+        (*(l.0 as *mut Vec<Caixa>)).push(caixa(*r));
+        true.into()
+    }
+    let mut v: Vec<Caixa> = vec![];
+    let Some((r, m)) = visivel(h) else { return };
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(um), LPARAM(&mut v as *mut _ as isize));
+    }
+    v.sort_by_key(|m| (m.x, m.y));
+    let meio = (r.x + r.l / 2, r.y + r.a / 2);
+    let Some(i) = v.iter().position(|m| meio.0 >= m.x && meio.0 < m.direita() && meio.1 >= m.y && meio.1 < m.base()) else { return };
+    let Some(j) = i.checked_add_signed(lado as isize).filter(|j| *j < v.len()) else { return };
+    let x = (r.x - v[i].x).min((v[j].l - r.l).max(0)) + v[j].x;
+    let y = (r.y - v[i].y).min((v[j].a - r.a).max(0)) + v[j].y;
+    por(h, Caixa { x, y, ..r }, m, true);
+}
+/// A janela inteira que está embaixo desse ponto da tela.
+pub fn sob((x, y): (i32, i32)) -> isize {
+    unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT).0 as isize }
+}
+/// Com um menu aberto ou no meio de um arrasto, trocar de janela atrapalharia o que você está fazendo.
+pub fn ocupada() -> bool {
+    let mut g = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    let ok = unsafe { GetGUIThreadInfo(0, &mut g) }.is_ok();
+    mouse_apertado() || ok && g.flags.0 & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE | GUI_INMOVESIZE).0 != 0
+}
+/// A área de trabalho, ou nada, está na frente.
+pub fn area_de_trabalho(h: isize) -> bool {
+    h == 0 || h == unsafe { GetShellWindow() }.0 as isize || matches!(classe(hwnd(h)).as_str(), "WorkerW" | "Progman")
 }
 pub fn mouse_apertado() -> bool {
     [VK_LBUTTON, VK_RBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
@@ -265,6 +327,49 @@ pub struct Impulso {
     pub x: f32,
     pub y: f32,
 }
+/// O menor tamanho, contando só o que se vê, que a janela diz aceitar. `None`: não respondeu a tempo, ou é de administrador.
+fn minimo_que_diz(h: isize, m: [i32; 4], prazo: u32) -> Option<(i32, i32)> {
+    unsafe {
+        let g = |i| GetSystemMetrics(i);
+        let i = Box::into_raw(Box::new(MINMAXINFO {
+            ptMaxSize: POINT { x: g(SM_CXMAXIMIZED), y: g(SM_CYMAXIMIZED) },
+            ptMinTrackSize: POINT { x: g(SM_CXMINTRACK), y: g(SM_CYMINTRACK) },
+            ptMaxTrackSize: POINT { x: g(SM_CXMAXTRACK), y: g(SM_CYMAXTRACK) },
+            ..Default::default()
+        }));
+        if SendMessageTimeoutW(hwnd(h), WM_GETMINMAXINFO, WPARAM(0), LPARAM(i as isize), SMTO_ABORTIFHUNG, prazo, None).0 == 0 {
+            // O bloco fica para trás de propósito: uma janela deste programa ainda poderia escrever nele.
+            return None;
+        }
+        let p = Box::from_raw(i).ptMinTrackSize;
+        Some(((p.x - m[0] - m[2]).clamp(1, 16000), (p.y - m[1] - m[3]).clamp(1, 16000)))
+    }
+}
+fn avisar_minimo(central: isize, h: isize, (l, a): (i32, i32)) {
+    unsafe {
+        let _ = PostMessageW(Some(hwnd(central)), MINIMO, WPARAM(h as usize), LPARAM((l as u32 as u64 | (a as u32 as u64) << 32) as isize));
+    }
+}
+/// Alguma janela vai receber menos do que aceita? Pergunta antes de mover, para a conta sair certa já na primeira vez.
+fn nao_vao_caber(p: &Pedido, teimosas: &HashMap<isize, (i32, i32)>, central: isize) -> bool {
+    let t = Instant::now();
+    let mut alguma = false;
+    for (h, para) in p.lugares.iter().filter(|x| x.1.cruza(&p.vista)) {
+        let Some((de, m)) = visivel(*h).filter(|v| (v.0.l, v.0.a) != (para.l, para.a)) else { continue };
+        // Programas ocupados não seguram as outras: sem resposta, vale o que se vir depois.
+        if t.elapsed().as_millis() > 90 || unsafe { IsHungAppWindow(hwnd(*h)) }.as_bool() || tela_cheia(*h) {
+            continue;
+        }
+        let Some(diz) = minimo_que_diz(*h, m, 40) else { continue };
+        let vi = teimosas.get(h).copied().unwrap_or_default();
+        let min = (diz.0.max(vi.0), diz.1.max(vi.1));
+        if (min.0 > para.l + 1 && de.l != para.l) || (min.1 > para.a + 1 && de.a != para.a) {
+            avisar_minimo(central, *h, min);
+            alguma = true;
+        }
+    }
+    alguma
+}
 struct Indo {
     h: isize,
     de: Caixa,
@@ -324,11 +429,19 @@ fn comecar(p: &Pedido) -> Vec<Indo> {
 }
 fn rodar(rx: Receiver<Pedido>, central: isize) {
     let mut proximo: Option<Pedido> = None;
+    // As que não encolheram, mesmo dizendo que podiam, e com que tamanho ficaram.
+    let mut teimosas: HashMap<isize, (i32, i32)> = HashMap::new();
     loop {
         let Some(mut p) = proximo.take().or_else(|| rx.recv().ok()) else { return };
         // Só o último pedido interessa.
         while let Ok(n) = rx.try_recv() {
             p = n;
+        }
+        if nao_vao_caber(&p, &teimosas, central) {
+            // A conta refeita chega em um instante. Se não vier, é porque não há outra divisão melhor.
+            if let Ok(n) = rx.recv_timeout(Duration::from_millis(60)) {
+                p = n;
+            }
         }
         let indo = comecar(&p);
         let t = Instant::now();
@@ -360,34 +473,54 @@ fn rodar(rx: Receiver<Pedido>, central: isize) {
         if proximo.is_some() {
             continue;
         }
-        match rx.recv_timeout(Duration::from_millis(180)) {
-            Ok(n) => {
-                proximo = Some(n);
-                continue;
+        for vez in 1..=INSISTIR {
+            match rx.recv_timeout(OLHAR) {
+                Ok(n) => {
+                    proximo = Some(n);
+                    break;
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+                Err(_) => {}
             }
-            Err(RecvTimeoutError::Disconnected) => return,
-            Err(_) => {}
+            if conferir(&p, &mut teimosas, vez == INSISTIR, central) {
+                break;
+            }
         }
-        conferir(&p, central);
     }
 }
-/// Depois de tudo parar: quem não coube avisa o mínimo dele, e quem ficou torto é acertado uma vez.
-fn conferir(p: &Pedido, central: isize) {
+/// Depois de tudo parar: quem não coube avisa o mínimo dele, e quem ficou torto é acertado. Um programa ocupado demora a obedecer, e isso
+/// não quer dizer que ele não encolhe: só depois de insistir (`ultima`) o tamanho que ele tem vale como mínimo. Devolve se acabou.
+fn conferir(p: &Pedido, teimosas: &mut HashMap<isize, (i32, i32)>, ultima: bool, central: isize) -> bool {
+    teimosas.retain(|h, _| existe(*h));
+    let mut acabou = true;
     for (h, para) in p.lugares.iter().filter(|x| x.1.cruza(&p.vista)) {
         let Some((r, m)) = visivel(*h) else { continue };
         if !a_mostra(*h) || maximizada(*h) || tela_cheia(*h) || mouse_apertado() {
             continue;
         }
         let (larga, alta) = (r.l > para.l + 2, r.a > para.a + 2);
+        // Já esteve menor do que se pensava: não era teimosia.
+        if teimosas.get(h).is_some_and(|t| r.l < t.0 || r.a < t.1) {
+            teimosas.remove(h);
+        }
         if larga || alta {
-            let v = (if larga { r.l as u32 as u64 } else { 0 }) | (if alta { r.a as u32 as u64 } else { 0 }) << 32;
-            unsafe {
-                let _ = PostMessageW(Some(hwnd(central)), MINIMO, WPARAM(*h as usize), LPARAM(v as isize));
+            let diz = minimo_que_diz(*h, m, 100);
+            if diz.is_some_and(|d| (!larga || d.0 > para.l + 1) && (!alta || d.1 > para.a + 1)) {
+                avisar_minimo(central, *h, diz.unwrap_or_default());
+            } else if ultima {
+                let d = diz.unwrap_or((1, 1));
+                let min = (if larga { r.l } else { d.0 }, if alta { r.a } else { d.1 });
+                teimosas.insert(*h, min);
+                avisar_minimo(central, *h, min);
+            } else {
+                acabou = false;
+                por(*h, *para, m, false);
             }
         } else if (r.x - para.x).abs() > 1 || (r.y - para.y).abs() > 1 || (r.l - para.l).abs() > 1 || (r.a - para.a).abs() > 1 {
             por(*h, *para, m, false);
         }
     }
+    acabou
 }
 /// A linha que move. Dorme enquanto não há pedido. Solto, espera ela acabar: depois disso nada mais muda de lugar.
 pub struct Mover(Option<Sender<Pedido>>, Option<std::thread::JoinHandle<()>>);
@@ -464,6 +597,54 @@ mod testes {
             let _ = DestroyWindow(h);
         }
     }
+    /// Uma janela que demora a obedecer não vira uma janela que não encolhe.
+    #[test]
+    fn lenta_nao_e_teimosa() {
+        unsafe extern "system" fn f(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if m == WM_WINDOWPOSCHANGING {
+                let p = &mut *(l.0 as *mut WINDOWPOS);
+                let falta = GetWindowLongPtrW(h, GWLP_USERDATA);
+                // As primeiras vezes ela finge que não ouviu; com -1, nunca ouve.
+                if falta != 0 && !p.flags.contains(SWP_NOSIZE) {
+                    if falta > 0 {
+                        SetWindowLongPtrW(h, GWLP_USERDATA, falta - 1);
+                    }
+                    p.flags |= SWP_NOSIZE;
+                }
+            }
+            DefWindowProcW(h, m, w, l)
+        }
+        unsafe {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(f), lpszClassName: w!("WinshellTesteLenta"), ..Default::default() });
+            let nova = |i: i32| CreateWindowExW(WS_EX_NOACTIVATE, w!("WinshellTesteLenta"), w!("teste"), WS_OVERLAPPEDWINDOW, -20000 + i * 1000, 2000, 900, 700, None, None, None, None).unwrap();
+            let (a, b, central) = (nova(0), nova(1), nova(2));
+            for (h, n) in [(a, 3), (b, -1)] {
+                let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                SetWindowLongPtrW(h, GWLP_USERDATA, n);
+            }
+            let era = lugar(b.0 as isize).unwrap();
+            let vista = Caixa { x: -20000, y: 2000, l: 1920, a: 1036 };
+            let alvo = |x| Caixa { x: -20000 + x, y: 2010, l: 500, a: 400 };
+            let m = Mover::novo(central.0 as isize);
+            m.mandar(Pedido { lugares: vec![(a.0 as isize, alvo(8)), (b.0 as isize, alvo(620))], vista, desliza: false, atravessa: true, impulso: None });
+            let (inicio, mut avisos) = (Instant::now(), vec![]);
+            while inicio.elapsed() < Duration::from_secs(8) && avisos.is_empty() {
+                let mut g = MSG::default();
+                while PeekMessageW(&mut g, None, 0, 0, PM_REMOVE).as_bool() {
+                    if g.message == MINIMO {
+                        avisos.push((g.wParam.0 as isize, g.lParam.0 as i32, (g.lParam.0 as i64 >> 32) as i32));
+                    }
+                    DispatchMessageW(&g);
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(lugar(a.0 as isize), Some(alvo(8)));
+            assert_eq!(avisos, [(b.0 as isize, era.l, era.a)]);
+            for h in [a, b, central] {
+                let _ = DestroyWindow(h);
+            }
+        }
+    }
     /// Janelas de verdade, nossas, bem longe da tela: chegam ao lugar pedido, e a que tem mínimo avisa.
     #[test]
     fn move_janelas_de_verdade() {
@@ -506,7 +687,7 @@ mod testes {
                 std::thread::sleep(Duration::from_millis(2));
             }
             assert_eq!(lugar(a.0 as isize), Some(alvo(8)));
-            let (h, l) = minimo.expect("sem aviso do mínimo");
+            let (h, l) = minimo.map(|m| (m.0, m.1 as i32)).expect("sem aviso do mínimo");
             assert!(h == b.0 as isize && (680..=700).contains(&l), "{l}");
             for h in [a, b, central] {
                 let _ = DestroyWindow(h);

@@ -49,7 +49,9 @@ Choose in Settings, **Window layout**, or right-click the bar. The change is imm
 - **Scrolling** (the default). Windows sit in columns on a strip that scrolls sideways, as in [niri](https://github.com/YaLTeR/niri). Opening one never shrinks the others.
 - **Tiling.** The whole screen is split between the open windows, as in [Hyprland](https://hypr.land). A new window takes half the space of the one in use. Drag a window onto another to swap them, or drag an edge to resize.
 - **macOS.** Floating windows, a menu bar on top and a Dock with magnification, running dots and the Recycle Bin. winshell's own windows get the three round buttons on the left. `Win` `Tab` spreads every window over the screen.
-- **Floating.** The way Windows does it.
+- **Floating.** Loose windows, one over another.
+
+In scrolling and tiling, the window under the mouse is the one in use; you can turn that off. Windows snapping is off while winshell is running. In macOS and floating, winshell has its own: `Win` arrows, `Win` `Alt` arrows for halves, or drag a window to an edge.
 
 ![Four windows in the tiling layout](docs/images/tiling.png)
 
@@ -60,7 +62,7 @@ Shortcuts for scrolling and tiling:
 | Keys | What they do |
 |---|---|
 | `Win` arrows | Move between windows; up and down also go between workspaces |
-| `Win` `Shift` arrows | Move the window |
+| `Win` `Shift` arrows, `Win` `Alt` arrows | Move the window |
 | `Win` `Ctrl` arrows | Resize it, down to the smallest size the program accepts |
 | `Win` `Ctrl` `R` | Cycle through preset widths |
 | `Win` `Page Up` / `Page Down`, or `1` to `9` | Go to another workspace; with `Shift`, take the window along |

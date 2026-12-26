@@ -27,6 +27,7 @@ const NOSSOS: &[(Pagina, &str, &str, &str)] = &[
     (Janelas, "largura", marca!("Width of new windows"), "tamanho coluna metade terco size column half third"),
     (Janelas, "vao", marca!("Space between windows"), "gap vao borda margem gap border margin"),
     (Janelas, "contorno", marca!("Outline on the window in use"), "borda foco cor destaque border focus accent color"),
+    (Janelas, "foco-mouse", marca!("Focus follows the mouse"), "hover passar o mouse ponteiro foco ativar janela sem clicar focus follows mouse sloppy"),
     (Janelas, "atalho-areaabaixo", marca!("Switch workspaces with the keyboard"), "workspace trocar area teclas switch keys"),
     (Barra, "modulo-relogio", marca!("Clock on the bar"), "hora data calendario time date calendar"),
     (Barra, "modulo-copias", marca!("Clipboard history on the bar"), "area de transferencia clipboard copiar colar historico copy paste history"),

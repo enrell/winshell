@@ -292,8 +292,8 @@ administrador
 Advanced network
 Rede avançada
 
-After that, change each one with the keys or by pulling its edge
-Depois, cada uma muda com as teclas ou puxando a borda
+With Half, the next window takes exactly the space left beside this one
+Com Metade, a próxima janela ocupa exatamente o que sobrou ao lado desta
 
 Airplane mode
 Modo avião
@@ -5380,6 +5380,30 @@ Win + Shift + 1 a 9
 Win + Shift + arrows
 Win + Shift + setas
 
+Win + Alt + arrows
+Win + Alt + setas
+
+drag to the edge
+arrastar até a borda
+
+To a side, a corner or the whole screen
+Em um lado, em um canto ou na tela toda
+
+Straight to one of the four halves
+Direto em uma das quatro metades
+
+With the mouse
+Com o mouse
+
+They replace the ones from Windows while winshell is running
+Substituem as do Windows enquanto o winshell está aberto
+
+Focus follows the mouse
+O foco segue o mouse
+
+Moving the pointer onto a window is enough to use it, no click needed
+Basta passar o ponteiro por cima de uma janela para usá-la, sem clicar
+
 Win + {}: workspace {}. Add Shift to take the column along
 Win + {}: área {}. Com Shift, leva a coluna
 
@@ -6118,8 +6142,8 @@ Soltar as janelas, ou voltar
 Loose windows, a Dock at the bottom and a menu bar at the top
 Janelas soltas, um Dock embaixo e uma barra de menus em cima
 
-Loose windows, the way Windows does it
-Janelas soltas, como no Windows
+Loose windows. Win and the arrows snap them to a side
+Janelas soltas. Win e as setas encaixam cada uma em um lado
 
 Magnify
 Ampliar

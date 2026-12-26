@@ -4,6 +4,7 @@
 mod avisos;
 mod barra;
 mod doca;
+mod encaixe;
 #[cfg(debug_assertions)]
 pub mod ensaio;
 use winshell::lugares;
@@ -74,6 +75,8 @@ const COPIAS: usize = 11;
 const RECOLHER_DOCA: usize = 12;
 /// O Windows tirou do lugar as janelas que acabamos de devolver?
 const DEVOLVER: usize = 13;
+/// Você está arrastando uma janela solta: só toca enquanto o botão está apertado.
+const ENCAIXE: usize = 14;
 /// Quantas vezes insistir quando a do Explorer não sai da frente.
 const INSISTIR: u8 = 20;
 
@@ -123,6 +126,7 @@ pub struct Central {
     pedido: Cell<Option<Instant>>,
     tentativas: Cell<u8>,
     rolar: RefCell<Option<rolagem::Faixa>>,
+    encaixe: RefCell<Option<encaixe::Encaixe>>,
     /// As que saíram da arrumação: a janela, o lugar de antes e o que ela ocupava arrumada.
     devolvidas: RefCell<Vec<rolagem::Devolvida>>,
     /// Quantas vezes seguidas o histórico de cópias precisou ser aberto.
@@ -232,6 +236,7 @@ impl Central {
             pedido: Cell::new(None),
             tentativas: Cell::new(0),
             rolar: RefCell::default(),
+            encaixe: RefCell::default(),
             devolvidas: RefCell::default(),
             copias_caiu: Cell::new(0),
             shell: m(w!("SHELLHOOK")),
@@ -718,6 +723,9 @@ impl Central {
                 self.levar_ate(n - teclado::LEVA - 1);
                 return;
             }
+            teclado::NADA => return,
+            teclado::VAZIA => return self.ir_vazia(),
+            n if (teclado::ENCAIXA..teclado::ENCAIXA + 12).contains(&n) => return self.encaixar(n - teclado::ENCAIXA),
             n if n >= teclado::MEU => {
                 if let Some(m) = winshell::atalhos::Atalhos::ler().meus.get(n - teclado::MEU) {
                     apps::abrir(&m.alvo, None, false);

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.1
+
+**New**
+
+- Focus follows the mouse in the scrolling and tiling layouts: moving the pointer onto a window is enough to use it. Turn it off in Settings, **Window layout**
+- Windows snapping is off while winshell is running, and comes back when it closes. In the scrolling and tiling layouts, `Win` `Alt` arrows move the window; in the macOS and floating ones, winshell has its own snapping, with `Win` arrows, `Win` `Alt` arrows, or by dragging to an edge
+
+**Fixed**
+
+- Tiling: with a gap between windows, one could end up on top of another. Each program has a smallest size, and winshell now looks for a split where all of them fit
+- Scrolling: with the Half size, two windows share the screen exactly, gaps included, and neither is cut off
+- Moving a window with the mouse no longer changes its saved size
+
 ## 0.2.0
 
 **New**

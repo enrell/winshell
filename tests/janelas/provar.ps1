@@ -50,6 +50,7 @@ function Foto($n) {
 function Onde($t) { $r = [W]::Livre(); Diz "       $t`: free $($r.L),$($r.T) to $($r.D),$($r.B); taskbar found: $([W]::Quem([W]::FindWindowW('Shell_TrayWnd', $null))); in front: $([W]::Quem([W]::GetForegroundWindow()))" }
 function Abre($p, $a) { if ($a) { $x = Start-Process -PassThru "$bin/$p.exe" $a } else { $x = Start-Process -PassThru "$bin/$p.exe" }; Start-Sleep 2; if ($x.HasExited) { Diz ('       {0} left: 0x{1:X8}' -f $p, $x.ExitCode) } }
 function Tecla([byte[]]$k) { foreach ($x in $k) { [W]::keybd_event($x, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }; [array]::Reverse($k); foreach ($x in $k) { [W]::keybd_event($x, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 } }
+function Encaixe($a) { $r = [W+R]::new(); [void][W]::SystemParametersInfoW($a, 0, [ref]$r, 0); $r.L }
 function Clique($x, $y) { [void][W]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300; [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
 function Nossas { [W]::Janelas() | ForEach-Object { $p = $_.Split('|'); [pscustomobject]@{ H = [IntPtr][long]$p[0]; Classe = $p[1]; Titulo = $p[2]; X = [int]$p[3]; Y = [int]$p[4]; L = [int]$p[5]; A = [int]$p[6] } } }
 $apps = { Nossas | Where-Object { $_.Classe -in 'WinshellArquivos', 'WinshellTarefas', 'WinshellAjustes', 'WinshellImagens', 'Notepad', 'MSPaintApp', 'WordPadClass' } }
@@ -79,6 +80,7 @@ Abre winshell-tarefas; Start-Sleep 2
 Abre winshell-ajustes janelas; Start-Sleep 3
 Foto '0-antes'
 New-Item -Force $chave | Out-Null; Set-ItemProperty $chave Modo 0 -Type DWord
+$era = @(0x82, 0x90, 0x8E | ForEach-Object { Encaixe $_ }); Diz "       Windows snapping before: $era"
 Abre winshell; Start-Sleep 6; Onde 'winshell open'; Start-Sleep 6; Onde 'later'
 Nossas | ForEach-Object { Diz "  $($_.Classe) | $($_.Titulo) | $($_.X),$($_.Y) $($_.L)x$($_.A)" }
 Confere 'the bar is on screen' ([bool](Nossas | Where-Object { $_.Classe -like 'WinshellTopo' }))
@@ -95,6 +97,18 @@ Abre winshell-imagens; Start-Sleep 4
 $l = @(& $apps); Mostra $l
 Confere 'tiling: a fourth window makes room for itself' ($l.Count -eq 4 -and (Cobre $l) -eq 0)
 Foto '2-lado-quatro'
+Confere 'tiling: Windows snapping is off' ((Encaixe 0x82) -eq 0 -and (Encaixe 0x90) -eq 0 -and (Encaixe 0x8E) -eq 0)
+foreach ($v in 0, 14, 24, 8) { Set-ItemProperty $chave Vao $v -Type DWord; Jeito 2; $l = @(& $apps); Confere "tiling, gap $v`: none over another" ($l.Count -eq 4 -and (Cobre $l) -eq 0); if ($v -eq 24) { Foto '2-lado-vao' } }
+$da = [W]::GetForegroundWindow(); $p = $l | Where-Object { $_.H -ne $da } | Select-Object -First 1
+[void][W]::SetCursorPos($p.X + 60, $p.Y + $p.A - 40); [W]::mouse_event(1, 5, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100; [W]::mouse_event(1, 40, 0, 0, [UIntPtr]::Zero); Start-Sleep 1
+Confere 'the pointer alone brings focus to another window' ([W]::GetForegroundWindow() -eq $p.H)
+Set-ItemProperty $chave FocoMouse 0 -Type DWord; Jeito 2; $q = $l | Where-Object { $_.H -ne $p.H } | Select-Object -First 1
+[void][W]::SetCursorPos($q.X + 60, $q.Y + $q.A - 40); [W]::mouse_event(1, 40, 0, 0, [UIntPtr]::Zero); Start-Sleep 1
+Confere 'turned off, it does not' ([W]::GetForegroundWindow() -eq $p.H)
+Set-ItemProperty $chave FocoMouse 1 -Type DWord; Jeito 2
+$l = @(& $apps); $antes = $l | ForEach-Object { "$($_.H) $($_.X) $($_.Y)" }; $eu = $l | Where-Object { $_.H -eq [W]::GetForegroundWindow() }
+Tecla 0x5B, 0x12, $(if ($eu.X -lt $tela.Width / 2 - 100) { 0x27 } else { 0x25 }); Start-Sleep 2; $n = @(& $apps); Mostra $n; Foto '2-lado-win-alt'
+Confere 'tiling: Win+Alt+arrow moves the window, in the winshell way' ((Cobre $n) -eq 0 -and (Compare-Object $antes ($n | ForEach-Object { "$($_.H) $($_.X) $($_.Y)" })))
 Tecla 0x5B, 0x11, 0x27; Tecla 0x5B, 0x11, 0x27; Start-Sleep 1; Onde 'after Win+Ctrl+Right'
 Foto '2-lado-largura'
 $n = @(& $apps); Confere 'tiling: Win+Ctrl+Right changes a size' ((Cobre $n) -eq 0 -and (Compare-Object ($l | ForEach-Object { "$($_.H)$($_.L)" }) ($n | ForEach-Object { "$($_.H)$($_.L)" })))
@@ -135,10 +149,21 @@ $livre = [W]::Livre(); Confere 'floating: the Dock is gone, with its space' (-no
 function Volta($l) { $n = 0; foreach ($s in $soltas) { $a = $l | Where-Object H -eq $s.H; if ($a -and [Math]::Abs($a.X - $s.X) -le 4 -and [Math]::Abs($a.Y - $s.Y) -le 4 -and [Math]::Abs($a.L - $s.L) -le 4) { $n++ } }; $n }
 $volta = Volta $l
 Confere "floating: the windows went back to where they were ($volta of $($soltas.Count))" ($volta -eq $soltas.Count)
+Confere 'floating: dragging to the edge is no longer from Windows' ((Encaixe 0x90) -eq 0)
+$h = ($l | Where-Object Classe -eq 'WinshellArquivos').H; [void][W]::SetForegroundWindow($h); Start-Sleep 1; $livre = [W]::Livre(); $antes = @(& $apps) | Where-Object H -eq $h
+if ([W]::GetForegroundWindow() -eq $h) {
+  Tecla 0x5B, 0x25; Start-Sleep 1; $a = @(& $apps) | Where-Object H -eq $h; Mostra $a; Foto '6-soltas-encaixe'
+  Confere 'floating: Win+Left snaps to the left half' ([Math]::Abs($a.X - 8) -le 2 -and [Math]::Abs($a.L - ($tela.Width - 24) / 2) -le 2)
+  Tecla 0x5B, 0x12, 0x28; Start-Sleep 1; $a = @(& $apps) | Where-Object H -eq $h; Mostra $a
+  Confere 'floating: Win+Alt+Down snaps to the bottom half' ([Math]::Abs($a.L - ($tela.Width - 16)) -le 2 -and [Math]::Abs($a.Y + $a.A - $livre.B + 8) -le 2)
+  Tecla 0x5B, 0x10, 0x28; Start-Sleep 1; $a = @(& $apps) | Where-Object H -eq $h
+  Confere 'floating: Win+Shift+Down gives the old size back' ([Math]::Abs($a.L - $antes.L) -le 2 -and [Math]::Abs($a.X - $antes.X) -le 2)
+} else { Confere 'floating: the window came to the front for the snap test' $false }
 foreach ($m in 1, 2, 3, 2, 0, 3, 1) { Set-ItemProperty $chave Modo $m -Type DWord; [void][W]::PostMessageW([IntPtr]0xffff, [W]::RegisterWindowMessageW('winshell.rolagem'), 0, 0); Start-Sleep -Milliseconds 250 }
 Start-Sleep 2; Confere 'still running after switching quickly' ([bool](Get-Process winshell -ErrorAction SilentlyContinue)); Foto '7-depressa'
 & "$bin/winshell.exe" --sair; Start-Sleep 4; Foto '8-saiu'
 Confere 'quitting brings the Windows taskbar back' ([bool](Nossas | Where-Object Classe -eq 'Shell_TrayWnd'))
+$fim = @(0x82, 0x90, 0x8E | ForEach-Object { Encaixe $_ }); Confere "quitting gives Windows its snapping back ($fim)" ("$fim" -eq "$era")
 $l = @(& $apps); Mostra $l; $volta = Volta $l; Confere "quitting puts the windows back too ($volta of $($soltas.Count))" ($volta -eq $soltas.Count)
 $log | Set-Content "$fotos/resultado.txt"
 Get-Process winshell* -ErrorAction SilentlyContinue | Stop-Process -Force

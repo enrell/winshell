@@ -1,4 +1,4 @@
-//! A barra do Explorer: esconder enquanto a nossa está de pé e devolver sempre, até se o winshell cair.
+//! A barra do Explorer e o encaixe de janelas do Windows: fora de cena enquanto o winshell está de pé, e devolvidos sempre, até se ele cair.
 use windows::{
     core::*,
     Win32::{
@@ -43,6 +43,47 @@ fn mostrar(ver: bool) {
         }
     }
 }
+// O encaixe do Windows ---------------------------------------------------------------------------------------------------------
+/// O conjunto todo, que inclui soltar uma janela maximizada arrastando o título; encaixar ao arrastar até a borda; e esticar ao puxar uma
+/// borda até o topo.
+const ENCAIXE: [(SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_ACTION); 3] =
+    [(SPI_GETWINARRANGING, SPI_SETWINARRANGING), (SPI_GETDOCKMOVING, SPI_SETDOCKMOVING), (SPI_GETSNAPSIZING, SPI_SETSNAPSIZING)];
+fn ligado(i: usize) -> bool {
+    let mut b = BOOL::default();
+    unsafe { SystemParametersInfoW(ENCAIXE[i].0, 0, Some(&mut b as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) }.is_ok() && b.as_bool()
+}
+/// Vale só nesta sessão, sem gravar a escolha: ao reiniciar o PC tudo volta sozinho, mesmo que nada mais aconteça.
+fn ligar(i: usize, sim: bool) {
+    if ligado(i) != sim {
+        unsafe {
+            let _ = SystemParametersInfoW(ENCAIXE[i].1, sim as u32, Some(sim as usize as _), SPIF_SENDCHANGE);
+        }
+    }
+}
+/// O aviso que o próprio winshell causa ao mudar o encaixe: não é preciso refazer nada por causa dele.
+pub fn aviso_do_encaixe(w: usize) -> bool {
+    ENCAIXE.iter().any(|x| x.1 .0 as usize == w)
+}
+/// Quem encaixa janelas passa a ser o winshell. `arruma`: ele cuida de todas, e nada do Windows fica. Com elas soltas, arrastar uma janela
+/// maximizada ainda a solta, porque isso é do Windows e não tem substituto.
+pub fn dispensar_encaixe(arruma: bool) {
+    let Some(p) = Preferencias::abrir("Shell") else { return };
+    // Quem já tinha algo desligado continua com aquilo desligado depois.
+    let era = p.numero("EncaixeNativo").unwrap_or_else(|| {
+        let v = (0..3).fold(0, |v, i| v | (ligado(i) as u32) << i);
+        p.gravar_numero("EncaixeNativo", v);
+        v
+    });
+    ligar(0, !arruma && era & 1 != 0);
+    ligar(1, false);
+    ligar(2, false);
+}
+fn devolver_encaixe(p: &Preferencias) {
+    if let Some(era) = p.numero("EncaixeNativo") {
+        (0..3).for_each(|i| ligar(i, era >> i & 1 != 0));
+        p.apagar("EncaixeNativo");
+    }
+}
 /// O modo de antes fica guardado: vale até depois de uma queda de energia com a barra escondida.
 pub fn esconder() {
     unsafe {
@@ -71,6 +112,7 @@ pub fn devolver() {
         }
         if let Some(p) = p {
             p.apagar("BarraNativa");
+            devolver_encaixe(&p);
         }
         mostrar(true);
     }
@@ -85,6 +127,23 @@ pub fn guardar(pid: u32) {
         if FindWindowW(super::sistema::CLASSE, None).is_err() {
             super::mover::resgatar();
             devolver();
+        }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    /// Mexe na sessão por um instante e devolve: só roda se pedido.
+    #[test]
+    #[ignore]
+    fn encaixe_sai_e_volta() {
+        for i in 0..3 {
+            let era = ligado(i);
+            ligar(i, !era);
+            let mudou = ligado(i) != era;
+            ligar(i, era);
+            assert!(mudou && ligado(i) == era, "{i}");
         }
     }
 }

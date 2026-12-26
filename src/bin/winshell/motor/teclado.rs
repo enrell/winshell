@@ -9,7 +9,7 @@ use std::{
 use winshell::{
     atalhos::{Atalhos, Combo, Fixo},
     copias::porteiro::MARCA,
-    rolagem::Rolagem,
+    rolagem::{Modo, Rolagem},
 };
 use windows::Win32::{
     Foundation::*,
@@ -42,6 +42,12 @@ pub const AREA: usize = 70;
 pub const LEVA: usize = 80;
 /// `MEU + i` é o atalho `i` da sua lista.
 pub const MEU: usize = 100;
+/// Vai à primeira área vazia.
+pub const VAZIA: usize = 198;
+/// Era do Windows e aqui não faz sentido: some.
+pub const NADA: usize = 199;
+/// `ENCAIXA + i`: as teclas do encaixe do Windows, na ordem de `encaixe::tecla`.
+pub const ENCAIXA: usize = 200;
 
 /// Uma tecla nossa vale pelo código dela no Windows.
 #[derive(Clone, Copy, PartialEq)]
@@ -126,7 +132,31 @@ struct Tabela {
     com_win: Vec<(Combo, usize)>,
     sem_win: Vec<(Combo, usize)>,
 }
-fn tabela(a: &Atalhos, rolaveis: bool) -> Tabela {
+/// As combinações com que o Windows arruma janelas. Enquanto o winshell roda elas são dele: as que você não usa em outro atalho fazem o
+/// equivalente no jeito em uso, ou nada. `codigo` traduz um atalho nosso.
+fn do_windows(m: Modo, codigo: impl Fn(Fixo) -> usize) -> Vec<(Combo, usize)> {
+    let mut v = vec![];
+    for i in 0..4u8 {
+        let c = Combo::win(0x25 + i);
+        let (alt, shift, ctrl) = (Combo { alt: true, ..c }, Combo { shift: true, ..c }, Combo { ctrl: true, ..c });
+        if m.arruma() {
+            let leva = [Fixo::LevarEsquerda, Fixo::LevarAcima, Fixo::LevarDireita, Fixo::LevarAbaixo][i as usize];
+            v.extend([(alt, codigo(leva)), (c, NADA), (shift, NADA), (ctrl, NADA)]);
+        } else {
+            let i = ENCAIXA + i as usize;
+            v.extend([(c, i), (alt, i + 4), (shift, i + 8)]);
+        }
+    }
+    // Win+Z escolhia um lugar para a janela. Win+Ctrl+D e F4 criavam e fechavam áreas do Windows; soltas, as da barra ainda são essas.
+    v.push((Combo::win(b'Z'), if m.arruma() { codigo(Fixo::Largura) } else { NADA }));
+    if m.arruma() {
+        let ctrl = |k| Combo { ctrl: true, ..Combo::win(k) };
+        v.extend([(ctrl(b'D'), VAZIA), (ctrl(0x73), NADA)]);
+    }
+    v
+}
+fn tabela(a: &Atalhos, modo: Modo) -> Tabela {
+    let rolaveis = modo.arruma();
     let codigo = |f: Fixo| match f {
         Fixo::Arquivos => ARQUIVOS,
         Fixo::Barra => BARRA,
@@ -155,6 +185,11 @@ fn tabela(a: &Atalhos, rolaveis: bool) -> Tabela {
             com_win.extend([(c, PROGRAMA + n as usize), (Combo { shift: true, ..c }, OUTRA + n as usize)]);
         }
     }
+    for x in do_windows(modo, codigo) {
+        if com_win.iter().all(|y| y.0 != x.0) {
+            com_win.push(x);
+        }
+    }
     Tabela { menu: a.menu, com_win, sem_win }
 }
 thread_local!(static TABELA: RefCell<Tabela> = RefCell::default());
@@ -167,6 +202,9 @@ fn repete(c: usize) -> bool {
     (i(Fixo::MaisEstreita)..=i(Fixo::MaisAlta)).contains(&c)
 }
 
+fn tecla(vk: u16, f: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), dwFlags: f, dwExtraInfo: MARCA, ..Default::default() } } }
+}
 unsafe extern "system" fn gancho(c: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     thread_local!(static ESTADO: Cell<Estado> = const { Cell::new(Estado { win: Win::Solta, presas: [0; 4] }) });
     if c == HC_ACTION as i32 {
@@ -204,6 +242,10 @@ unsafe extern "system" fn gancho(c: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     return LRESULT(1);
                 }
                 Acao::Atalho(_) => {
+                    // O programa não vê a seta, só o Alt descer e subir, e abriria o menu dele: a tecla sem função no meio evita isso.
+                    if combo.alt {
+                        SendInput(&[tecla(0xE8, KEYBD_EVENT_FLAGS(0)), tecla(0xE8, KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32);
+                    }
                     if let Some(c) = codigo {
                         avisar(c);
                     }
@@ -213,12 +255,8 @@ unsafe extern "system" fn gancho(c: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 Acao::Soltar { menu: true } if !TABELA.with_borrow(|t| t.menu) => {}
                 Acao::Soltar { menu } => {
                     // Uma tecla sem função antes de soltar faz o Windows entender "atalho" e não abrir o menu dele.
-                    let t = |vk: u16, f: KEYBD_EVENT_FLAGS| INPUT {
-                        r#type: INPUT_KEYBOARD,
-                        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), dwFlags: f, dwExtraInfo: MARCA, ..Default::default() } },
-                    };
                     SendInput(
-                        &[t(0xE8, KEYBD_EVENT_FLAGS(0)), t(0xE8, KEYEVENTF_KEYUP), t(k.vkCode as u16, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY)],
+                        &[tecla(0xE8, KEYBD_EVENT_FLAGS(0)), tecla(0xE8, KEYEVENTF_KEYUP), tecla(k.vkCode as u16, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY)],
                         size_of::<INPUT>() as i32,
                     );
                     if menu {
@@ -236,7 +274,7 @@ unsafe fn armar(donos: &mut Vec<usize>) {
     for i in 0..donos.len() {
         let _ = UnregisterHotKey(None, i as i32);
     }
-    let t = tabela(&Atalhos::ler(), Rolagem::ler().modo.arruma());
+    let t = tabela(&Atalhos::ler(), Rolagem::ler().modo);
     *donos = t.sem_win.iter().map(|x| x.1).collect();
     for (i, (c, _)) in t.sem_win.iter().enumerate() {
         let _ = RegisterHotKey(None, i as i32, c.marcas(), c.tecla as u32);
@@ -283,7 +321,10 @@ mod testes {
         Tecla::{self, *},
         AREA, ARQUIVOS, LEVA, MEU, OUTRA, PROGRAMA, ROLAR,
     };
-    use winshell::atalhos::{Atalhos, Combo, Meu};
+    use winshell::{
+        atalhos::{Atalhos, Combo, Fixo, Meu},
+        rolagem::Modo,
+    };
     const E: Tecla = Nossa(10);
     const UM: Tecla = Nossa(1);
     fn rodar(l: &[(Tecla, bool)]) -> Vec<Acao> {
@@ -332,7 +373,7 @@ mod testes {
         let sem = Combo { win: false, ctrl: true, alt: true, shift: false, tecla: b'T' };
         let mut a = Atalhos::default();
         a.meus = vec![Meu { combo: None, alvo: "x".into() }, Meu { combo: Some(sem), alvo: "y".into() }];
-        let t = tabela(&a, false);
+        let t = tabela(&a, Modo::Soltas);
         let acha = |c: Combo| t.com_win.iter().find(|x| x.0 == c).map(|x| x.1);
         assert_eq!(acha(Combo::win(b'E')), Some(ARQUIVOS));
         assert_eq!(acha(Combo::win(b'3')), Some(PROGRAMA + 3));
@@ -342,17 +383,43 @@ mod testes {
         assert_eq!(t.sem_win, [(sem, MEU + 1)]);
         a.numeros = false;
         a.fixos[0] = None;
-        // Soltas, as setas continuam do Windows; ficam o atalho que muda de jeito e o que mostra todas.
-        assert_eq!(tabela(&a, false).com_win.len(), 9);
-        assert!(tabela(&a, false).com_win.iter().any(|x| x.1 == super::TODAS));
-        let t = tabela(&a, true);
+        // Soltas: nove nossos, as doze teclas do encaixe e o Win+Z, que some.
+        for m in [Modo::Soltas, Modo::Mac] {
+            let t = tabela(&a, m);
+            assert_eq!(t.com_win.len(), 9 + 13);
+            let acha = |c: Combo| t.com_win.iter().find(|x| x.0 == c).map(|x| x.1);
+            assert_eq!(acha(Combo::win(0x25)), Some(super::ENCAIXA));
+            assert_eq!(acha(Combo { alt: true, ..Combo::win(0x28) }), Some(super::ENCAIXA + 7));
+            // As áreas da barra ainda são as do Windows.
+            assert_eq!(acha(Combo { ctrl: true, ..Combo::win(0x25) }), None);
+            assert!(t.com_win.iter().any(|x| x.1 == super::TODAS));
+        }
+        // Arrumadas: nada do encaixe do Windows sobra, nem para um atalho que você tirou.
+        for m in [Modo::Rolar, Modo::Lado] {
+            let mut a = Atalhos::default();
+            a.fixos[Fixo::Esquerda as usize] = None;
+            a.meus = vec![Meu { combo: Some(Combo::win(b'Z')), alvo: "z".into() }];
+            let t = tabela(&a, m);
+            let acha = |c: Combo| t.com_win.iter().find(|x| x.0 == c).map(|x| x.1);
+            for i in 0..4 {
+                let c = Combo::win(0x25 + i);
+                for c in [c, Combo { alt: true, ..c }, Combo { shift: true, ..c }, Combo { ctrl: true, ..c }] {
+                    assert!(acha(c).is_some(), "{c:?}");
+                }
+            }
+            assert_eq!(acha(Combo::win(0x25)), Some(super::NADA));
+            assert_eq!(acha(Combo { alt: true, ..Combo::win(0x25) }), acha(Combo { shift: true, ..Combo::win(0x25) }));
+            // O que você escolheu vem antes.
+            assert_eq!(acha(Combo::win(b'Z')), Some(MEU));
+        }
+        let t = tabela(&a, Modo::Rolar);
         let acha = |c: Combo| t.com_win.iter().find(|x| x.0 == c).map(|x| x.1);
         assert_eq!((acha(Combo::win(0x25)), acha(Combo::win(b'2')), acha(Combo { shift: true, ..Combo::win(b'2') })), (Some(ROLAR + 1), Some(AREA + 2), Some(LEVA + 2)));
         assert_eq!(acha(Combo { ctrl: true, ..Combo::win(b'2') }), None);
         let larga = acha(Combo { ctrl: true, ..Combo::win(0x27) }).unwrap();
         assert!(super::repete(larga) && !super::repete(ROLAR + 1) && !super::repete(super::FECHAR));
         a.numeros = true;
-        let t = tabela(&a, true);
+        let t = tabela(&a, Modo::Rolar);
         let todas: std::collections::HashSet<_> = t.com_win.iter().map(|x| x.0).collect();
         assert_eq!(todas.len(), t.com_win.len(), "combinação repetida");
         assert!(t.com_win.contains(&(Combo { ctrl: true, ..Combo::win(b'2') }, PROGRAMA + 2)));

@@ -1,6 +1,8 @@
 //! A conta das janelas lado a lado, sem tocar em janela nenhuma. Em cada área a tela inteira é dividida entre as janelas abertas:
 //! a nova fica com metade do espaço da que está em uso, cortado no lado mais comprido. As áreas têm número fixo e a última à mostra
 //! está sempre vazia. Quem move de verdade é `mover`.
+//! Cada programa tem um tamanho mínimo, e nem toda divisão respeita o de todos: quando a de costume não cabe, `planejar` procura outra
+//! em que ninguém fique por cima de ninguém.
 use super::{arranjo::Arranjo, rolar::Caixa};
 use std::collections::{HashMap, HashSet};
 use winshell::atalhos::Fixo;
@@ -46,9 +48,55 @@ struct Pedaco {
     l: f32,
     a: f32,
 }
-/// O espaço de verdade e o que seria com tudo dividido por igual.
-type Lugar = (Pedaco, Pedaco);
+/// Como um espaço é dividido em dois.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Corte {
+    AoLado,
+    EmCima,
+    /// Não cabem nem ao lado nem em cima: ocupam o mesmo lugar, e aparece a que está em uso.
+    Pilha,
+}
+impl Corte {
+    fn de(deitado: bool) -> Corte {
+        if deitado { Corte::AoLado } else { Corte::EmCima }
+    }
+}
+/// O corte de cada par à mostra, pela chave dele, e o espaço entre as janelas.
+#[derive(Clone, Debug)]
+struct Plano {
+    vao: f32,
+    cortes: HashMap<isize, Corte>,
+}
+impl Plano {
+    fn corte(&self, dois: &No) -> Corte {
+        self.cortes.get(&dois.primeira()).copied().unwrap_or(Corte::AoLado)
+    }
+    fn cortar(&self, p: Pedaco, corte: Corte, parte: f32) -> (Pedaco, Pedaco) {
+        match corte {
+            Corte::AoLado => {
+                let l = (p.l - self.vao) * parte;
+                (Pedaco { l, ..p }, Pedaco { x: p.x + l + self.vao, l: p.l - self.vao - l, ..p })
+            }
+            Corte::EmCima => {
+                let a = (p.a - self.vao) * parte;
+                (Pedaco { a, ..p }, Pedaco { y: p.y + a + self.vao, a: p.a - self.vao - a, ..p })
+            }
+            Corte::Pilha => (p, p),
+        }
+    }
+}
+/// Quantas divisões podem virar para tudo caber: são 2 elevado a isto tentativas.
+const VIRAM: usize = 7;
+/// Até quantas janelas vale procurar outro agrupamento: com mais, elas já não cabem ou a conta fica cara.
+const REAGRUPA: usize = VIRAM + 1;
 impl No {
+    /// A primeira janela. A do segundo pedaço de um par não se repete em nenhum outro par: serve de chave dele.
+    fn primeira(&self) -> isize {
+        match self {
+            No::Janela(h) => *h,
+            No::Par { um, .. } => um.primeira(),
+        }
+    }
     fn janelas(&self, v: &mut Vec<isize>) {
         match self {
             No::Janela(h) => v.push(*h),
@@ -169,65 +217,202 @@ impl Ladrilho {
     }
 
     // Conta ------------------------------------------------------------------------------------------------------------------
-    fn inteiro(&self) -> Pedaco {
+    fn inteiro(&self, vao: f32) -> Pedaco {
         let v = self.vista;
-        Pedaco { x: v.x as f32 + self.vao, y: v.y as f32 + self.vao, l: v.l as f32 - 2.0 * self.vao, a: v.a as f32 - 2.0 * self.vao }
+        Pedaco { x: v.x as f32 + vao, y: v.y as f32 + vao, l: v.l as f32 - 2.0 * vao, a: v.a as f32 - 2.0 * vao }
     }
-    /// O menor espaço em que estas janelas cabem. `i` é o espaço que elas teriam com tudo dividido por igual: é o formato dele que
-    /// decide o lado de cada corte. Assim, mudar um tamanho nunca vira uma divisão de lado.
-    fn minimo_de(&self, n: &No, i: Pedaco) -> (f32, f32) {
+    /// O menor espaço em que estas janelas cabem.
+    fn minimo_de(&self, n: &No, pl: &Plano) -> (f32, f32) {
         match n {
             No::Janela(h) => self.minimos.get(h).copied().unwrap_or((0.0, 0.0)),
-            No::Par { lado, um, dois, .. } => {
+            No::Par { um, dois, .. } => {
                 if !self.viva(um) {
-                    return self.minimo_de(dois, i);
+                    return self.minimo_de(dois, pl);
                 }
                 if !self.viva(dois) {
-                    return self.minimo_de(um, i);
+                    return self.minimo_de(um, pl);
                 }
-                let deitado = lado.unwrap_or(i.l >= i.a);
-                let (a, b) = self.cortar(i, deitado, 0.5);
-                let (a, b) = (self.minimo_de(um, a), self.minimo_de(dois, b));
-                if deitado { (a.0 + b.0 + self.vao, a.1.max(b.1)) } else { (a.0.max(b.0), a.1 + b.1 + self.vao) }
+                let (a, b) = (self.minimo_de(um, pl), self.minimo_de(dois, pl));
+                match pl.corte(dois) {
+                    Corte::AoLado => (a.0 + b.0 + pl.vao, a.1.max(b.1)),
+                    Corte::EmCima => (a.0.max(b.0), a.1 + b.1 + pl.vao),
+                    Corte::Pilha => (a.0.max(b.0), a.1.max(b.1)),
+                }
             }
         }
     }
-    fn cortar(&self, p: Pedaco, deitado: bool, parte: f32) -> (Pedaco, Pedaco) {
-        if deitado {
-            let l = (p.l - self.vao) * parte;
-            (Pedaco { l, ..p }, Pedaco { x: p.x + l + self.vao, l: p.l - self.vao - l, ..p })
-        } else {
-            let a = (p.a - self.vao) * parte;
-            (Pedaco { a, ..p }, Pedaco { y: p.y + a + self.vao, a: p.a - self.vao - a, ..p })
+    /// Os cortes de costume. `i` é o espaço que cada par teria com tudo dividido por igual: é o formato dele que decide o lado. Assim,
+    /// mudar um tamanho nunca vira uma divisão de lado.
+    fn de_costume(&self, n: &No, i: Pedaco, pl: &mut Plano, ordem: &mut Vec<isize>) {
+        let No::Par { lado, um, dois, .. } = n else { return };
+        match (self.viva(um), self.viva(dois)) {
+            (true, true) => {
+                let c = Corte::de(lado.unwrap_or(i.l >= i.a));
+                pl.cortes.insert(dois.primeira(), c);
+                ordem.push(dois.primeira());
+                let (a, b) = pl.cortar(i, c, 0.5);
+                self.de_costume(um, a, pl, ordem);
+                self.de_costume(dois, b, pl, ordem);
+            }
+            (true, _) => self.de_costume(um, i, pl, ordem),
+            _ => self.de_costume(dois, i, pl, ordem),
         }
     }
-    /// A divisão de verdade: ninguém fica menor do que aceita, enquanto couber.
-    fn dividido(&self, (p, i): Lugar, lado: Option<bool>, parte: f32, um: &No, dois: &No) -> (bool, Lugar, Lugar) {
-        let deitado = lado.unwrap_or(i.l >= i.a);
-        let (ia, ib) = self.cortar(i, deitado, 0.5);
-        let (ma, mb) = (self.minimo_de(um, ia), self.minimo_de(dois, ib));
-        let (livre, ma, mb) = if deitado { (p.l - self.vao, ma.0, mb.0) } else { (p.a - self.vao, ma.1, mb.1) };
+    fn cabe(&self, n: &No, pl: &Plano) -> bool {
+        let (m, p) = (self.minimo_de(n, pl), self.inteiro(pl.vao));
+        m.0 <= p.l + 0.5 && m.1 <= p.a + 0.5
+    }
+    /// A divisão desta área. A de costume, se todas as janelas cabem nela. Senão, a que vira menos coisas e menos encolhe alguém; se nem
+    /// virando cabe, o espaço entre as janelas diminui; por último, as que sobram dividem o mesmo lugar.
+    fn planejar(&self, n: &No) -> Plano {
+        let mut pl = Plano { vao: self.vao, cortes: HashMap::new() };
+        let mut ordem = vec![];
+        self.de_costume(n, self.inteiro(self.vao), &mut pl, &mut ordem);
+        if self.cabe(n, &pl) || ordem.is_empty() {
+            return pl;
+        }
+        // Quanto cada uma teria se nenhuma tivesse mínimo.
+        let mut queria = vec![];
+        self.por(n, self.inteiro(self.vao), &pl, false, &mut queria);
+        let nota = |p: &Plano, viradas: u32| {
+            let mut r = vec![];
+            self.por(n, self.inteiro(p.vao), p, true, &mut r);
+            let pior = r.iter().zip(&queria).map(|((_, a), (_, q))| {
+                let forma = (4.0 * a.l.min(a.a) / a.l.max(a.a).max(1.0)).min(1.0);
+                (a.l * a.a / (q.l * q.a).max(1.0)).min(1.0) * forma
+            });
+            pior.fold(1.0f32, f32::min) * 0.97f32.powi(viradas as i32)
+        };
+        let melhor = |base: &Plano, pares: &[isize]| {
+            let mut m: Option<(f32, Plano)> = None;
+            let pares = &pares[..pares.len().min(VIRAM)];
+            for quais in 0u32..1 << pares.len() {
+                let mut p = base.clone();
+                for (_, k) in pares.iter().enumerate().filter(|(j, _)| quais >> j & 1 == 1) {
+                    let c = p.cortes[k];
+                    p.cortes.insert(*k, Corte::de(c != Corte::AoLado));
+                }
+                if self.cabe(n, &p) {
+                    let x = nota(&p, quais.count_ones());
+                    if m.as_ref().is_none_or(|m| x > m.0) {
+                        m = Some((x, p));
+                    }
+                }
+            }
+            m
+        };
+        for k in [1.0, 0.5, 0.0] {
+            if let Some((_, p)) = melhor(&Plano { vao: self.vao * k, ..pl.clone() }, &ordem) {
+                return p;
+            }
+        }
+        // Uma pilha de cada vez, até caber.
+        while !ordem.is_empty() {
+            let uma = (0..ordem.len()).filter_map(|j| {
+                let mut p = pl.clone();
+                p.cortes.insert(ordem[j], Corte::Pilha);
+                let resto: Vec<isize> = ordem.iter().copied().filter(|k| *k != ordem[j]).collect();
+                melhor(&p, &resto)
+            });
+            if let Some((_, p)) = uma.max_by(|a, b| a.0.total_cmp(&b.0)) {
+                return p;
+            }
+            if let Some(k) = ordem.pop() {
+                pl.cortes.insert(k, Corte::Pilha);
+            }
+        }
+        pl
+    }
+    /// Virar não bastou: procura quem dividir com quem para todas caberem sem pilha. Só muda a divisão guardada quando acha.
+    fn reagrupar(&mut self, a: usize) {
+        let Some(n) = self.areas[a].raiz.as_ref().filter(|n| self.viva(n)) else { return };
+        let v = self.vivas(a);
+        if !(3..=REAGRUPA).contains(&v.len()) || !self.planejar(n).cortes.values().any(|c| *c == Corte::Pilha) {
+            return;
+        }
+        let Some(novo) = [1.0, 0.5, 0.0].iter().find_map(|k| self.agrupar(&v, self.vao * k)) else { return };
+        // As que não estão à mostra continuam na área, no fim.
+        let mut todas = vec![];
+        n.janelas(&mut todas);
+        let par = |um, h| No::Par { lado: None, parte: 0.5, um: Box::new(um), dois: Box::new(No::Janela(h)) };
+        self.areas[a].raiz = Some(todas.into_iter().filter(|h| !v.contains(h)).fold(novo, par));
+    }
+    /// De todas as divisões em que as janelas cabem com esse espaço, a que deixa a menor delas maior.
+    fn agrupar(&self, v: &[isize], vao: f32) -> Option<No> {
+        /// O tamanho que um grupo pede, e de que dois grupos ele é feito: qual, e qual jeito dele.
+        type Jeito = (f32, f32, Option<((usize, usize), (usize, usize))>);
+        fn montar(t: &[Vec<Jeito>], v: &[isize], (g, i): (usize, usize)) -> No {
+            match t[g][i].2 {
+                None => No::Janela(v[g.trailing_zeros() as usize]),
+                Some((a, b)) => No::Par { lado: None, parte: 0.5, um: Box::new(montar(t, v, a)), dois: Box::new(montar(t, v, b)) },
+            }
+        }
+        let p = self.inteiro(vao);
+        let mut t: Vec<Vec<Jeito>> = vec![vec![]; 1 << v.len()];
+        for g in 1..t.len() {
+            let mut r: Vec<Jeito> = vec![];
+            if g.is_power_of_two() {
+                let m = self.minimos.get(&v[g.trailing_zeros() as usize]).copied().unwrap_or((0.0, 0.0));
+                r.push((m.0, m.1, None));
+            }
+            // Cada grupo em dois; o primeiro fica com a janela que vem antes.
+            let mut a = (g - 1) & g;
+            while a > 0 {
+                let b = g ^ a;
+                if a & (g & g.wrapping_neg()) != 0 {
+                    for (i, x) in t[a].iter().enumerate() {
+                        for (j, y) in t[b].iter().enumerate() {
+                            let de = Some(((a, i), (b, j)));
+                            for n in [(x.0 + y.0 + vao, x.1.max(y.1), de), (x.0.max(y.0), x.1 + y.1 + vao, de)] {
+                                if n.0 <= p.l + 0.5 && n.1 <= p.a + 0.5 && !r.iter().any(|o| o.0 <= n.0 && o.1 <= n.1) {
+                                    r.retain(|o| !(n.0 <= o.0 && n.1 <= o.1));
+                                    r.push(n);
+                                }
+                            }
+                        }
+                    }
+                }
+                a = (a - 1) & g;
+            }
+            t[g] = r;
+        }
+        let tudo = t.len() - 1;
+        let justa = p.l * p.a / v.len() as f32;
+        let nota = |n: &No| {
+            let pl = self.planejar(n);
+            let mut r = vec![];
+            self.por(n, self.inteiro(pl.vao), &pl, true, &mut r);
+            r.iter().map(|(_, a)| (a.l * a.a / justa).min(1.0) * (4.0 * a.l.min(a.a) / a.l.max(a.a).max(1.0)).min(1.0)).fold(1.0f32, f32::min)
+        };
+        (0..t[tudo].len()).map(|i| montar(&t, v, (tudo, i))).map(|n| (nota(&n), n)).max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
+    }
+    /// A divisão de verdade: ninguém fica menor do que aceita.
+    fn dividido(&self, p: Pedaco, parte: f32, um: &No, dois: &No, pl: &Plano, minimos: bool) -> (Corte, Pedaco, Pedaco) {
+        let corte = pl.corte(dois);
+        let (ma, mb) = if minimos { (self.minimo_de(um, pl), self.minimo_de(dois, pl)) } else { ((0.0, 0.0), (0.0, 0.0)) };
+        let (livre, ma, mb) = if corte == Corte::EmCima { (p.a - pl.vao, ma.1, mb.1) } else { (p.l - pl.vao, ma.0, mb.0) };
         let parte = if livre <= 0.0 {
             0.5
         } else if ma + mb > livre {
             ma / (ma + mb)
         } else {
-            parte.clamp(ma / livre, 1.0 - mb / livre)
+            // Justos, os dois limites se cruzam por um arredondamento: `clamp` não aceitaria.
+            parte.min(1.0 - mb / livre).max(ma / livre)
         };
-        let (a, b) = self.cortar(p, deitado, parte);
-        (deitado, (a, ia), (b, ib))
+        let (a, b) = pl.cortar(p, corte, parte);
+        (corte, a, b)
     }
-    fn por(&self, n: &No, p: Lugar, r: &mut Vec<(isize, Pedaco)>) {
+    fn por(&self, n: &No, p: Pedaco, pl: &Plano, minimos: bool, r: &mut Vec<(isize, Pedaco)>) {
         match n {
-            No::Janela(h) => r.push((*h, p.0)),
-            No::Par { lado, parte, um, dois } => match (self.viva(um), self.viva(dois)) {
+            No::Janela(h) => r.push((*h, p)),
+            No::Par { parte, um, dois, .. } => match (self.viva(um), self.viva(dois)) {
                 (true, true) => {
-                    let (_, a, b) = self.dividido(p, *lado, *parte, um, dois);
-                    self.por(um, a, r);
-                    self.por(dois, b, r);
+                    let (_, a, b) = self.dividido(p, *parte, um, dois, pl, minimos);
+                    self.por(um, a, pl, minimos, r);
+                    self.por(dois, b, pl, minimos, r);
                 }
-                (true, false) => self.por(um, p, r),
-                (false, true) => self.por(dois, p, r),
+                (true, false) => self.por(um, p, pl, minimos, r),
+                (false, true) => self.por(dois, p, pl, minimos, r),
                 _ => {}
             },
         }
@@ -235,7 +420,8 @@ impl Ladrilho {
     fn lugares(&self, a: usize) -> Vec<(isize, Pedaco)> {
         let mut r = vec![];
         if let Some(n) = self.areas[a].raiz.as_ref().filter(|n| self.viva(n)) {
-            self.por(n, (self.inteiro(), self.inteiro()), &mut r);
+            let pl = self.planejar(n);
+            self.por(n, self.inteiro(pl.vao), &pl, true, &mut r);
         }
         r
     }
@@ -272,9 +458,17 @@ impl Ladrilho {
             self.areas[self.ativa].foco = v[j as usize];
             return true;
         }
-        let Some(h) = self.ao_lado(x, y) else { return false };
+        let Some(h) = self.ao_lado(x, y).or_else(|| self.na_pilha(x + y)) else { return false };
         self.areas[self.ativa].foco = h;
         true
+    }
+    /// A seguinte, ou a anterior, das que dividem o mesmo lugar com a que está em uso.
+    fn na_pilha(&self, d: i32) -> Option<isize> {
+        let l = self.lugares(self.ativa);
+        let foco = self.areas[self.ativa].foco;
+        let i = l.iter().position(|j| j.0 == foco)?;
+        let igual = |j: &&(isize, Pedaco)| j.1 == l[i].1;
+        if d > 0 { l[i + 1..].iter().find(igual) } else { l[..i].iter().rev().find(igual) }.map(|j| j.0)
     }
     /// Troca de lugar com a vizinha.
     fn levar(&mut self, x: i32, y: i32) -> bool {
@@ -293,31 +487,34 @@ impl Ladrilho {
     fn repartir(&mut self, h: isize, deitado: bool, borda: i32, f: &dyn Fn(f32, f32) -> f32) -> bool {
         let Some(a) = self.onde(h) else { return false };
         let Some(mut raiz) = self.areas[a].raiz.take() else { return false };
-        let mudou = self.repartir_em(&mut raiz, (self.inteiro(), self.inteiro()), h, deitado, borda, f);
+        let pl = self.planejar(&raiz);
+        let mudou = self.repartir_em(&mut raiz, self.inteiro(pl.vao), &pl, h, deitado, borda, f);
         self.areas[a].raiz = Some(raiz);
         mudou
     }
-    fn repartir_em(&self, n: &mut No, p: Lugar, h: isize, quer: bool, borda: i32, f: &dyn Fn(f32, f32) -> f32) -> bool {
-        let No::Par { lado, parte, um, dois } = n else { return false };
+    #[allow(clippy::too_many_arguments)]
+    fn repartir_em(&self, n: &mut No, p: Pedaco, pl: &Plano, h: isize, quer: bool, borda: i32, f: &dyn Fn(f32, f32) -> f32) -> bool {
+        let No::Par { parte, um, dois, .. } = n else { return false };
         let no_um = um.tem(h);
         if !no_um && !dois.tem(h) {
             return false;
         }
         match (self.viva(um), self.viva(dois)) {
             (true, true) => {}
-            (true, _) => return self.repartir_em(um, p, h, quer, borda, f),
-            _ => return self.repartir_em(dois, p, h, quer, borda, f),
+            (true, _) => return self.repartir_em(um, p, pl, h, quer, borda, f),
+            _ => return self.repartir_em(dois, p, pl, h, quer, borda, f),
         }
-        let (deitado, a, b) = self.dividido(p, *lado, *parte, um, dois);
+        let (corte, a, b) = self.dividido(p, *parte, um, dois, pl, true);
         // A divisão mais de dentro tem preferência: é a que encosta na janela.
-        if if no_um { self.repartir_em(um, a, h, quer, borda, f) } else { self.repartir_em(dois, b, h, quer, borda, f) } {
+        if if no_um { self.repartir_em(um, a, pl, h, quer, borda, f) } else { self.repartir_em(dois, b, pl, h, quer, borda, f) } {
             return true;
         }
-        if deitado != quer || borda != 0 && (borda > 0) != no_um {
+        let deitado = corte == Corte::AoLado;
+        if corte == Corte::Pilha || deitado != quer || borda != 0 && (borda > 0) != no_um {
             return false;
         }
-        let livre = if deitado { p.0.l } else { p.0.a } - self.vao;
-        let agora = if deitado { a.0.l } else { a.0.a } / livre.max(1.0);
+        let livre = if deitado { p.l } else { p.a } - pl.vao;
+        let agora = if deitado { a.l } else { a.a } / livre.max(1.0);
         let minha = if no_um { agora } else { 1.0 - agora };
         let nova = f(minha, livre).clamp(MENOR, 1.0 - MENOR);
         if (nova - minha).abs() < 0.002 {
@@ -330,24 +527,24 @@ impl Ladrilho {
     fn virar(&mut self) -> bool {
         let (a, h) = (self.ativa, self.areas[self.ativa].foco);
         let Some(mut raiz) = self.areas[a].raiz.take() else { return false };
-        let ok = self.virar_em(&mut raiz, (self.inteiro(), self.inteiro()), h);
+        let pl = self.planejar(&raiz);
+        let ok = self.virar_em(&mut raiz, &pl, h);
         self.areas[a].raiz = Some(raiz);
         ok
     }
-    fn virar_em(&self, n: &mut No, p: Lugar, h: isize) -> bool {
-        let No::Par { lado, parte, um, dois } = n else { return false };
+    fn virar_em(&self, n: &mut No, pl: &Plano, h: isize) -> bool {
+        let No::Par { lado, um, dois, .. } = n else { return false };
         let (vu, vd) = (self.viva(um), self.viva(dois));
         if !(vu && vd) {
-            return self.virar_em(if vu { um } else { dois }, p, h);
+            return self.virar_em(if vu { um } else { dois }, pl, h);
         }
-        let (deitado, a, b) = self.dividido(p, *lado, *parte, um, dois);
-        if um.tem(h) && self.virar_em(um, a, h) || dois.tem(h) && self.virar_em(dois, b, h) {
+        if um.tem(h) && self.virar_em(um, pl, h) || dois.tem(h) && self.virar_em(dois, pl, h) {
             return true;
         }
         if !um.tem(h) && !dois.tem(h) {
             return false;
         }
-        *lado = Some(!deitado);
+        *lado = Some(pl.corte(dois) != Corte::AoLado);
         true
     }
     /// Todas do mesmo tamanho: cada divisão dá a cada lado conforme quantas janelas ele tem.
@@ -516,7 +713,6 @@ impl Arranjo for Ladrilho {
     fn soltou(&mut self, h: isize, r: Caixa, era: Caixa, ponto: (i32, i32)) {
         let mudou = |a: i32, b: i32| (a - b).abs() > 8;
         if mudou(r.l, era.l) || mudou(r.a, era.a) {
-            self.minimos.remove(&h);
             for (deitado, novo, velho, comeco) in [(true, r.l, era.l, mudou(r.x, era.x)), (false, r.a, era.a, mudou(r.y, era.y))] {
                 if mudou(novo, velho) {
                     let d = (novo - velho) as f32;
@@ -586,11 +782,12 @@ impl Arranjo for Ladrilho {
     fn arrumar(&mut self) -> Vec<(isize, Caixa)> {
         let mut r = vec![];
         for a in 0..self.areas.len() {
+            self.reagrupar(a);
             let lado = (a as i32 - self.ativa as i32).signum();
             let (dx, dy) = if self.de_lado { (lado * (self.tela.l + ALEM), 0) } else { (0, lado * (self.tela.a + ALEM)) };
             let area = &self.areas[a];
             for (h, p) in self.lugares(a) {
-                let p = if area.cheia && area.foco == h { self.inteiro() } else { p };
+                let p = if area.cheia && area.foco == h { self.inteiro(self.vao) } else { p };
                 let (x0, y0, x1, y1) = (p.x.round() as i32, p.y.round() as i32, (p.x + p.l).round() as i32, (p.y + p.a).round() as i32);
                 r.push((h, Caixa { x: x0 + dx, y: y0 + dy, l: (x1 - x0).max(1), a: (y1 - y0).max(1) }));
             }
@@ -801,9 +998,100 @@ mod testes {
         r.minimo(3, 0, 700);
         assert!(de(&mut r, 3).a >= 699);
         certo(&mut r);
-        // Não cabe: divide conforme o que cada uma pede, sem passar da tela.
+        // Lado a lado não cabe: passam a ficar uma em cima da outra.
         r.minimo(1, 1500, 0);
         certo(&mut r);
+        assert_eq!(de(&mut r, 1).l, 1904);
+    }
+    /// Os mínimos de um navegador, um terminal, um programa de conversa e os Ajustes: lado a lado pediriam 1971 pixels, fora os vãos.
+    #[test]
+    fn quatro_que_nao_cabem_como_de_costume() {
+        for vao in [0.0, 8.0, 14.0, 24.0, 64.0] {
+            let mut r = Ladrilho::novo(V, T, vao, true);
+            r.sincronizar(&[1, 2, 3, 4], &|_| true);
+            let min = [(1, 663, 120), (2, 362, 242), (3, 602, 400), (4, 706, 553)];
+            for (h, l, a) in min {
+                r.minimo(h, l, a);
+            }
+            let l = r.arrumar();
+            for (h, ml, ma) in min {
+                let c = de(&mut r, h);
+                assert!(c.l >= ml - 1 && c.a >= ma - 1, "vão {vao}: {h} {c:?}");
+                assert!(c.x >= 0 && c.y >= 44 && c.direita() <= 1920 && c.base() <= 1080, "vão {vao}: {c:?}");
+                assert!(l.iter().all(|(j, b)| *j == h || !b.cruza(&c)), "vão {vao}: {l:?}");
+            }
+            // O espaço escolhido continua valendo entre todas, se cabe.
+            if vao <= 24.0 {
+                assert!(l.iter().all(|(_, c)| c.x as f32 >= vao && 1920.0 - c.direita() as f32 >= vao - 1.0), "{l:?}");
+            }
+            // A que fechou devolve a divisão de costume.
+            r.sincronizar(&[1, 2, 3], &|h| h != 4);
+            assert!(de(&mut r, 1).a as f32 >= 1035.0 - 2.0 * vao);
+        }
+    }
+    /// Os programas do winshell: só cabem duas em cima e duas embaixo, e a divisão de costume é uma dentro da outra.
+    #[test]
+    fn reagrupa_antes_de_empilhar() {
+        let inteiras = |r: &mut Ladrilho| {
+            let l = r.arrumar();
+            for (i, (_, a)) in l.iter().enumerate() {
+                assert!(a.x >= 0 && a.y >= 36 && a.direita() <= 1920 && a.base() <= 1080, "{a:?}");
+                assert!(l[i + 1..].iter().all(|(_, b)| !a.cruza(b)), "{l:?}");
+            }
+            l
+        };
+        for vao in [0.0, 8.0, 14.0, 24.0] {
+            let mut r = com(4);
+            r.vao = vao;
+            for (h, l, a) in [(1, 546, 373), (2, 766, 513), (3, 706, 553), (4, 626, 433)] {
+                r.minimo(h, l, a);
+            }
+            assert_eq!(inteiras(&mut r), r.arrumar());
+            // Uma fechou: as outras ficam com o lugar dela.
+            r.sincronizar(&[1, 2, 4], &|h| h != 3);
+            let usado: i64 = inteiras(&mut r).iter().map(|(_, c)| c.l as i64 * c.a as i64).sum();
+            assert!(usado > 1920 * 1036 * 85 / 100, "{vao}: {usado}");
+        }
+        // Uma minimizada não some da área.
+        let mut r = com(5);
+        r.sincronizar(&[1, 2, 3, 4], &|_| true);
+        for (h, l, a) in [(1, 546, 373), (2, 766, 513), (3, 706, 553), (4, 626, 433)] {
+            r.minimo(h, l, a);
+        }
+        certo(&mut r);
+        assert!(r.tem(5));
+    }
+    /// Nem virando cabe: as que sobram dividem o lugar, inteiras na tela, e as setas passam por elas.
+    #[test]
+    fn sem_espaco_vira_pilha() {
+        let mut r = com(5);
+        for h in 1..=5 {
+            r.minimo(h, 900, 700);
+        }
+        let l = r.arrumar();
+        for (i, (_, a)) in l.iter().enumerate() {
+            assert!(a.l >= 899 && a.a >= 699 && a.x >= 0 && a.direita() <= 1920 && a.base() <= 1080, "{a:?}");
+            assert!(l[i + 1..].iter().all(|(_, b)| a == b || !a.cruza(b)), "{l:?}");
+        }
+        let mut vistas = HashSet::from([r.em_uso().unwrap()]);
+        for k in [Fixo::Esquerda, Fixo::Direita] {
+            while r.tecla(k) && vistas.insert(r.em_uso().unwrap()) {}
+        }
+        for k in [Fixo::Acima, Fixo::Abaixo, Fixo::Esquerda, Fixo::Acima] {
+            for _ in 0..5 {
+                r.tecla(k);
+                vistas.insert(r.em_uso().unwrap());
+            }
+        }
+        assert_eq!(vistas.len(), 5);
+        // Nada disto pode custar caro, nem com muitas janelas.
+        let mut r = com(12);
+        for h in 1..=12 {
+            r.minimo(h, 700, 500);
+        }
+        let t = std::time::Instant::now();
+        r.arrumar();
+        assert!(t.elapsed().as_millis() < 1500, "{:?}", t.elapsed());
     }
     #[test]
     fn guarda_e_volta() {

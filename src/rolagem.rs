@@ -46,6 +46,8 @@ pub struct Rolagem {
     pub vao: u32,
     /// Contorno com a cor de destaque na janela em uso.
     pub contorno: bool,
+    /// Passar o ponteiro por cima de uma janela já a põe em uso.
+    pub foco_mouse: bool,
     pub dock: Dock,
 }
 /// O Dock do jeito macOS.
@@ -62,7 +64,7 @@ pub const VAOS: [(&str, u32); 4] = [(marca!("None"), 0), (marca!("Small"), 8), (
 pub const LADOS: [(&str, u32); 3] = [(marca!("Small"), 40), (marca!("Medium"), 50), (marca!("Large"), 64)];
 impl Default for Rolagem {
     fn default() -> Self {
-        Rolagem { modo: Modo::Rolar, ultimo: Modo::Rolar, largura: 1, vao: 8, contorno: true, dock: Dock { lado: 50, amplia: true, esconde: false } }
+        Rolagem { modo: Modo::Rolar, ultimo: Modo::Rolar, largura: 1, vao: 8, contorno: true, foco_mouse: true, dock: Dock { lado: 50, amplia: true, esconde: false } }
     }
 }
 /// O modo gravado, ou a escolha de ligado e desligado das versões que só tinham as roláveis.
@@ -80,6 +82,7 @@ impl Rolagem {
             largura: p.numero("Largura").map_or(d.largura, |v| (v as usize).min(LARGURAS.len() - 1)),
             vao: p.numero("Vao").map_or(d.vao, |v| v.min(64)),
             contorno: sim("Contorno", d.contorno),
+            foco_mouse: sim("FocoMouse", d.foco_mouse),
             dock: Dock { lado: p.numero("DockLado").map_or(d.dock.lado, |v| v.clamp(32, 80)), amplia: sim("DockAmplia", d.dock.amplia), esconde: sim("DockEsconde", d.dock.esconde) },
         }
     }
@@ -93,6 +96,7 @@ impl Rolagem {
             ("Largura", self.largura as u32),
             ("Vao", self.vao),
             ("Contorno", self.contorno as u32),
+            ("FocoMouse", self.foco_mouse as u32),
             ("DockLado", self.dock.lado),
             ("DockAmplia", self.dock.amplia as u32),
             ("DockEsconde", self.dock.esconde as u32),

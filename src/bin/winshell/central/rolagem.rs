@@ -7,6 +7,7 @@ use crate::motor::{
     mover::{self, Impulso, Mover, Pedido},
     arranjo::Arranjo,
     ladrilho::Ladrilho,
+    ponteiro::Ponteiro,
     rolar::{Caixa, Rolar},
 };
 use std::collections::HashSet;
@@ -27,8 +28,16 @@ pub struct Faixa {
     foco: isize,
     contornada: isize,
     na_mao: isize,
+    /// O tamanho dela quando você a pegou.
+    pegou: (i32, i32),
     /// Mandada sair de maximizada: até ela obedecer, não conta como pedido seu.
     voltando: Option<(isize, Instant)>,
+    /// Só com o foco seguindo o mouse.
+    ponteiro: Option<Ponteiro>,
+    /// A janela embaixo do ponteiro na última vez que ele andou.
+    sob: isize,
+    /// Onde o ponteiro estava quando as janelas andaram. Até ele sair dali, quem mudou de lugar foram elas, e não ele.
+    parado: Option<(i32, i32)>,
 }
 pub type Devolvida = (isize, WINDOWPLACEMENT, Vec<Caixa>);
 /// Está onde a arrumação a pôs? O tamanho é o mesmo; o lugar pode vir empurrado pela altura de uma barra, para caber na área nova.
@@ -74,6 +83,9 @@ impl Central {
             return;
         }
         let cfg = Rolagem::ler();
+        if self.manda() {
+            nativa::dispensar_encaixe(cfg.modo.arruma());
+        }
         // Antes de a barra e o Dock mudarem a área livre, e com ela a arrumação.
         let era = self.com_faixa(|f| f.r.arrumar()).unwrap_or_default();
         self.por_modo(&cfg);
@@ -85,8 +97,10 @@ impl Central {
                     d.2.push(r);
                 }
             }
+            self.ligar_encaixe(Some(cfg.vao));
             return;
         }
+        self.ligar_encaixe(None);
         let (tela, livre) = mover::monitor();
         let vao = cfg.vao as f32 * self.escala();
         let largura = LARGURAS[cfg.largura].1;
@@ -111,6 +125,7 @@ impl Central {
             })
             .is_some()
         {
+            self.seguir_ponteiro();
             self.arrumar();
             return self.contornar();
         }
@@ -131,8 +146,13 @@ impl Central {
             foco: 0,
             contornada: 0,
             na_mao: 0,
+            pegou: (0, 0),
             voltando: None,
+            ponteiro: None,
+            sob: 0,
+            parado: None,
         });
+        self.seguir_ponteiro();
         // As que já estavam abertas entram da esquerda para a direita, e as maximizadas ocupam a tela.
         let mut novas: Vec<isize> = abertas.into_iter().filter(|h| self.com_faixa(|f| !f.r.tem(*h)) == Some(true)).collect();
         novas.sort_by_key(|h| mover::lugar(*h).map(|c| c.x));
@@ -287,6 +307,7 @@ impl Central {
         let Some((n, atual)) = self.com_faixa(|f| {
             let mut lugares = f.r.arrumar();
             lugares.retain(|x| x.0 != f.na_mao);
+            f.parado = Some(mover::ponteiro());
             let v = f.r.vista();
             let impulso = impulso.map(|(x, y)| Impulso { janelas: f.r.da_coluna(), x: x * v.l as f32 * 0.09, y: y * v.a as f32 * 0.11 });
             f.mover.mandar(Pedido { lugares, vista: v, desliza, atravessa: f.r.passa_por_tras(), impulso });
@@ -331,11 +352,50 @@ impl Central {
         }
     }
 
+    fn seguir_ponteiro(&self) {
+        let central = self.h.0 as isize;
+        self.com_faixa(|f| match (f.cfg.foco_mouse, &f.ponteiro) {
+            (true, None) => f.ponteiro = Ponteiro::seguir(central),
+            (false, Some(_)) => f.ponteiro = None,
+            _ => {}
+        });
+    }
+    /// O ponteiro andou. Entrar em outra janela da arrumação a põe em uso, como se você tivesse clicado, menos quando isso atrapalharia: com
+    /// um botão apertado, um menu, um painel ou um diálogo aberto.
+    pub(super) fn faixa_ponteiro(&self) {
+        if mover::ocupada() || self.painel.get().is_some() || self.visao.get().is_some() || frente_da_casa() {
+            return;
+        }
+        let frente = janelas::da_frente();
+        let p = mover::ponteiro();
+        let h = mover::sob(p);
+        let vai = self.com_faixa(|f| {
+            if !f.cfg.foco_mouse || f.na_mao != 0 {
+                return false;
+            }
+            if f.parado.is_some_and(|q| (p.0 - q.0).abs().max((p.1 - q.1).abs()) < 12) {
+                f.sob = h;
+                return false;
+            }
+            f.parado = None;
+            if std::mem::replace(&mut f.sob, h) == h || h == frente || !f.r.tem(h) || !(f.r.tem(frente) || mover::area_de_trabalho(frente)) {
+                return false;
+            }
+            // Uma beirada que mal aparece não puxa a faixa: só a que está mais dentro do que fora.
+            let v = f.r.vista();
+            mover::lugar(h).is_some_and(|r| (r.direita().min(v.direita()) - r.x.max(v.x)) * 2 >= r.l)
+        });
+        if vai == Some(true) {
+            janelas::por_na_frente(HWND(h as _));
+        }
+    }
+
     // Com o mouse ------------------------------------------------------------------------------------------------------------
     pub(super) fn faixa_pegou(&self, h: isize) {
         self.com_faixa(|f| {
             if f.r.tem(h) {
                 f.na_mao = h;
+                f.pegou = mover::lugar(h).map_or((0, 0), |r| (r.l, r.a));
             }
         });
     }
@@ -347,7 +407,11 @@ impl Central {
             // Solta no topo da tela, o Windows a maximiza: isso é tratado como o botão de maximizar.
             if !mover::maximizada(h) {
                 let era = f.r.arrumar().into_iter().find(|x| x.0 == h);
-                if let (Some((_, era)), Some(r)) = (era, mover::lugar(h)) {
+                if let (Some((_, era)), Some(mut r)) = (era, mover::lugar(h)) {
+                    // Só arrastada: se ela ainda não tinha o tamanho certo, isso não foi pedido seu.
+                    if (r.l - f.pegou.0).abs() <= 2 && (r.a - f.pegou.1).abs() <= 2 {
+                        (r.l, r.a) = (era.l, era.a);
+                    }
                     f.r.soltou(h, r, era, mover::ponteiro());
                     f.r.focou(h);
                 }
@@ -393,6 +457,12 @@ impl Central {
             self.contornar();
         }
         true
+    }
+    /// A última área à mostra está sempre vazia.
+    pub(super) fn ir_vazia(&self) {
+        if let Some(n) = self.com_faixa(|f| f.r.areas().0) {
+            self.ir_area(n - 1);
+        }
     }
     pub(super) fn levar_ate(&self, i: usize) {
         let Some((mudou, de)) = self.com_faixa(|f| {

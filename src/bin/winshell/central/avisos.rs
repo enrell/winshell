@@ -1,6 +1,6 @@
 //! O que fazer com cada aviso do Windows: janelas que mudam, ícones da bandeja, minuto, bateria, aparência, monitor e Explorer.
 use super::*;
-use crate::motor::{ajudante, mover};
+use crate::motor::{ajudante, mover, ponteiro};
 
 impl Central {
     pub(super) fn reler(&self) {
@@ -269,7 +269,12 @@ impl Central {
             }
             ATUALIZAR => self.atualizar(),
             LUGAR => self.lugar(),
-            mover::MINIMO => self.faixa_minimo(w as isize, l as i32, (l as i64 >> 32) as i32),
+            mover::MINIMO => {
+                let min = (l as i32, (l as i64 >> 32) as i32);
+                self.faixa_minimo(w as isize, min.0, min.1);
+                self.encaixe_minimo(w as isize, min);
+            }
+            ponteiro::ANDOU => self.faixa_ponteiro(),
             ajudante::LIGOU => self.faixa_reler(),
             BANDEJA => self.ler_icones(),
             SAIU => self.em(if w == 1 { RECOLHER_DOCA } else { RECOLHER }, 500),
@@ -308,8 +313,14 @@ impl Central {
                 vigia::TAMANHO => self.juntar(CHEIA, 120),
                 vigia::NATIVA => self.juntar(NATIVA, 60),
                 vigia::TERMINOU => self.juntar(LIMPAR, 100),
-                vigia::PEGOU => self.faixa_pegou(l),
-                vigia::SOLTOU => self.faixa_soltou(l),
+                vigia::PEGOU => {
+                    self.faixa_pegou(l);
+                    self.encaixe_pegou(l);
+                }
+                vigia::SOLTOU => {
+                    self.faixa_soltou(l);
+                    self.encaixe_soltou(l);
+                }
                 vigia::MINIMIZOU => self.reler_logo(),
                 _ => {}
             },
@@ -336,6 +347,7 @@ impl Central {
                     COPIAS => self.cuidar_copias(),
                     RESERVA => self.conferir_reserva(),
                     DEVOLVER => self.conferir_devolvidas(),
+                    ENCAIXE => self.encaixe_arrastando(),
                     LIMPAR => {
                         if self.com(|e| e.bandeja.limpar()) == Some(true) {
                             self.redesenhar();
@@ -363,6 +375,7 @@ impl Central {
                 teclado::reler();
                 self.ligar_rolagem();
             }
+            WM_SETTINGCHANGE if nativa::aviso_do_encaixe(w) => {}
             WM_SETTINGCHANGE => {
                 self.vista_mudou();
                 self.minuto();
@@ -398,6 +411,7 @@ impl Central {
         unsafe {
             let _ = DeregisterShellHookWindow(self.h);
             self.soltar_faixa(true);
+            self.ligar_encaixe(None);
             if let Some(b) = self.barra.get() {
                 if self.reservado.take().is_some() {
                     lugares::liberar(b.h);

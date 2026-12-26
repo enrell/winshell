@@ -79,14 +79,19 @@ fn linha(q: Qual) -> String {
 }
 const FILEIRAS: [(&[u8], f32); 4] = [(b"1234567890", 0.0), (b"QWERTYUIOP", 0.5), (b"ASDFGHJKL\xBA", 0.75), (b"ZXCVBNM", 1.25)];
 /// Os que o Windows guarda para si, para consulta.
-const DO_WINDOWS: [(&str, &str); 7] = [
+const DO_WINDOWS: [(&str, &str); 5] = [
     (marca!("Lock the PC"), "Win + L"),
     (marca!("Show the desktop"), "Win + D"),
     (marca!("Capture part of the screen"), "Win + Shift + S"),
-    (marca!("Snap the window"), marca!("Win + arrows")),
     (marca!("Switch windows"), "Alt + Tab"),
-    (marca!("Send the window to the other monitor"), marca!("Win + Shift + arrows")),
     (marca!("Emoji and symbols"), "Win + ."),
+];
+/// Com as janelas soltas, as teclas que eram do encaixe do Windows.
+const ENCAIXE: [(&str, &str); 4] = [
+    (marca!("To a side, a corner or the whole screen"), marca!("Win + arrows")),
+    (marca!("Straight to one of the four halves"), marca!("Win + Alt + arrows")),
+    (marca!("Send the window to the other monitor"), marca!("Win + Shift + arrows")),
+    (marca!("With the mouse"), marca!("drag to the edge")),
 ];
 
 impl Ajustes {
@@ -298,10 +303,18 @@ impl Ajustes {
             let i = |n: &str, pasta| ItemMenu::novo(n, Acao::Atalho(Pedido::Novo { pasta }));
             self.menu = Some(Menu::de_botao(vec![i(t!("Program or file"), false).icone(ic::DOCUMENTO), i(t!("Folder"), true).icone(ic::PASTA)], li.ctl.centro(li.ctl.l, 40.0)));
         }
+        if !rolaveis {
+            l.grupo(q, t!("Snap the window"), t!("They replace the ones from Windows while winshell is running"));
+            for (n, t) in ENCAIXE {
+                let (n, t) = (t!(n), t!(t));
+                let w = q.d.largura(t, &Estilo::novo(14.0).forte()) + 4.0;
+                let li = l.linha(q, ("encaixe", n), n, "", w);
+                l.valor(q, &li, t);
+            }
+        }
         l.grupo(q, t!("From Windows"), t!("They work as long as you don't use the same keys above"));
-        // Com as roláveis, as setas são delas.
-        for (n, t) in DO_WINDOWS.into_iter().filter(|x| !(rolaveis && x.1.ends_with("arrows"))) {
-            let (n, t) = (t!(n), t!(t));
+        for (n, t) in DO_WINDOWS {
+            let n = t!(n);
             let w = q.d.largura(t, &Estilo::novo(14.0).forte()) + 4.0;
             let li = l.linha(q, ("windows", n), n, "", w);
             l.valor(q, &li, t);
