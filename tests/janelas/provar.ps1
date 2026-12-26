@@ -47,7 +47,7 @@ function Foto($n) {
   $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = [Drawing.Bitmap]::new($r.Width, $r.Height); $g = [Drawing.Graphics]::FromImage($b)
   $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$fotos/$n.png"); $g.Dispose(); $b.Dispose()
 }
-function Onde($t) { $r = [W]::Livre(); Diz "       $t`: free $($r.L),$($r.T) to $($r.R),$($r.B); taskbar found: $([W]::Quem([W]::FindWindowW('Shell_TrayWnd', $null))); in front: $([W]::Quem([W]::GetForegroundWindow()))" }
+function Onde($t) { $r = [W]::Livre(); Diz "       $t`: free $($r.L),$($r.T) to $($r.D),$($r.B); taskbar found: $([W]::Quem([W]::FindWindowW('Shell_TrayWnd', $null))); in front: $([W]::Quem([W]::GetForegroundWindow()))" }
 # Sem um terminal novo para cada programa: a compilação de teste escreve no desta prova.
 function Abre($p, $a) { if ($a) { Start-Process -NoNewWindow "$bin/$p.exe" $a } else { Start-Process -NoNewWindow "$bin/$p.exe" } }
 function Tecla([byte[]]$k) { foreach ($x in $k) { [W]::keybd_event($x, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }; [array]::Reverse($k); foreach ($x in $k) { [W]::keybd_event($x, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 } }
@@ -70,7 +70,7 @@ Nossas | Where-Object { $_.Titulo -eq 'System Properties' } | ForEach-Object { [
 Onde 'start'
 # Uma faixa qualquer, sem o winshell: o Windows desta máquina reserva espaço para alguém?
 $fx = [System.Windows.Forms.Form]::new(); $bd = [W+B]::new(); $bd.N = [Runtime.InteropServices.Marshal]::SizeOf($bd); $bd.H = $fx.Handle; $bd.E = 1; $bd.M = 0x8001
-$cx = [W+R]::new(); $cx.R = $tela.Width; $cx.B = 40; $bd.C = $cx
+$cx = [W+R]::new(); $cx.D = $tela.Width; $cx.B = 40; $bd.C = $cx
 [void][W]::SHAppBarMessage(0, [ref]$bd); [void][W]::SHAppBarMessage(3, [ref]$bd); Start-Sleep 1; Onde 'someone else reserves 40'
 $script:reserva = [W]::Livre().T -ge 40; [void][W]::SHAppBarMessage(1, [ref]$bd); Start-Sleep 1; $fx.Dispose()
 Abre winshell-arquivos "$raiz"; Start-Sleep 2
