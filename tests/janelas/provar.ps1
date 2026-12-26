@@ -159,6 +159,29 @@ if ([W]::GetForegroundWindow() -eq $h) {
   Tecla 0x5B, 0x10, 0x28; Start-Sleep 1; $a = @(& $apps) | Where-Object H -eq $h
   Confere 'floating: Win+Shift+Down gives the old size back' ([Math]::Abs($a.L - $antes.L) -le 2 -and [Math]::Abs($a.X - $antes.X) -le 2)
 } else { Confere 'floating: the window came to the front for the snap test' $false }
+# Captura de tela, com a tecla e o mouse.
+[System.Windows.Forms.Clipboard]::Clear()
+Tecla @(0x2C); Start-Sleep 3; Foto '9-captura'
+Confere 'Print Screen freezes the screen to choose from' ([bool](Nossas | Where-Object { $_.Classe -like 'WinshellCaptura*' -and $_.L -ge $tela.Width }))
+[void][W]::SetCursorPos(300, 300); Start-Sleep -Milliseconds 200; [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+foreach ($i in 1..10) { [void][W]::SetCursorPos(300 + 40 * $i, 300 + 20 * $i); Start-Sleep -Milliseconds 30 }
+Foto '9-captura-area'; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 3; Foto '9-captura-cartao'
+$i = [System.Windows.Forms.Clipboard]::GetImage(); Confere "dragging copies that area ($($i.Width) x $($i.Height))" ([Math]::Abs($i.Width - 400) -le 2 -and [Math]::Abs($i.Height - 200) -le 2)
+Tecla 0x5B, 0x10, 0x53; Start-Sleep 3; $c = [bool](Nossas | Where-Object { $_.Classe -like 'WinshellCaptura*' -and $_.L -ge $tela.Width }); Tecla @(0x1B); Start-Sleep 1
+Confere 'Win+Shift+S does the same, and Esc closes it' ($c -and -not (Nossas | Where-Object { $_.Classe -like 'WinshellCaptura*' -and $_.L -ge $tela.Width }))
+
+# Player com um som feito aqui. O Windows Server não traz o tocador: mesmo sem tocar, a janela tem de abrir e responder.
+$wav = "$env:TEMP/tom.wav"; $n = 8000 * 20; $m = [IO.MemoryStream]::new(); $w = [IO.BinaryWriter]::new($m)
+$w.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $w.Write([int](36 + $n)); $w.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $w.Write([int]16); $w.Write([int16]1); $w.Write([int16]1); $w.Write([int]8000); $w.Write([int]8000); $w.Write([int16]1); $w.Write([int16]8)
+$w.Write([Text.Encoding]::ASCII.GetBytes('data')); $w.Write([int]$n); $w.Write([byte[]](0..($n - 1) | ForEach-Object { 128 + ($_ % 40) })); [IO.File]::WriteAllBytes($wav, $m.ToArray())
+Abre winshell-player "`"$wav`""; Start-Sleep 3; Foto '10-player'
+$p = Nossas | Where-Object Classe -eq 'WinshellPlayer'; Mostra $p; Confere 'the player opens' ([bool]$p)
+if ($p) {
+  [void][W]::SetForegroundWindow($p.H); Start-Sleep 1; Tecla @(0x7A); Start-Sleep 2; Foto '10-player-cheio'; $q = Nossas | Where-Object Classe -eq 'WinshellPlayer'; Mostra $q
+  Confere 'F11 fills the screen' ($q.X -le 0 -and $q.Y -le 0 -and $q.L -ge $tela.Width -and $q.A -ge $tela.Height)
+  Tecla @(0x7A); Start-Sleep 2; $q = Nossas | Where-Object Classe -eq 'WinshellPlayer'; Confere 'F11 again gives the old size back' ([Math]::Abs($q.L - $p.L) -le 2 -and [Math]::Abs($q.X - $p.X) -le 2)
+  [void][W]::PostMessageW($p.H, 0x10, 0, 0); Start-Sleep 2; Confere 'the player closes' (-not (Get-Process winshell-player -ErrorAction SilentlyContinue))
+}
 foreach ($m in 1, 2, 3, 2, 0, 3, 1) { Set-ItemProperty $chave Modo $m -Type DWord; [void][W]::PostMessageW([IntPtr]0xffff, [W]::RegisterWindowMessageW('winshell.rolagem'), 0, 0); Start-Sleep -Milliseconds 250 }
 Start-Sleep 2; Confere 'still running after switching quickly' ([bool](Get-Process winshell -ErrorAction SilentlyContinue)); Foto '7-depressa'
 & "$bin/winshell.exe" --sair; Start-Sleep 4; Foto '8-saiu'
