@@ -167,9 +167,10 @@ impl Central {
         }
     }
     /// Quando a área livre muda, como ao esconder o Dock, o Windows devolve algumas janelas ao último lugar que lembra para aquela área: o da
-    /// arrumação. As que voltaram exatamente para lá são postas de novo onde você as tinha deixado; as outras não são tocadas.
+    /// arrumação. As que voltaram para lá são postas de novo onde você as tinha deixado; as outras não são tocadas.
     pub(super) fn conferir_devolvidas(&self) {
-        let perto = |a: Caixa, b: Caixa| [a.x - b.x, a.y - b.y, a.l - b.l, a.a - b.a].into_iter().all(|d| d.abs() <= 3);
+        // O tamanho é o mesmo; o lugar pode vir empurrado pela altura de uma barra, para caber na área nova.
+        let perto = |a: Caixa, b: Caixa| (a.l - b.l).abs() <= 3 && (a.a - b.a).abs() <= 3 && (a.x - b.x).abs() <= 3 && (a.y - b.y).abs() <= 80;
         self.devolvidas.borrow_mut().retain(|(h, antes, arrumadas)| {
             if !mover::existe(*h) {
                 return false;
