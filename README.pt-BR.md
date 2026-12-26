@@ -49,6 +49,8 @@ Escolha em Ajustes, **Janelas**, ou com o botão direito na barra. A troca é na
 - **macOS.** Janelas soltas, barra de menus em cima e um Dock que amplia, marca o que está aberto e tem a Lixeira. As janelas do winshell ganham os três botões redondos à esquerda. `Win` `Tab` espalha todas as janelas pela tela.
 - **Soltas.** Como o Windows faz.
 
+![Quatro janelas lado a lado](docs/images/tiling.png)
+
 ![Jeito macOS com todas as janelas à vista](docs/images/macos.png)
 
 Atalhos das roláveis e das lado a lado:

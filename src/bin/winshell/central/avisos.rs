@@ -428,6 +428,14 @@ impl Central {
                     let _ = DestroyWindow(b);
                 }
             }
+            // Com a barra do Windows de volta a área livre muda, e ele pode tirar do lugar as janelas que acabamos de devolver.
+            for _ in 0..5 {
+                if self.devolvidas.borrow().is_empty() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                self.conferir_devolvidas();
+            }
             PostQuitMessage(0);
         }
     }

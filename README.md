@@ -51,6 +51,8 @@ Choose in Settings, **Window layout**, or right-click the bar. The change is imm
 - **macOS.** Floating windows, a menu bar on top and a Dock with magnification, running dots and the Recycle Bin. winshell's own windows get the three round buttons on the left. `Win` `Tab` spreads every window over the screen.
 - **Floating.** The way Windows does it.
 
+![Four windows in the tiling layout](docs/images/tiling.png)
+
 ![macOS layout with every window in view](docs/images/macos.png)
 
 Shortcuts for scrolling and tiling:

@@ -132,12 +132,14 @@ Set-ItemProperty $chave DockEsconde 0 -Type DWord
 Jeito 0
 Start-Sleep 1; $l = @(& $apps); Mostra $l; Foto '6-soltas'
 $livre = [W]::Livre(); Confere 'floating: the Dock is gone, with its space' (-not (Nossas | Where-Object Classe -eq 'WinshellDoca') -and $livre.B -ge $tela.Height - 4)
-$volta = 0; foreach ($s in $soltas) { $a = $l | Where-Object H -eq $s.H; if ($a -and [Math]::Abs($a.X - $s.X) -le 4 -and [Math]::Abs($a.Y - $s.Y) -le 4 -and [Math]::Abs($a.L - $s.L) -le 4) { $volta++ } }
+function Volta($l) { $n = 0; foreach ($s in $soltas) { $a = $l | Where-Object H -eq $s.H; if ($a -and [Math]::Abs($a.X - $s.X) -le 4 -and [Math]::Abs($a.Y - $s.Y) -le 4 -and [Math]::Abs($a.L - $s.L) -le 4) { $n++ } }; $n }
+$volta = Volta $l
 Confere "floating: the windows went back to where they were ($volta of $($soltas.Count))" ($volta -eq $soltas.Count)
 foreach ($m in 1, 2, 3, 2, 0, 3, 1) { Set-ItemProperty $chave Modo $m -Type DWord; [void][W]::PostMessageW([IntPtr]0xffff, [W]::RegisterWindowMessageW('winshell.rolagem'), 0, 0); Start-Sleep -Milliseconds 250 }
 Start-Sleep 2; Confere 'still running after switching quickly' ([bool](Get-Process winshell -ErrorAction SilentlyContinue)); Foto '7-depressa'
 & "$bin/winshell.exe" --sair; Start-Sleep 4; Foto '8-saiu'
 Confere 'quitting brings the Windows taskbar back' ([bool](Nossas | Where-Object Classe -eq 'Shell_TrayWnd'))
+$l = @(& $apps); Mostra $l; $volta = Volta $l; Confere "quitting puts the windows back too ($volta of $($soltas.Count))" ($volta -eq $soltas.Count)
 $log | Set-Content "$fotos/resultado.txt"
 Get-Process winshell* -ErrorAction SilentlyContinue | Stop-Process -Force
 if ($script:falhas) { Write-Host "$($script:falhas) failed"; exit 1 }
