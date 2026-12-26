@@ -9,7 +9,6 @@ use windows::{
     core::*,
     Win32::{
         Foundation::*,
-        Graphics::Dxgi::*,
         Storage::FileSystem::*,
         System::{Ioctl::*, Power::*, SystemInformation::*, IO::DeviceIoControl},
     },
@@ -37,11 +36,7 @@ impl Disco {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, Default)]
-pub struct Placa {
-    pub nome: String,
-    pub memoria: u64,
-}
+pub use winshell::ui::gpu::Placa;
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Bateria {
     pub carga: u32,
@@ -128,23 +123,11 @@ pub fn memoria() -> (u64, u64) {
 pub fn ligado_ha() -> u64 {
     unsafe { GetTickCount64() / 1000 }
 }
-/// A mesma placa aparece uma vez por adaptador lógico; a de programa não interessa.
+/// A de mais memória primeiro.
 fn placas() -> Vec<Placa> {
-    let mut v: Vec<Placa> = vec![];
-    unsafe {
-        let Ok(f) = CreateDXGIFactory1::<IDXGIFactory1>() else { return v };
-        let mut i = 0;
-        while let Ok(a) = f.EnumAdapters1(i) {
-            i += 1;
-            let Ok(d) = a.GetDesc1() else { continue };
-            if d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
-                continue;
-            }
-            let nome = limpo(&ate_zero(&d.Description));
-            if !v.iter().any(|p| p.nome == nome) {
-                v.push(Placa { nome, memoria: d.DedicatedVideoMemory as u64 });
-            }
-        }
+    let mut v = winshell::ui::gpu::placas();
+    for p in &mut v {
+        p.nome = limpo(&p.nome);
     }
     v.sort_by_key(|p| std::cmp::Reverse(p.memoria));
     v

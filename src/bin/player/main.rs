@@ -37,6 +37,7 @@ fn main() -> windows::core::Result<()> {
             None => return Ok(()),
         }
     };
+    winshell::ui::gpu::sou_o_player();
     winshell::ui::adiantar();
     winshell::tela::iniciar()?;
     let toca = motor::iniciar();

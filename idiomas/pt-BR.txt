@@ -6582,3 +6582,42 @@ Reiniciando o vídeo…
 
 {nome} is still stuck. Only restarting the PC clears it.
 {nome} continua preso. Só reiniciando o PC ele some.
+
+Of winshell's own programs
+Dos programas do winshell
+
+Who draws
+Quem desenha
+
+This PC has only one graphics card
+Este PC só tem uma placa de vídeo
+
+Automatic|card
+Automática
+
+In the player
+No player
+
+Same as the others
+A mesma dos outros
+
+Windows chooses. The bar and its panels draw on the processor and don't change.
+O Windows escolhe. A barra e os painéis dela desenham pelo processador e não mudam.
+
+Video is the heaviest work: a stronger card may help with 4K
+Vídeo é o trabalho mais pesado: uma placa mais forte pode ajudar em 4K
+
+Not found
+Não encontrada
+
+The card you chose is no longer in this PC. Windows is choosing.
+A placa que você escolheu não está mais neste PC. O Windows está escolhendo.
+
+No monitor is connected to it: every picture has to be copied to the other card, which uses more power
+Nenhum monitor ligado nela: cada imagem precisa ser copiada para a outra placa, o que gasta mais energia
+
+Your monitor is connected to it: the shortest way to the screen
+Seu monitor está ligado nela: o caminho mais curto até a tela
+
+Graphics card of the player
+Placa de vídeo do player

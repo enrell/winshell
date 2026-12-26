@@ -35,6 +35,8 @@ const REDESENHAR: u32 = WM_APP + 0x700; const ACESSO: u32 = WM_APP + 0x701; cons
 /// Número da mensagem que chega a todas as janelas quando a aparência muda.
 pub fn aviso_aparencia() -> u32 { thread_local!(static M: u32 = unsafe { RegisterWindowMessageW(w!("winshell.aparencia")) }); M.with(|m| *m) }
 /// Avisa todas as janelas do winshell que a aparência mudou.
+fn aviso_video() -> u32 { thread_local!(static M: u32 = unsafe { RegisterWindowMessageW(w!("winshell.video")) }); M.with(|m| *m) }
+pub fn avisar_video() { unsafe { let _ = PostMessageW(Some(HWND_BROADCAST), aviso_video(), WPARAM(0), LPARAM(0)); } }
 pub fn avisar_aparencia() { unsafe { let _ = PostMessageW(Some(HWND_BROADCAST), aviso_aparencia(), WPARAM(0), LPARAM(0)); } }
 
 /// A janela, para quem precisa mandar nela. Nos testes com roteiro, `h` é nulo e nada acontece.
@@ -267,6 +269,7 @@ unsafe extern "system" fn proc_janela(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
         WM_CLOSE => { let pode = v.app.try_borrow_mut().map(|mut a| a.fechar(Punho { h })).unwrap_or(false); if pode { if let Some(p) = v.op.lembrar.and_then(Preferencias::abrir) { p.gravar_janela(h); } let _ = DestroyWindow(h); } }
         // Outro jeito de usar as janelas também muda os botões das nossas.
         _ if m == aviso_aparencia() || m == crate::rolagem::aviso() => { crate::idioma::reler(); v.ap.set(Aparencia::ler()); if v.op.tipo == Tipo::Normal { let c = COLORREF(Cor::hex(0x55555f).para_windows()); let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &c as *const _ as _, 4); } v.punho().redesenhar(); }
+        _ if m == aviso_video() => { gpu::rever(); v.punho().redesenhar(); }
         _ => return DefWindowProcW(h, m, w, l),
     }
     LRESULT(0)

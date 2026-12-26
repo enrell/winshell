@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.1
+
+**New**
+
+- Tasks can **force a program to close**: `Ctrl` `Del`, the right-click menu, or the button that replaces End when a program stops responding
+- Choose the **graphics card** that draws winshell's programs, and another one just for the player. In Settings, **Display**
+
+**Fixed**
+
+- Tasks said a program was ended even when Windows was still holding it. Now it checks, says it's stuck, and, when the program still holds video memory, offers to restart the video. No program can force a driver to let go, so sometimes only restarting the PC works
+
 ## 0.3.0
 
 **New**

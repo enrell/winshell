@@ -18,9 +18,62 @@ thread_local! {
     static COMPOSITOR: ManuallyDrop<RefCell<Option<(DispatcherQueueController, Compositor)>>> = const { ManuallyDrop::new(RefCell::new(None)) };
 }
 
-fn dispositivo(tipo: D3D_DRIVER_TYPE) -> Result<ID3D11Device> { unsafe {
-    let mut d = None;
-    D3D11CreateDevice(None, tipo, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED, None, D3D11_SDK_VERSION, Some(&mut d), None, None)?;
+/// Uma placa de vídeo do PC. O número que o Windows dá a ela muda a cada vez que liga; a chave, que é o fabricante e o modelo, não.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Placa { pub nome: String, pub chave: String, pub memoria: u64, /// Tem algum monitor ligado nela.
+    pub com_tela: bool }
+fn adaptadores() -> Vec<(IDXGIAdapter1, DXGI_ADAPTER_DESC1)> { unsafe {
+    let Ok(f) = CreateDXGIFactory1::<IDXGIFactory1>() else { return vec![] };
+    // A que desenha pelo processador não é uma placa.
+    (0..).map_while(|i| f.EnumAdapters1(i).ok()).filter_map(|a| { let d = a.GetDesc1().ok()?; (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0).then_some((a, d)) }).collect()
+} }
+fn chave(d: &DXGI_ADAPTER_DESC1) -> String { format!("{:04x}:{:04x}", d.VendorId, d.DeviceId) }
+/// As placas do PC, a que o Windows prefere primeiro. Demora alguns milissegundos: não chame ao desenhar.
+pub fn placas() -> Vec<Placa> {
+    let mut v: Vec<Placa> = vec![];
+    for (a, d) in adaptadores() {
+        let n = d.Description.iter().position(|c| *c == 0).unwrap_or(d.Description.len()); let com_tela = unsafe { a.EnumOutputs(0) }.is_ok();
+        let p = Placa { nome: String::from_utf16_lossy(&d.Description[..n]), chave: chave(&d), memoria: d.DedicatedVideoMemory as u64, com_tela };
+        // Duas iguais contam como uma: a chave não as separa.
+        match v.iter_mut().find(|x| x.chave == p.chave) { Some(x) => x.com_tela |= com_tela, None => v.push(p) }
+    }
+    v
+}
+/// Para quem vale a escolha. O player pode ter a dele: decodificar vídeo é o trabalho mais pesado daqui.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Uso { Tudo, Player }
+static USO_DO_PLAYER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Este programa é o player. Chame antes da primeira janela.
+pub fn sou_o_player() { USO_DO_PLAYER.store(true, std::sync::atomic::Ordering::Relaxed); }
+impl Uso { fn valor(self) -> &'static str { match self { Uso::Tudo => "Placa", Uso::Player => "PlacaDoPlayer" } } }
+/// A chave da placa escolhida nos Ajustes. `None`: a que o Windows preferir; para o player, a mesma dos outros programas.
+pub fn escolhida(u: Uso) -> Option<String> { crate::tela::Preferencias::abrir("Video")?.texto(u.valor()).filter(|t| !t.is_empty()) }
+/// Grava e avisa os programas abertos, que trocam na hora.
+pub fn escolher(u: Uso, chave: Option<&str>) {
+    let Some(p) = crate::tela::Preferencias::abrir("Video") else { return };
+    match chave { Some(c) => p.gravar_texto(u.valor(), c), None => p.apagar(u.valor()) }
+    super::janela::avisar_video();
+}
+/// A placa escolhida, se ela ainda está no PC.
+fn preferida() -> Option<IDXGIAdapter1> {
+    let player = USO_DO_PLAYER.load(std::sync::atomic::Ordering::Relaxed);
+    let c = player.then(|| escolhida(Uso::Player)).flatten().or_else(|| escolhida(Uso::Tudo))?;
+    adaptadores().into_iter().find(|(_, d)| chave(d) == c).map(|x| x.0)
+}
+/// A escolha mudou. Se for outra placa, o próximo quadro recria tudo nela.
+pub fn rever() {
+    if PROCESSADOR.with(Cell::get) { return; }
+    let Some(g) = ATUAL.with(|a| a.borrow().clone()) else { return };
+    let luid = |a: IDXGIAdapter| unsafe { a.GetDesc() }.ok().map(|d| (d.AdapterLuid.HighPart, d.AdapterLuid.LowPart));
+    let quer = preferida().or_else(|| adaptadores().into_iter().next().map(|x| x.0)).and_then(|a| luid(a.into()));
+    let atual = g.d3d.cast::<IDXGIDevice>().and_then(|d| unsafe { d.GetAdapter() }).ok().and_then(luid);
+    if quer.is_some() && quer != atual { perdida(); }
+}
+
+/// Com `placa`, o tipo tem de ser "desconhecido": é a própria placa que diz o que é.
+fn dispositivo(tipo: D3D_DRIVER_TYPE, placa: Option<&IDXGIAdapter1>) -> Result<ID3D11Device> { unsafe {
+    let mut d = None; let placa: Option<IDXGIAdapter> = placa.map(|p| p.cast()).transpose()?;
+    D3D11CreateDevice(placa.as_ref(), if placa.is_some() { D3D_DRIVER_TYPE_UNKNOWN } else { tipo }, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED, None, D3D11_SDK_VERSION, Some(&mut d), None, None)?;
     d.ok_or_else(Error::from_thread)
 } }
 
@@ -34,7 +87,9 @@ struct Pecas { d3d: ID3D11Device, fabrica: ID2D1Factory1, dwrite: IDWriteFactory
 // SAFETY: nenhuma é presa à linha em que nasceu. Quem as cria entrega e nunca mais as toca: só uma linha as usa de cada vez.
 unsafe impl Send for Pecas {}
 fn pecas(processador: bool) -> Result<Pecas> { unsafe {
-    let d3d = if processador { dispositivo(D3D_DRIVER_TYPE_WARP) } else { dispositivo(D3D_DRIVER_TYPE_HARDWARE) }.or_else(|_| dispositivo(D3D_DRIVER_TYPE_WARP))?;
+    // A escolhida, a que o Windows prefere e, por fim, o processador.
+    let minha = if processador { None } else { preferida() }.and_then(|p| dispositivo(D3D_DRIVER_TYPE_UNKNOWN, Some(&p)).ok());
+    let d3d = match minha { Some(d) => d, None => if processador { dispositivo(D3D_DRIVER_TYPE_WARP, None) } else { dispositivo(D3D_DRIVER_TYPE_HARDWARE, None) }.or_else(|_| dispositivo(D3D_DRIVER_TYPE_WARP, None))? };
     Ok(Pecas { d3d, fabrica: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?, dwrite: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? })
 } }
 static ADIANTADAS: std::sync::Mutex<Option<std::thread::JoinHandle<Result<Pecas>>>> = std::sync::Mutex::new(None);
@@ -86,3 +141,21 @@ pub fn compositor() -> Result<Compositor> {
 pub fn encerrar() { let sobra = ADIANTADAS.lock().ok().and_then(|mut a| a.take()); if let Some(h) = sobra { let _ = h.join(); } ATUAL.with(|a| a.borrow_mut().take()); COMPOSITOR.with(|c| c.borrow_mut().take()); }
 
 pub const FORMATO: D2D1_PIXEL_FORMAT = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED };
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    fn em_uso() -> String { unsafe { let d = atual().unwrap().d3d.cast::<IDXGIDevice>().unwrap().GetAdapter().unwrap().GetDesc().unwrap(); format!("{:04x}:{:04x}", d.VendorId, d.DeviceId) } }
+    /// Só as placas com monitor: abrir outra só para testar pode acordar uma placa desligada, e ficar preso se ela não responder.
+    #[test] fn usa_a_placa_escolhida_e_troca_na_hora() {
+        let v = placas(); assert!(v.iter().all(|p| p.chave.len() == 9 && !p.nome.is_empty()));
+        let padrao = em_uso(); let antes = atual().unwrap().geracao;
+        // Uma que não existe não atrapalha: continua a do Windows, sem recriar nada.
+        escolher(Uso::Tudo, Some("ffff:ffff")); assert!(preferida().is_none()); rever(); assert_eq!((em_uso(), atual().unwrap().geracao), (padrao.clone(), antes));
+        for p in v.iter().filter(|p| p.com_tela) {
+            escolher(Uso::Tudo, Some(&p.chave)); assert_eq!(escolhida(Uso::Tudo).as_ref(), Some(&p.chave)); rever(); assert_eq!(em_uso(), p.chave);
+            perdida(); assert_eq!(em_uso(), p.chave);
+        }
+        escolher(Uso::Tudo, None); assert_eq!(escolhida(Uso::Tudo), None); rever(); assert_eq!(em_uso(), padrao);
+    }
+}

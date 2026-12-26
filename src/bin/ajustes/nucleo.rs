@@ -145,6 +145,8 @@ pub enum Acao {
     /// Mede o disco da letra; `None` para no meio.
     Medir(Option<(String, bool)>),
     Aparencia(winshell::ui::Aparencia),
+    /// Qual placa de vídeo desenha. `None`: automática.
+    Placa(winshell::ui::gpu::Uso, Option<String>),
     /// `None`: o do Windows.
     Idioma(Option<winshell::idioma::Idioma>),
     /// Pede confirmação antes de fazer: título, texto, botão e o que fazer.

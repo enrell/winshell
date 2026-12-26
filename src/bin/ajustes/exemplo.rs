@@ -199,7 +199,10 @@ impl Falso {
             memoria: 32 * gb,
             pentes: vec![16 * gb, 16 * gb],
             ritmo: 3200,
-            placas: vec![pc::Placa { nome: "AMD Radeon RX 6600".into(), memoria: 8 * gb }, pc::Placa { nome: "Intel(R) UHD Graphics 770".into(), memoria: 0 }],
+            placas: vec![
+                pc::Placa { nome: "AMD Radeon RX 6600".into(), chave: "1002:73ff".into(), memoria: 8 * gb, com_tela: false },
+                pc::Placa { nome: "Intel UHD Graphics 770".into(), chave: "8086:a780".into(), memoria: 0, com_tela: true },
+            ],
             discos: vec![disco("C:", "", 464, 63, true, false), disco("D:", "Games", 1863, 92, false, false), disco("E:", "Flash drive", 29, 21, false, true)],
             edicao: "Windows 11 Pro".into(),
             versao: "25H2".into(),

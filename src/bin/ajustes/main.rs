@@ -79,6 +79,8 @@ pub struct Ajustes {
     pub d: Dados,
     pub ap: Aparencia,
     ap_vista: Option<Aparencia>,
+    /// As placas de vídeo escolhidas: a de todos os programas e a do player.
+    pub placas: [Option<String>; 2],
     pub figuras: figuras::Figuras,
     pub pagina: Pagina,
     visitas: u32,
@@ -127,6 +129,7 @@ impl Ajustes {
             d: Dados::default(),
             ap: Aparencia::default(),
             ap_vista: None,
+            placas: if modo == Modo::Real { [gpu::Uso::Tudo, gpu::Uso::Player].map(gpu::escolhida) } else { [None, None] },
             figuras: Default::default(),
             pagina: Pagina::Aparencia,
             visitas: 0,
@@ -271,6 +274,16 @@ impl Ajustes {
                         c.mandar(Novidade::Escolhido(f));
                     }
                 });
+            }
+            Acao::Placa(u, c) => {
+                self.placas[u as usize] = c.clone();
+                if self.modo == Modo::Real {
+                    q.depois("gravar a placa de vídeo", move |_| {
+                        if escrita::permitido().is_ok() {
+                            gpu::escolher(u, c.as_deref());
+                        }
+                    });
+                }
             }
             Acao::Idioma(i) => {
                 if self.modo == Modo::Real && escrita::permitido().is_ok() {

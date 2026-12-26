@@ -321,6 +321,40 @@ impl Ajustes {
         if l.botao(q, &li, t!("Open")) {
             self.pedir(Acao::Abrir("ms-settings-connectabledevices:devicediscovery".into()));
         }
+        self.linhas_placa(q, l);
+    }
+    /// Qual placa de vídeo desenha os programas do winshell.
+    fn linhas_placa(&mut self, q: &mut Quadro, l: &mut Linhas) {
+        use gpu::Uso;
+        let Some(v) = self.d.pc.as_ref().map(|p| p.placas.clone()).filter(|v| !v.is_empty()) else { return };
+        l.grupo(q, t!("Graphics card"), t!("Of winshell's own programs"));
+        if let [p] = &v[..] {
+            let c = q.largura_seletor(&p.nome).max(120.0);
+            let li = l.linha(q, "placa", t!("Who draws"), t!("This PC has only one graphics card"), c);
+            l.valor(q, &li, &p.nome);
+            return;
+        }
+        let com_tela = v.iter().any(|p| p.com_tela);
+        for u in [Uso::Tudo, Uso::Player] {
+            let escolhida = self.placas[u as usize].clone();
+            let p = escolhida.as_ref().map(|c| v.iter().find(|p| p.chave == *c));
+            let (chave, titulo, padrao) =
+                if u == Uso::Tudo { ("placa", t!("Who draws"), t!("Automatic|card")) } else { ("placa-player", t!("In the player"), t!("Same as the others")) };
+            let (valor, sub) = match p {
+                None if u == Uso::Tudo => (padrao, t!("Windows chooses. The bar and its panels draw on the processor and don't change.")),
+                None => (padrao, t!("Video is the heaviest work: a stronger card may help with 4K")),
+                Some(None) => (t!("Not found"), t!("The card you chose is no longer in this PC. Windows is choosing.")),
+                Some(Some(p)) if com_tela && !p.com_tela => (&p.nome[..], t!("No monitor is connected to it: every picture has to be copied to the other card, which uses more power")),
+                Some(Some(p)) => (&p.nome[..], t!("Your monitor is connected to it: the shortest way to the screen")),
+            };
+            let c = q.largura_seletor(valor);
+            let li = l.linha(q, chave, titulo, sub, c);
+            if l.seletor(q, &li, titulo, valor) {
+                let mut m = vec![ItemMenu::novo(padrao, Acao::Placa(u, None)).marcado(escolhida.is_none())];
+                m.extend(v.iter().map(|p| ItemMenu::novo(p.nome.clone(), Acao::Placa(u, Some(p.chave.clone()))).marcado(escolhida.as_ref() == Some(&p.chave))));
+                self.menu = Some(Menu::de_botao(m, li.ctl.centro(li.ctl.l, 40.0)));
+            }
+        }
     }
     /// Depois de mudar resolução, posição ou giro: sem resposta, volta sozinho.
     pub fn confirmar_tela(&mut self, q: &mut Quadro) {
