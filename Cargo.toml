@@ -83,3 +83,9 @@ debug = false
 [profile.release]
 lto = true
 codegen-units = 1
+
+# As medidas de velocidade: otimizado como o que se instala, mas com as preferências de teste e o `--roteiro`.
+[profile.medidas]
+inherits = "release"
+debug-assertions = true
+overflow-checks = false

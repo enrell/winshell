@@ -144,9 +144,10 @@ impl Ajustes {
         self.memorias.insert(p, l.mem);
         q.barra_rolagem(rolagem(), janela);
         // Palco.
-        let c = p.cor();
+        // Já na cor do tema: a mola anda entre cores prontas.
+        let c = p.cor().do_tema();
         let m = |q: &mut Quadro, k, v| q.mola(id(("palco", k)), v, FIRME);
-        let cor = Cor { r: m(q, 0, c.r), g: m(q, 1, c.g), b: m(q, 2, c.b), a: 1.0 };
+        let cor = Cor { r: m(q, 0, c.r), g: m(q, 1, c.g), b: m(q, 2, c.b), a: 1.0 }.fixa();
         let palco = ret(main.x, main.y, main.l, h);
         q.d.ret(palco, cor);
         let tinta = c.tinta();
@@ -186,13 +187,19 @@ impl Ajustes {
             let nome = Estilo::novo(17.0 + 17.0 * sobe).negrito();
             q.d.texto(ret(main.x + margem, main.y, main.l - margem - 150.0, h), p.nome(), &nome, tinta.alfa((1.0 - alfa * 1.7).clamp(0.0, 1.0)));
         }
-        q.botoes_janela(ret(main.direita() - 129.0, main.y + 7.0, 120.0, 40.0), tinta);
+        if !q.botoes_a_esquerda() {
+            q.botoes_janela(ret(main.direita() - 129.0, main.y + 7.0, 120.0, 40.0), tinta);
+        }
     }
 
     // Navegação ------------------------------------------------------------------------------------------------------
     fn navegacao(&mut self, q: &mut Quadro, nav: Ret) {
         let t = q.t;
-        q.d.texto(ret(nav.x + 22.0, 24.0, nav.l - 44.0, 38.0), t!("Settings"), &Estilo::novo(30.0).negrito(), t.texto);
+        let recuo = q.recuo_janela();
+        if recuo > 0.0 {
+            q.botoes_janela(ret(nav.x, 23.0, nav.l, 40.0), t.texto);
+        }
+        q.d.texto(ret(nav.x + 22.0 + recuo, 24.0, nav.l - 34.0 - recuo, 38.0), t!("Settings"), &Estilo::novo(if recuo > 0.0 { 24.0 } else { 30.0 }).negrito(), t.texto);
         let campo = ret(nav.x + 16.0, 70.0, nav.l - 32.0, 42.0);
         let e = OpcoesCampo { dica: t!("What do you want to change?"), estilo: Estilo::novo(14.0), ..Default::default() };
         let r = q.campo(campo_busca(), campo, &mut self.busca, &e);

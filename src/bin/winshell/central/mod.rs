@@ -3,11 +3,13 @@
 //! `unsafe` aqui: mensagens e janelas do Windows, sempre na linha da tela, que é a única que toca em `Central`.
 mod avisos;
 mod barra;
+mod doca;
 #[cfg(debug_assertions)]
 pub mod ensaio;
 use winshell::lugares;
 mod previas;
 mod rolagem;
+mod visao;
 use crate::{
     acao,
     estado::{Estado, Painel},
@@ -69,6 +71,7 @@ const CONFERIR: usize = 9;
 const RESERVA: usize = 10;
 /// O histórico de cópias saiu: é hora de reabri-lo?
 const COPIAS: usize = 11;
+const RECOLHER_DOCA: usize = 12;
 /// Quantas vezes insistir quando a do Explorer não sai da frente.
 const INSISTIR: u8 = 20;
 
@@ -91,6 +94,11 @@ pub struct Central {
     painel: Cell<Option<Punho>>,
     previas: Cell<Option<Punho>>,
     borda: Cell<HWND>,
+    /// Só no jeito macOS.
+    doca: Cell<Option<Punho>>,
+    borda_baixo: Cell<HWND>,
+    reservado_doca: Cell<Option<RECT>>,
+    visao: Cell<Option<Punho>>,
     bandeja: Cell<HWND>,
     rastro: RefCell<Rastreador>,
     vigia: RefCell<Vigia>,
@@ -202,6 +210,10 @@ impl Central {
             painel: Cell::new(None),
             previas: Cell::new(None),
             borda: Cell::default(),
+            doca: Cell::new(None),
+            borda_baixo: Cell::default(),
+            reservado_doca: Cell::new(None),
+            visao: Cell::new(None),
             bandeja: Cell::default(),
             rastro: RefCell::default(),
             vigia: RefCell::default(),
@@ -257,7 +269,7 @@ impl Central {
         self.modo == Modo::Normal
     }
     fn janelas(&self) -> impl Iterator<Item = Punho> {
-        [self.barra.get(), self.painel.get(), self.previas.get()].into_iter().flatten()
+        [self.barra.get(), self.painel.get(), self.previas.get(), self.doca.get(), self.visao.get()].into_iter().flatten()
     }
     fn redesenhar(&self) {
         for p in self.janelas() {
@@ -397,11 +409,13 @@ impl Central {
             }
             _ => {}
         }
+        self.janela_da_visao();
         if ver {
             self.mostrar_barra();
         }
         if fechou {
             self.em(RECOLHER, 500);
+            self.em(RECOLHER_DOCA, 600);
         }
         self.redesenhar();
     }
@@ -426,12 +440,14 @@ impl Central {
     }
     /// A faixa que chama a barra só existe com ela recolhida: com a barra à mostra, o topo da tela é dos botões.
     fn por_borda(&self) {
-        let b = self.borda.get();
+        let ver = self.com(|e| e.ap.barra_esconde && !e.visivel && !e.cheia).unwrap_or(false);
+        let r = self.tela.get().r;
+        self.por_faixa(self.borda.get(), RECT { bottom: r.top + 2, ..r }, ver);
+    }
+    fn por_faixa(&self, b: HWND, r: RECT, ver: bool) {
         if b.is_invalid() {
             return;
         }
-        let ver = self.com(|e| e.ap.barra_esconde && !e.visivel && !e.cheia).unwrap_or(false);
-        let r = self.tela.get().r;
         unsafe {
             let _ = SetWindowPos(
                 b,
@@ -439,7 +455,7 @@ impl Central {
                 r.left,
                 r.top,
                 r.right - r.left,
-                2,
+                r.bottom - r.top,
                 SWP_NOACTIVATE | if ver { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW },
             );
         }
@@ -485,7 +501,7 @@ impl Central {
             // Só pede de novo se mudou: cada pedido faz o Windows avisar as outras barras.
             if !esconde {
                 if self.reservado.replace(Some(r)) != Some(r) {
-                    bandeja::com_a_do_explorer(self.bandeja.get(), || lugares::reservar(b.h, r));
+                    bandeja::com_a_do_explorer(self.bandeja.get(), || lugares::reservar(b.h, r, lugares::Lado::Topo));
                 }
                 self.em(RESERVA, 700);
             } else if self.reservado.take().is_some() {
@@ -496,6 +512,7 @@ impl Central {
             self.mostrar_barra();
         }
         self.por_borda();
+        self.lugar_da_doca();
         self.redesenhar();
         self.vista_mudou();
     }
@@ -557,7 +574,7 @@ impl Central {
             return;
         }
         if c {
-            for p in self.janelas().filter(|p| Some(*p) != self.painel.get()) {
+            for p in self.janelas().filter(|p| Some(*p) != self.painel.get() && Some(*p) != self.visao.get()) {
                 if p.visivel() {
                     self.esconder(p);
                 }
@@ -569,6 +586,7 @@ impl Central {
         if !c {
             self.arrumar();
         }
+        self.doca_na_tela_cheia();
         self.por_borda();
     }
 
@@ -660,6 +678,7 @@ impl Central {
                 self.com(|e| e.alternar_painel(if w == teclado::RAPIDO { Painel::Rapido } else { Painel::Relogio }));
             }
             teclado::COPIAS => return self.copias(),
+            teclado::TODAS => return self.alternar_visao(),
             teclado::BANDEJA if self.com(|e| !e.icones_da_bandeja().1.is_empty()) == Some(true) => {
                 self.com(|e| e.alternar_painel(Painel::Bandeja));
             }
@@ -735,6 +754,7 @@ fn titulo(p: &Painel) -> &'static str {
         Painel::Excesso => t!("More programs"),
         Painel::Programa(_) => t!("Program options"),
         Painel::Barra => t!("Bar options"),
+        Painel::Sistema => t!("System"),
     }
 }
 
@@ -744,12 +764,17 @@ unsafe extern "system" fn ouvir(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
     }
     DefWindowProcW(h, m, w, l)
 }
-/// Faixa invisível no topo da tela: encostar nela traz a barra.
+/// Faixa invisível no topo da tela: encostar nela traz a barra. A do pé da tela traz o Dock.
 unsafe extern "system" fn borda(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if m == WM_MOUSEMOVE {
         if let Some(c) = atual() {
-            c.trazer_barra();
-            c.em(RECOLHER, 1200);
+            if h == c.borda_baixo.get() {
+                c.trazer_doca();
+                c.em(RECOLHER_DOCA, 1200);
+            } else {
+                c.trazer_barra();
+                c.em(RECOLHER, 1200);
+            }
         }
         return LRESULT(0);
     }
@@ -805,6 +830,9 @@ pub fn correr(args: &[String]) -> Result<()> {
         let b = janela_crua(inst, w!("WinshellBorda"), Some(borda), WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED)?;
         let _ = SetLayeredWindowAttributes(b, COLORREF(0), 1, LWA_ALPHA);
         c.borda.set(b);
+        let b = janela_crua(inst, w!("WinshellBorda"), Some(borda), WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED)?;
+        let _ = SetLayeredWindowAttributes(b, COLORREF(0), 1, LWA_ALPHA);
+        c.borda_baixo.set(b);
         c.bandeja.set(bandeja::criar(inst, Some(espiar_bandeja))?);
         let _ = RegisterShellHookWindow(h);
         bandeja::manter_na_frente(c.bandeja.get());

@@ -193,7 +193,8 @@ pub enum Fixo {
     Avisos,
     FecharJanela,
     Copias,
-    // Daqui em diante, as janelas roláveis.
+    Todas,
+    // Daqui em diante, as janelas que o winshell arruma.
     Rolaveis,
     Esquerda,
     Direita,
@@ -219,7 +220,7 @@ pub enum Fixo {
 }
 /// Uma lógica só: Win e uma tecla de direção (setas, Page Up e Down, números) vai até lá; com Shift, leva a janela junto; com Ctrl, muda o tamanho. Win e
 /// uma letra faz uma coisa. Onde o Windows já tinha uma letra para o mesmo assunto, ela continua a mesma.
-const FIXOS: [(Fixo, &str, &str, Option<Combo>); 32] = {
+const FIXOS: [(Fixo, &str, &str, Option<Combo>); 33] = {
     use Fixo::*;
     const fn win(k: u8) -> Option<Combo> {
         Some(Combo::win(k))
@@ -241,7 +242,8 @@ const FIXOS: [(Fixo, &str, &str, Option<Combo>); 32] = {
         (Avisos, "Avisos", marca!("Open the calendar and notifications"), win(b'N')),
         (FecharJanela, "FecharJanela", marca!("Close the window"), win(b'W')),
         (Copias, "Copias", marca!("See what you copied"), win(b'V')),
-        (Rolaveis, "Rolaveis", marca!("Turn scrolling windows on or off"), win(b'O')),
+        (Todas, "Todas", marca!("See every window at once"), win(0x09)),
+        (Rolaveis, "Rolaveis", marca!("Let the windows float, or go back"), win(b'O')),
         (Esquerda, "Esquerda", marca!("Window to the left"), win(0x25)),
         (Direita, "Direita", marca!("Window to the right"), win(0x27)),
         (Acima, "Acima", marca!("Window or workspace above"), win(0x26)),
@@ -266,12 +268,12 @@ const FIXOS: [(Fixo, &str, &str, Option<Combo>); 32] = {
     ]
 };
 impl Fixo {
-    /// Os primeiros valem sempre; os outros, só com as janelas roláveis ligadas (menos o que liga e desliga).
-    pub const GERAIS: usize = 10;
-    pub const TODOS: [Fixo; 32] = {
-        let mut t = [Fixo::Arquivos; 32];
+    /// Os primeiros valem sempre; os outros, só quando o winshell arruma as janelas (menos o que as solta).
+    pub const GERAIS: usize = 11;
+    pub const TODOS: [Fixo; 33] = {
+        let mut t = [Fixo::Arquivos; 33];
         let mut i = 0;
-        while i < 32 {
+        while i < 33 {
             t[i] = FIXOS[i].0;
             i += 1;
         }
@@ -309,7 +311,7 @@ pub struct Atalhos {
     pub menu: bool,
     /// Win + 1 a 9.
     pub numeros: bool,
-    pub fixos: [Option<Combo>; 32],
+    pub fixos: [Option<Combo>; 33],
     pub meus: Vec<Meu>,
 }
 impl Default for Atalhos {

@@ -51,7 +51,8 @@ pub struct Desenho {
 }
 
 pub(super) fn rf(r: Ret) -> D2D_RECT_F { D2D_RECT_F { left: r.x, top: r.y, right: r.direita(), bottom: r.base() } }
-fn cf(c: Cor) -> D2D1_COLOR_F { D2D1_COLOR_F { r: c.r, g: c.g, b: c.b, a: c.a } }
+/// O único lugar em que uma cor vira pixel: aqui entra o tema.
+fn cf(c: Cor) -> D2D1_COLOR_F { let c = c.do_tema(); D2D1_COLOR_F { r: c.r, g: c.g, b: c.b, a: c.a } }
 const fn v2(x: f32, y: f32) -> Vector2 { Vector2 { x, y } }
 
 impl Desenho {

@@ -53,6 +53,10 @@ impl Arquivos {
     pub fn barra(&mut self, q: &mut Quadro, r: Ret) {
         q.titulo(r);
         let mut d = r.recuar_xy(8.0, 8.0);
+        if q.botoes_a_esquerda() {
+            q.botoes_janela(r, q.t.texto);
+            d.esq(q.recuo_janela());
+        }
         let bot = |d: &mut Ret| {
             let b = d.esq(36.0);
             d.esq(4.0);
@@ -73,10 +77,12 @@ impl Arquivos {
             self.subir();
         }
         // Da direita para a esquerda.
-        let j = d.dir(120.0);
-        q.botoes_janela(ret(j.x, r.y, j.l, r.a), q.t.texto);
-        let s = d.dir(13.0).centro(1.0, 20.0);
-        q.d.ret(s, q.t.divisa);
+        if !q.botoes_a_esquerda() {
+            let j = d.dir(120.0);
+            q.botoes_janela(ret(j.x, r.y, j.l, r.a), q.t.texto);
+            let s = d.dir(13.0).centro(1.0, 20.0);
+            q.d.ret(s, q.t.divisa);
+        }
         let b = d.dir(36.0);
         let ordem_do_tab_nova = b;
         d.dir(4.0);

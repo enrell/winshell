@@ -181,7 +181,7 @@ impl Pagina {
         Pagina::Windows,
     ];
     pub fn nome(self) -> &'static str {
-        [t!("Appearance"), t!("Bar"), t!("Tiling"), t!("Sound"), t!("Display"), t!("Network"), t!("Startup"), t!("System"), t!("Default apps|short"), t!("Shortcuts"), "Windows"][self as usize]
+        [t!("Appearance"), t!("Bar"), t!("Window layout"), t!("Sound"), t!("Display"), t!("Network"), t!("Startup"), t!("System"), t!("Default apps|short"), t!("Shortcuts"), "Windows"][self as usize]
     }
     /// Nome aceito na linha de comando e pela barra.
     pub fn chave(self) -> &'static str {

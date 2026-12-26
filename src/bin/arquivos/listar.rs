@@ -306,3 +306,24 @@ mod testes {
         std::fs::remove_dir_all(longo(&base)).unwrap();
     }
 }
+
+#[cfg(all(test, debug_assertions))]
+mod medidas {
+    use super::*;
+    use winshell::ui::medidas::*;
+    #[test]
+    #[ignore = "medida de velocidade: use o exemplo `medidas`"]
+    fn medir_listar() {
+        let r = arvore(1, 20_000).join(r"raiz\grupo 0\parte 0\pasta 0");
+        cronometrar("Files: read a folder with 20,000 files", || {
+            let mut v = vec![];
+            pasta(&r, &Parar::default(), &mut |i| {
+                v.push(i);
+                true
+            })
+            .unwrap();
+            assert_eq!(v.len(), 20_000);
+            v.len()
+        });
+    }
+}

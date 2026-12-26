@@ -963,3 +963,23 @@ mod testes {
         assert_eq!(f(&["a.jpg"], None), Forma::Detalhes);
     }
 }
+
+#[cfg(all(test, debug_assertions))]
+mod medidas {
+    use super::*;
+    use winshell::ui::medidas::*;
+    #[test]
+    #[ignore = "medida de velocidade: use o exemplo `medidas`"]
+    fn medir_lista() {
+        let r = Relogio::novo();
+        let mut l = Lista::default();
+        l.receber(nomes(20_000).into_iter().enumerate().map(|(i, n)| Item::novo(n, false, i as u64 * 977 % 5_000_000, r.agora - i as i64 * 7 * SEGUNDO, 0, 0)).collect());
+        let mut m = Modo { forma: Forma::Detalhes, ordem: Ordem::Nome, desc: false, agrupar: None, ocultos: true, misto: false, filtro: String::new() };
+        cronometrar("Files: sort 20,000 items by name", || l.arrumar(&m, &r));
+        m.agrupar = Some(Agrupar::Data);
+        cronometrar("Files: group 20,000 items by date", || l.arrumar(&m, &r));
+        m.agrupar = None;
+        m.filtro = "orca".into();
+        cronometrar("Files: filter 20,000 items while typing", || l.arrumar(&m, &r));
+    }
+}

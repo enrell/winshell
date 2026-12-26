@@ -413,7 +413,7 @@ impl App for Ajustes {
             }
         }
         // Outro programa pode mudar a aparência; a nossa cópia vale enquanto a gravação não volta.
-        if self.ap_vista.is_none_or(|a| a != q.t.ap) && !(self.modo == Modo::Exemplo && self.ap_vista.is_some()) {
+        if self.ap_vista.is_none_or(|a| a != q.t.ap) {
             self.ap = q.t.ap;
             self.ap_vista = Some(q.t.ap);
         }
@@ -443,6 +443,10 @@ impl App for Ajustes {
     fn mensagem(&mut self, p: Punho, m: u32, w: usize, l: isize) -> Option<isize> {
         use windows::Win32::UI::WindowsAndMessaging::*;
         match m {
+            _ if m == winshell::rolagem::aviso() || m == winshell::barra::aviso() => {
+                self.ler_rolagem();
+                p.redesenhar();
+            }
             WM_COPYDATA => {
                 let d = unica::pagina(l)?;
                 if let Some(busca::Destino::Linha(g, linha)) = busca::destino(&d) {

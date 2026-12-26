@@ -7,9 +7,10 @@ use windows::{
 };
 
 /// Chave, nome e explicação dos módulos que já vêm prontos.
-pub const MODULOS: [(&str, &str, &str); 10] = [
+pub const MODULOS: [(&str, &str, &str); 11] = [
     ("menu", marca!("Launcher"), marca!("The button that opens search for everything")),
     ("areas", marca!("Workspaces"), marca!("One mark per workspace. Click to switch, scroll to step through, the last one adds another")),
+    ("aplicativo", marca!("Program name"), marca!("The program in use, in bold, like the macOS menu bar. Click for its options")),
     ("janela", marca!("Current window"), marca!("The name of what's in front. Click to see every open window")),
     ("programas", marca!("Programs"), marca!("Pinned and open programs, as icons")),
     ("relogio", marca!("Clock"), marca!("Time, date and notifications. Click to open the calendar")),
@@ -40,10 +41,22 @@ impl Default for Barra {
 fn de_texto(t: &str) -> Vec<String> {
     t.lines().map(str::trim).filter(|m| MODULOS.iter().any(|x| x.0 == *m) || m.strip_prefix(PLUGIN).is_some_and(|n| !n.is_empty())).map(Into::into).take(24).collect()
 }
+/// O jeito macOS tem a montagem dele: escolher um não desfaz a do outro.
+fn chave(mac: bool) -> &'static str {
+    if mac { "BarraMac" } else { "Barra" }
+}
 impl Barra {
+    pub fn do_mac() -> Barra {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect();
+        Barra { lados: [l(&["menu", "aplicativo"]), vec![], l(&["bandeja", "copias", "estado", "relogio"])], altura: 34 }
+    }
+    /// A do jeito em uso.
     pub fn ler() -> Barra {
-        let mut b = Barra::default();
-        let Some(p) = Preferencias::abrir("Barra") else { return b };
+        Barra::do_jeito(crate::rolagem::mac())
+    }
+    pub fn do_jeito(mac: bool) -> Barra {
+        let mut b = if mac { Barra::do_mac() } else { Barra::default() };
+        let Some(p) = Preferencias::abrir(chave(mac)) else { return b };
         for (i, n) in CHAVES.iter().enumerate() {
             if let Some(t) = p.texto(n) {
                 b.lados[i] = de_texto(&t);
@@ -54,7 +67,7 @@ impl Barra {
         b
     }
     pub fn gravar(&self) {
-        let Some(p) = Preferencias::abrir("Barra") else { return };
+        let Some(p) = Preferencias::abrir(chave(crate::rolagem::mac())) else { return };
         for (i, n) in CHAVES.iter().enumerate() {
             p.gravar_texto(n, &self.lados[i].join("\n"));
         }

@@ -285,3 +285,31 @@ pub fn data(dias: i64) -> (i64, u32, u32) {
 pub fn agora() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
+
+#[cfg(all(test, debug_assertions))]
+mod medidas {
+    use super::*;
+    use crate::ui::medidas::*;
+    #[test]
+    #[ignore = "medida de velocidade: use o exemplo `medidas`"]
+    fn medir_cofre() {
+        let d = std::env::temp_dir().join(format!("winshell-medidas-cofre-{}", std::process::id()));
+        let c = Cofre::abrir(&d).unwrap();
+        let mut b = vec![];
+        for (i, n) in nomes(5000).iter().enumerate() {
+            let copia = Copia::de_texto(&n.repeat(1 + i % 60));
+            let mut claro = copia.meta("app.exe", 1_800_000_000_000 + i as u64).unwrap().empacotar();
+            claro.extend_from_slice(&copia.empacotar().unwrap());
+            b.extend(registro::montar(&c.chave, INTEIRO, i as u64 + 1, &claro).unwrap());
+        }
+        fs::write(d.join("historico").join("2026-12-0001.clip"), &b).unwrap();
+        drop(c);
+        cronometrar("Clipboard: open a history with 5,000 copies", || {
+            let c = Cofre::abrir(&d).unwrap();
+            assert_eq!((c.entradas.len(), c.bytes_perdidos), (5000, 0));
+        });
+        let m = vec![7u8; 4 << 20];
+        cronometrar("Clipboard: check 4 MB for damage", || crate::copias::cripto::crc32(&m));
+        fs::remove_dir_all(&d).unwrap();
+    }
+}

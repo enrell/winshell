@@ -60,6 +60,8 @@ pub enum Acao {
     NovaArea,
     /// O mesmo que o atalho faria nas janelas roláveis.
     Faixa(Fixo),
+    /// Outro jeito de usar as janelas, na hora.
+    Jeito(winshell::rolagem::Modo),
     FecharArea,
     /// Um clique em um plugin: quem e o comando.
     Plugin(String, String),
@@ -101,6 +103,7 @@ impl Acao {
             Acao::Area(..) => "trocar de área",
             Acao::NovaArea => "nova área",
             Acao::Faixa(f) => f.nome(),
+            Acao::Jeito(m) => m.nome(),
             Acao::FecharArea => "fechar área",
             Acao::Plugin(..) => "clique no plugin",
             Acao::PluginJa(_) => "atualizar plugin",
@@ -183,6 +186,12 @@ pub fn executar(e: &Rc<RefCell<Estado>>, a: Acao, _: Punho) {
         }
         Acao::Icone { dono, id, direito } => crate::central::clicar_icone(dono, id, direito),
         Acao::Faixa(f) => crate::central::faixa(f),
+        Acao::Jeito(m) => {
+            let mut c = winshell::rolagem::Rolagem::ler();
+            c.escolher(m);
+            c.gravar();
+            winshell::rolagem::avisar();
+        }
         // Com as roláveis ligadas, as áreas são nossas.
         Acao::Area(_, para) if crate::central::ir_area(para) => {}
         Acao::Area(de, para) => areas::ir(de, para),

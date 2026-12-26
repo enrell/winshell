@@ -60,6 +60,8 @@ pub enum Painel {
     Programa(String),
     /// Botão direito na barra.
     Barra,
+    /// O menu do canto, no jeito macOS.
+    Sistema,
 }
 
 /// Um programa na barra: fixado, aberto ou os dois.
@@ -129,6 +131,17 @@ pub struct Previa {
     pub saiu: Option<f64>,
     /// O ponteiro está sobre a própria prévia.
     pub na_janela: bool,
+    /// Nasceu do Dock: fica acima dele.
+    pub da_doca: bool,
+}
+
+/// Todas as janelas à mostra de uma vez.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Visao {
+    /// Cada janela e onde ela está no monitor.
+    pub janelas: Vec<(isize, Ret)>,
+    pub foco: isize,
+    pub fechando: bool,
 }
 
 pub struct Oficinas {
@@ -162,6 +175,19 @@ pub struct Estado {
     /// As do Windows, guardadas enquanto as roláveis estão à mostra.
     areas_do_windows: Areas,
     pub rolaveis: bool,
+    pub modo: winshell::rolagem::Modo,
+    // O Dock do jeito macOS
+    pub doca_cfg: winshell::rolagem::Dock,
+    pub doca_visivel: bool,
+    /// Os ícones estão crescidos, e em volta de que ponto.
+    pub doca_ampliada: bool,
+    pub doca_ponteiro: f32,
+    /// Programas que acabaram de ser abertos pelo Dock, e quando.
+    pub pulando: Vec<(String, f64)>,
+    pub ancoras_doca: HashMap<String, Ret>,
+    /// O painel aberto nasceu do Dock.
+    pub de_baixo: bool,
+    pub visao: Option<Visao>,
     /// Processador e memória, de 0 a 100.
     pub uso: (u8, u8),
     medida: Option<uso::Medida>,
@@ -266,6 +292,15 @@ impl Estado {
             areas: Areas { nomes: vec![String::new()], atual: 0 },
             areas_do_windows: Areas { nomes: vec![String::new()], atual: 0 },
             rolaveis: false,
+            modo: Default::default(),
+            doca_cfg: winshell::rolagem::Rolagem::default().dock,
+            doca_visivel: true,
+            doca_ampliada: false,
+            doca_ponteiro: 0.0,
+            pulando: vec![],
+            ancoras_doca: HashMap::new(),
+            de_baixo: false,
+            visao: None,
             uso: (0, 0),
             medida: None,
             rodando: Plugins::default(),
@@ -395,6 +430,13 @@ impl Estado {
     }
     pub fn passou(&self) -> f64 {
         self.inicio.elapsed().as_secs_f64()
+    }
+    pub fn mac(&self) -> bool {
+        self.modo == winshell::rolagem::Modo::Mac
+    }
+    pub fn pular(&mut self, chave: &str) {
+        self.pulando.retain(|p| p.0 != chave);
+        self.pulando.push((chave.into(), self.agora));
     }
     pub fn agir(&mut self, a: Acao) {
         self.acoes.push(a);
@@ -692,6 +734,7 @@ impl Estado {
     }
     pub fn abrir_painel(&mut self, p: Painel) {
         self.soltar_painel();
+        self.de_baixo = false;
         self.previa = Previa::default();
         self.fechando = false;
         self.visivel = true;
@@ -731,7 +774,7 @@ impl Estado {
                     });
                 }
             }
-            Painel::Excesso | Painel::Barra => {}
+            Painel::Excesso | Painel::Barra | Painel::Sistema => {}
         }
         self.painel = Some(p);
     }
@@ -771,7 +814,7 @@ impl Estado {
             Painel::Iniciar => {
                 self.iniciar = Iniciar { vez: self.iniciar.vez + 1, ..Default::default() };
                 self.oficinas.busca = None;
-                self.icones.retain(|(_, g), _| *g == 0);
+                self.icones.retain(|(_, g), _| *g <= 1);
             }
             Painel::Rapido => {
                 self.canais.clear();

@@ -2,12 +2,14 @@
 pub mod bandeja;
 pub mod barra;
 pub mod busca;
+pub mod doca;
 pub use winshell::ui::chapados;
 pub mod iniciar;
 pub mod listas;
 pub mod previas;
 pub mod rapido;
 pub mod relogio;
+pub mod visao;
 use crate::{
     estado::{Estado, Icone, Painel},
     motor::{apps, correio::Novidade, Entrada},
@@ -20,11 +22,14 @@ pub use winshell::ui::painel::{CRESCE, VAO};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tam {
     Barra,
+    /// Os do Dock, já no maior tamanho a que chegam.
+    Doca,
 }
 impl Tam {
     fn lado(self) -> f32 {
         match self {
             Tam::Barra => 38.0,
+            Tam::Doca => 84.0,
         }
     }
 }
@@ -109,7 +114,8 @@ pub fn tamanho(q: &mut Quadro, e: &mut Estado, p: &Painel) -> (f32, f32) {
         Painel::Bandeja => bandeja::tamanho(q, e),
         Painel::Excesso => listas::tamanho_excesso(e),
         Painel::Programa(c) => listas::tamanho_programa(q, e, c),
-        Painel::Barra => listas::tamanho_barra(),
+        Painel::Barra => listas::tamanho_barra(e),
+        Painel::Sistema => listas::tamanho_sistema(e),
     };
     (l.min(e.monitor.0 - 16.0), a.min(e.monitor.1 - e.dock.a - 2.0 * VAO - 12.0))
 }
@@ -123,13 +129,22 @@ pub fn lugar(e: &Estado, p: &Painel, (l, a): (f32, f32)) -> Ret {
         Painel::Relogio => sob("#relogio"),
         Painel::Bandeja => sob("#bandeja"),
         Painel::Excesso => sob("#mais"),
+        Painel::Programa(c) if e.de_baixo => {
+            let x = e.ancoras_doca.get(c).map_or(e.monitor.0 / 2.0, |r| r.meio().0);
+            ret(x - l / 2.0, doca::acima(e, false) - a, l, a)
+        }
         Painel::Programa(c) => sob(c),
+        Painel::Sistema => sob("#iniciar"),
         Painel::Barra => sob("#direito"),
     };
     r.prender(&ret(VAO, 0.0, e.monitor.0 - 2.0 * VAO, e.monitor.1))
 }
 /// A janela do painel no monitor. Ela já nasce com a altura que ele pode vir a ter: esticar a janela no meio do movimento piscaria.
 pub fn janela(e: &Estado, p: &Painel, r: Ret) -> Ret {
+    if e.de_baixo {
+        let y = e.dock.a + VAO;
+        return ret(r.x, y, r.l, r.base() - y);
+    }
     let cabe = e.monitor.1 - r.y - 8.0;
     let a = match p {
         Painel::Iniciar => iniciar::MAIOR,
@@ -147,7 +162,7 @@ pub fn painel_aberto(q: &mut Quadro, e: &mut Estado, r: Ret) -> Option<Ret> {
         _ => {}
     }
     let (chave, fechando, corta) = (id(("painel", std::mem::discriminant(&p))), e.fechando, e.iniciar.confirmar.is_some());
-    let area = painel::crescer(q, chave, r, fechando, corta, |q, r| match &p {
+    let area = painel::crescer_de(q, chave, r, fechando, corta, e.de_baixo, |q, r| match &p {
         Painel::Iniciar => iniciar::desenhar(q, e, r),
         Painel::Rapido => rapido::desenhar(q, e, r),
         Painel::Relogio => relogio::desenhar(q, e, r),
@@ -155,6 +170,7 @@ pub fn painel_aberto(q: &mut Quadro, e: &mut Estado, r: Ret) -> Option<Ret> {
         Painel::Excesso => listas::excesso(q, e, r),
         Painel::Programa(c) => listas::programa(q, e, r, c),
         Painel::Barra => listas::barra(q, e, r),
+        Painel::Sistema => listas::sistema(q, e, r),
     });
     if area.is_none() {
         e.soltar_painel();

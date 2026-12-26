@@ -152,3 +152,16 @@ mod testes {
         eprintln!("indice: {} em {:?}", l.len(), t.elapsed());
     }
 }
+
+#[cfg(all(test, debug_assertions))]
+mod medidas {
+    use super::*;
+    #[test]
+    #[ignore = "medida de velocidade: use o exemplo `medidas`"]
+    fn medir_indice() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        winshell::ui::medidas::cronometrar("Launcher: ask the Windows index for files", || buscar("re", 8).len());
+    }
+}

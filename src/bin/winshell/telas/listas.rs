@@ -3,7 +3,7 @@ use super::{busca::pode_admin, chapados, icone_app, realce, Tam};
 use crate::{
     acao::Acao,
     estado::{Estado, Painel},
-    motor::{janelas::Janela, recentes::Recente, Entrada},
+    motor::{janelas::Janela, recentes::Recente, sistema::Energia, Entrada},
 };
 use winshell::ui::*;
 
@@ -15,6 +15,7 @@ enum Fazer {
     Janela(isize),
     Recente(Entrada, Recente),
     Programa(String),
+    Energia(Energia),
 }
 #[derive(Clone, Debug, PartialEq)]
 enum Linha {
@@ -119,7 +120,7 @@ pub fn programa(q: &mut Quadro, e: &mut Estado, r: Ret, chave: &str) {
 }
 // O da barra -----------------------------------------------------------------------------------------------------------------
 fn da_barra(e: &Estado) -> Vec<Linha> {
-    vec![
+    let mut l = vec![
         item(ic::ORDENAR, t!("Task manager"), Fazer::Agir(Acao::Gerenciador)),
         item(ic::PAINEL, t!("Arrange the bar"), Fazer::Agir(Acao::Ajustes("barra"))),
         item(ic::AJUSTES, t!("Settings"), Fazer::Agir(Acao::Ajustes("aparencia"))),
@@ -134,21 +135,52 @@ fn da_barra(e: &Estado) -> Vec<Linha> {
             fecha: None,
             faz: Fazer::Agir(Acao::Esconder(!e.ap.barra_esconde)),
         },
-        Linha::Item {
-            icone: Some(ic::GRADE),
-            faixa: None,
-            nome: t!("Scrolling windows").into(),
-            cor: None,
-            marcado: e.rolaveis,
-            fecha: None,
-            faz: Fazer::Agir(Acao::Faixa(winshell::atalhos::Fixo::Rolaveis)),
-        },
+        Linha::Titulo(t!("Way of using windows")),
+    ];
+    l.extend(winshell::rolagem::Modo::TODOS.into_iter().map(|m| Linha::Item {
+        icone: Some(match m {
+            winshell::rolagem::Modo::Rolar => ic::LISTA,
+            winshell::rolagem::Modo::Lado => ic::GRADE,
+            winshell::rolagem::Modo::Mac => ic::PAINEL,
+            winshell::rolagem::Modo::Soltas => ic::JANELA,
+        }),
+        faixa: None,
+        nome: m.nome().into(),
+        cor: None,
+        marcado: e.modo == m,
+        fecha: None,
+        faz: Fazer::Agir(Acao::Jeito(m)),
+    }));
+    l.extend([Linha::Divisa, item(ic::SAIR, t!("Quit winshell"), Fazer::Agir(Acao::Sair))]);
+    l
+}
+pub fn tamanho_barra(e: &Estado) -> (f32, f32) {
+    (280.0, alto(&da_barra(e)))
+}
+// O do sistema, no jeito macOS ------------------------------------------------------------------------------------------------
+fn do_sistema() -> Vec<Linha> {
+    let energia = |i, x: Energia| item(i, x.nome(), Fazer::Energia(x));
+    vec![
+        item(ic::AJUSTES, t!("Settings"), Fazer::Agir(Acao::Ajustes("aparencia"))),
+        item(ic::PAINEL, t!("Dock and windows"), Fazer::Agir(Acao::Ajustes("janelas"))),
+        item(ic::ORDENAR, t!("Task manager"), Fazer::Agir(Acao::Gerenciador)),
         Linha::Divisa,
-        item(ic::SAIR, t!("Quit winshell"), Fazer::Agir(Acao::Sair)),
+        item(ic::GRADE, t!("Every open window"), Fazer::Agir(Acao::Faixa(winshell::atalhos::Fixo::Todas))),
+        item(ic::COMPUTADOR, t!("Show desktop"), Fazer::Agir(Acao::AreaDeTrabalho)),
+        Linha::Divisa,
+        energia(ic::LUA, Energia::Suspender),
+        energia(ic::ATUALIZAR, Energia::Reiniciar),
+        energia(ic::ENERGIA, Energia::Desligar),
+        Linha::Divisa,
+        energia(ic::CADEADO, Energia::Bloquear),
+        energia(ic::SAIR, Energia::Sair),
     ]
 }
-pub fn tamanho_barra() -> (f32, f32) {
-    (280.0, 7.0 * 36.0 + 22.0 + 16.0)
+pub fn tamanho_sistema(_: &Estado) -> (f32, f32) {
+    (260.0, alto(&do_sistema()))
+}
+pub fn sistema(q: &mut Quadro, e: &mut Estado, r: Ret) {
+    lista(q, e, r, &do_sistema());
 }
 pub fn barra(q: &mut Quadro, e: &mut Estado, r: Ret) {
     let l = da_barra(e);
@@ -277,6 +309,17 @@ fn lista(q: &mut Quadro, e: &mut Estado, r: Ret, l: &[Linha]) {
         q.mostrar_na_rolagem(k, y, a);
     }
     let Some(f) = feito else { return };
+    // Desligar e reiniciar pedem confirmação no lançador, que é onde ela já existe.
+    if let Fazer::Energia(x) = f {
+        if x.fecha_programas() {
+            e.abrir_painel(Painel::Iniciar);
+            e.iniciar.confirmar = Some(x);
+        } else {
+            e.agir(Acao::Energia(x));
+            e.fechar_painel();
+        }
+        return;
+    }
     let fecha = !matches!(f, Fazer::Agir(Acao::Esconder(_)));
     match f {
         Fazer::Agir(a) => {
@@ -301,6 +344,7 @@ fn lista(q: &mut Quadro, e: &mut Estado, r: Ret, l: &[Linha]) {
             });
         }
         Fazer::Programa(c) => e.acionar(&c),
+        Fazer::Energia(_) => {}
     }
     if fecha {
         e.fechar_painel();
@@ -328,7 +372,7 @@ mod testes {
     #[test]
     fn menu_da_barra() {
         let e = Estado::novo(false, true);
-        assert_eq!(alto(&da_barra(&e)), tamanho_barra().1);
+        assert_eq!(alto(&da_barra(&e)), tamanho_barra(&e).1);
         assert!(tem(&da_barra(&e), "Sair do winshell"));
     }
 }

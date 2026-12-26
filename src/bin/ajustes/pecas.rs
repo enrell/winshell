@@ -168,7 +168,7 @@ impl Linhas {
         }
         if self.contorno {
             let f = q.foco();
-            if f == k || f == id((k, "outra")) || (0..10usize).any(|i| id((k, i)) == f) {
+            if f == k || f == id((k, "outra")) || (0..20usize).any(|i| id((k, i)) == f) {
                 q.d.caixa(toda.recuar_xy(-12.0, 3.0), t.raio(10.0), t.sobre.alfa(t.sobre.a * 0.7));
             }
         }
@@ -191,6 +191,26 @@ impl Linhas {
             q.d.fim_camada();
         }
         l
+    }
+    /// Um pedaço da largura toda, com o desenho por conta de quem pede.
+    pub fn bloco(&mut self, q: &mut Quadro, chave: impl Hash, a: f32) -> Linha {
+        let k = id(("linha", chave));
+        let toda = ret(self.r.x, self.y, self.r.l, a);
+        let na_tela = toda.cruza(&self.janela).is_some();
+        self.mem.linhas.push(Vista { id: k, y: self.y - self.topo, a, na_tela, foca: k, partes: 0, lados: false, outra: 0 });
+        if self.mem.ir == Some(k) {
+            self.mem.ir = None;
+            self.mem.realce = Some((k, q.agora));
+            q.mostrar_na_rolagem(id("pagina"), self.y - self.topo - 120.0, a + 200.0);
+        }
+        if self.mem.focar == Some(k) && na_tela {
+            self.mem.focar = None;
+            self.focou = Some(k);
+            q.focar(k);
+        }
+        self.realcar(q, k, toda.recuar(-8.0), q.t.raio(12.0));
+        self.y += a;
+        Linha { id: k, ctl: toda, toda, figura: Ret::default(), na_tela }
     }
     // Controles. Cada um cuida do teclado da própria linha.
     pub fn vista(&mut self) -> Option<&mut Vista> {

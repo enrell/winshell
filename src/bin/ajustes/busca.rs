@@ -4,6 +4,7 @@ use crate::Pagina::{self, *};
 
 /// (página, linha, nome, outros jeitos de chamar)
 const NOSSOS: &[(Pagina, &str, &str, &str)] = &[
+    (Aparencia, "temas", marca!("Theme"), "temas cores aparencia catppuccin mocha macchiato tokyo night gruvbox nord dracula rose pine everforest kanagawa synthwave one dark ayu solarized monokai matte black hyprland rice color scheme colors"),
     (Aparencia, "vidro", marca!("Glass"), "transparencia transparente desfoque acrilico mica blur efeito atras das janelas transparency transparent blur acrylic effect behind windows"),
     (Aparencia, "destaque", marca!("Accent color"), "cores personalizada tema amarelo azul verde coral violeta laranja accent colors custom theme yellow blue green violet orange"),
     (Aparencia, "cantos", marca!("Corners"), "arredondado arredondamento borda redondo reto quadrado rounded border round straight square"),
@@ -18,7 +19,10 @@ const NOSSOS: &[(Pagina, &str, &str, &str)] = &[
     (Barra, "plugins", marca!("Bar plugins"), "extensao script waybar modulo proprio personalizado extension module custom"),
     (Barra, "modulo-programas", marca!("Programs on the bar"), "icones aplicativos abertos fixados mostrar icons apps open pinned show"),
     (Barra, "modulo-areas", marca!("Workspaces on the bar"), "workspaces areas virtuais desktops virtual desktops workspace"),
-    (Janelas, "", marca!("Scrolling windows"), "niri faixa colunas tiling lado a lado organizar rolar scroll strip columns side by side arrange scroll"),
+    (Janelas, "modo", marca!("Way of using windows"), "niri faixa colunas rolar scroll strip columns hyprland tiling lado a lado ladrilho dividir organizar macos mac apple dock soltas flutuantes floating side by side arrange window manager gerenciador de janelas paradigma modo"),
+    (Janelas, "dock-lado", marca!("Dock icon size"), "macos mac icones tamanho dock icons size"),
+    (Janelas, "dock-amplia", marca!("Magnify the Dock"), "macos mac icones crescem ampliar lupa magnification zoom"),
+    (Janelas, "dock-esconde", marca!("Auto-hide the Dock"), "macos mac esconder ocultar automaticamente hide automatically"),
     (Janelas, "largura", marca!("Width of new windows"), "tamanho coluna metade terco size column half third"),
     (Janelas, "vao", marca!("Space between windows"), "gap vao borda margem gap border margin"),
     (Janelas, "contorno", marca!("Outline on the window in use"), "borda foco cor destaque border focus accent color"),
@@ -415,5 +419,17 @@ mod testes {
         for (u, n, _) in DO_WINDOWS {
             assert!(u.starts_with("ms-settings:") && !u.contains(' ') && !n.is_empty());
         }
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+mod medidas {
+    use super::*;
+    #[test]
+    #[ignore = "medida de velocidade: use o exemplo `medidas`"]
+    fn medir_ajustes() {
+        winshell::ui::medidas::cronometrar("Settings: search, six letters typed", || {
+            ["b", "br", "bri", "bril", "brilh", "brilho"].iter().map(|q| procurar(q, &[]).len()).sum::<usize>()
+        });
     }
 }

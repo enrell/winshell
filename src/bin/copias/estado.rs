@@ -523,3 +523,27 @@ mod testes {
         assert!(e.acoes.iter().all(|a| !matches!(a, Acao::Pedir(_))), "nada escolhido, nada a colar");
     }
 }
+
+#[cfg(all(test, debug_assertions))]
+mod medidas {
+    use super::*;
+    use winshell::{copias::item::Copia, ui::medidas::*};
+    #[test]
+    #[ignore = "medida de velocidade: use o exemplo `medidas`"]
+    fn medir_historico() {
+        let mut e = Estado::novo(true);
+        let l = nomes(5000);
+        e.itens = l
+            .iter()
+            .enumerate()
+            .map(|(i, n)| Arc::new(Item::nova(i as u64, Arc::new(Copia::de_texto(&format!("{n}\n{}", l[(i * 7) % 5000].repeat(6))).meta(r"C:\x\app.exe", i as u64).unwrap()))))
+            .collect();
+        cronometrar("Clipboard: search 5,000 copies, four letters typed", || {
+            for q in ["o", "or", "orc", "orca"] {
+                e.campo.por(q);
+                e.filtrar();
+            }
+            e.achados.len()
+        });
+    }
+}

@@ -109,28 +109,35 @@ pub fn por_na_frente(h: HWND) {
 
 /// Mensagem que o Windows manda sobre o espaço reservado.
 pub const APPBAR: u32 = WM_APP + 4;
-fn dados(h: HWND, r: RECT) -> APPBARDATA {
-    APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: h, uCallbackMessage: APPBAR, uEdge: ABE_TOP, rc: r, ..Default::default() }
+/// De que lado da tela fica o espaço reservado.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Lado {
+    Topo,
+    Baixo,
 }
-/// Reserva o topo da tela: janelas maximizadas começam abaixo da barra.
-pub fn reservar(h: HWND, r: RECT) {
+fn dados(h: HWND, r: RECT, l: Lado) -> APPBARDATA {
+    let lado = if l == Lado::Topo { ABE_TOP } else { ABE_BOTTOM };
+    APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: h, uCallbackMessage: APPBAR, uEdge: lado, rc: r, ..Default::default() }
+}
+/// Reserva um lado da tela: janelas maximizadas não entram nele.
+pub fn reservar(h: HWND, r: RECT, l: Lado) {
     unsafe {
-        let mut d = dados(h, r);
+        let mut d = dados(h, r, l);
         SHAppBarMessage(ABM_NEW, &mut d);
         SHAppBarMessage(ABM_SETPOS, &mut d);
     }
 }
-/// As janelas começam mesmo abaixo da barra?
-pub fn reservada(r: RECT) -> bool {
+/// As janelas respeitam mesmo o espaço?
+pub fn reservada(r: RECT, l: Lado) -> bool {
     unsafe {
         let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         // Sem monitor não há o que conferir.
-        !GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTOPRIMARY), &mut i).as_bool() || i.rcWork.top >= r.bottom
+        !GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTOPRIMARY), &mut i).as_bool() || if l == Lado::Topo { i.rcWork.top >= r.bottom } else { i.rcWork.bottom <= r.top }
     }
 }
 pub fn liberar(h: HWND) {
     unsafe {
-        SHAppBarMessage(ABM_REMOVE, &mut dados(h, RECT::default()));
+        SHAppBarMessage(ABM_REMOVE, &mut dados(h, RECT::default(), Lado::Topo));
     }
 }
 

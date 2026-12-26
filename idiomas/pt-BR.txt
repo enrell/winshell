@@ -3883,9 +3883,6 @@ Rolagem
 Scrolling
 Roláveis
 
-Scrolling windows
-Janelas roláveis
-
 Search
 Procurar
 
@@ -4886,7 +4883,7 @@ Tile
 Lado a lado
 
 Tiling
-Janelas
+Lado a lado
 
 time
 vez
@@ -4992,9 +4989,6 @@ Ligar
 
 Turn on \"{}\"?
 Ligar \"{}\"?
-
-Turn scrolling windows on or off
-Ligar ou desligar as janelas roláveis
 
 Turn sound off
 Desligar o som
@@ -5289,9 +5283,6 @@ Ao ser criada
 
 When needed
 Quando precisa
-
-When off, each window goes back to where it was
-Desligadas, cada janela volta para onde estava
 
 When off, what's already saved stays here. Anything a program marks as private, like passwords from a password manager, is never saved.
 Desligado, o que já foi guardado continua aqui. O que o programa marca como privado, como as senhas de um gerenciador, nunca é guardado.
@@ -5589,9 +5580,6 @@ Ajuste do Windows
 
 Windows Settings
 Configurações do Windows
-
-Windows sit side by side on a strip that scrolls. Opening one never shrinks the others
-As janelas ficam lado a lado em uma faixa que rola. Abrir uma nunca encolhe as outras
 
 Windows sound
 Som do Windows
@@ -6082,3 +6070,101 @@ Fotos {} precisam de uma extensão gratuita da Microsoft. Depois de instalar, vo
 “{}” went to the Recycle Bin
 “{}” foi para a Lixeira
 
+Theme
+Tema
+
+Window layout
+Janelas
+
+Auto-hide the Dock
+Esconder o Dock sozinho
+
+Columns on a strip that scrolls. Opening a window never shrinks the others
+Colunas em uma faixa que rola. Abrir uma janela nunca encolhe as outras
+
+Dock and windows
+Dock e janelas
+
+Dock icon size
+Tamanho dos ícones do Dock
+
+Drag an icon to change the order. Right-click for its options
+Arraste um ícone para mudar a ordem. O botão direito mostra as opções dele
+
+Each window goes back to where it was
+Cada janela volta para onde estava
+
+Every open window
+Todas as janelas abertas
+
+Every window side by side. Click one to go to it
+Todas as janelas à mostra. Clique em uma para ir até ela
+
+Goes back to the last one you used
+Volta ao último que você usou
+
+Icon size
+Tamanho dos ícones
+
+Icons grow under the pointer
+Os ícones crescem sob o ponteiro
+
+It comes back when the pointer touches the bottom of the screen
+Ele volta quando o ponteiro encosta no pé da tela
+
+Let the windows float, or go back
+Soltar as janelas, ou voltar
+
+Loose windows, a Dock at the bottom and a menu bar at the top
+Janelas soltas, um Dock embaixo e uma barra de menus em cima
+
+Loose windows, the way Windows does it
+Janelas soltas, como no Windows
+
+Magnify
+Ampliar
+
+Magnify the Dock
+Ampliar o Dock
+
+No windows are open.
+Nenhuma janela aberta.
+
+Program name
+Nome do programa
+
+See every window at once
+Ver todas as janelas de uma vez
+
+Take the window straight there
+Levar a janela direto para lá
+
+The program in use, in bold, like the macOS menu bar. Click for its options
+O programa em uso, em negrito, como na barra de menus do macOS. Clique para ver as opções dele
+
+The whole screen, split between the open windows. Nothing overlaps
+A tela inteira, dividida entre as janelas abertas. Nada se sobrepõe
+
+They shrink on their own when they don't fit
+Eles encolhem sozinhos quando não cabem
+
+Trades places with the window on that side
+Troca de lugar com a janela daquele lado
+
+Way of using windows
+Jeito de usar as janelas
+
+While tiling, makes every split even
+Lado a lado, iguala todas as divisões
+
+While tiling, turns the split: side by side or one above the other
+Lado a lado, vira a divisão: uma ao lado da outra ou uma sobre a outra
+
+Windows and workspaces
+Janelas e áreas de trabalho
+
+With no window on that side, goes to the next workspace
+Sem janela daquele lado, vai para a próxima área
+
+Workspace {}
+Área {}

@@ -1,0 +1,21 @@
+# Janelas de verdade em uma máquina que não é de ninguém: cada jeito de usar as janelas, com fotos da tela.
+name: Real windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [telas]
+permissions:
+  contents: read
+jobs:
+  screens:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo build --locked --bins
+      - run: pwsh -NoProfile -File tests/janelas/provar.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: target/telas

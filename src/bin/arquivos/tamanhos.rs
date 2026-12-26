@@ -456,3 +456,27 @@ mod testes {
         assert!(!mede(Path::new(r"\\servidor\x")) && !mede(Path::new("x")) && mede(Path::new(r"C:\Windows")));
     }
 }
+
+#[cfg(all(test, debug_assertions))]
+mod medidas {
+    use super::*;
+    use std::sync::mpsc::channel;
+    #[test]
+    #[ignore = "medida de velocidade: use o exemplo `medidas`"]
+    fn medir_tamanhos() {
+        let r = winshell::ui::medidas::arvore(2000, 30).join("raiz");
+        winshell::ui::medidas::cronometrar("Files: measure 2,000 folders with 60,000 files", || {
+            let (tx, rx) = channel();
+            let c = Canal { tx, av: winshell::ui::Punho { h: Default::default() }.avisador() };
+            let mut m = Medidor { dentro: Arc::new(Dentro { estado: Mutex::default(), chegou: Condvar::new(), arquivo: None }), canal: c, ligado: false };
+            let v: Vec<Pedido> = std::fs::read_dir(&r).unwrap().flatten().map(|d| Pedido { caminho: d.path(), modif: 1, tem: None }).collect();
+            let mut faltam = v.len();
+            m.querer(v);
+            while faltam > 0 {
+                if let Novidade::Tamanho(_, o) = rx.recv_timeout(Duration::from_secs(60)).unwrap() {
+                    faltam -= o.certo as usize;
+                }
+            }
+        });
+    }
+}

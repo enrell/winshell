@@ -89,7 +89,7 @@ pub fn cor_do_arquivo(caminho: &str) -> Cor {
 }
 pub fn desenhar(d: &Desenho, t: &Tema, c: &Chapado, r: Ret) {
     d.caixa(r, r.l * 0.25 * (t.ap.cantos / 12.0).min(1.6), c.fundo);
-    d.forma(c.forma, (24.0, 24.0), r, c.tinta);
+    d.forma(c.forma, (24.0, 24.0), r, c.tinta.sobre(c.fundo));
 }
 
 #[cfg(test)]

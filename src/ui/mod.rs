@@ -25,6 +25,7 @@ pub mod quadro;
 #[cfg(debug_assertions)]
 pub mod roteiro;
 pub mod svg;
+pub mod temas;
 
 pub use aparencia::{Aparencia, Tema};
 pub use base::*;

@@ -146,14 +146,21 @@ impl Central {
     }
     /// O Windows às vezes perde o pedido, como logo depois de o winshell reabrir, e as janelas entrariam por baixo da barra.
     fn conferir_reserva(&self) {
-        let (Some(b), Some(r)) = (self.barra.get(), self.reservado.get()) else { return };
-        if !self.manda() || lugares::reservada(r) {
+        use lugares::Lado;
+        let falta: Vec<(Punho, RECT, Lado)> = [(self.barra.get(), self.reservado.get(), Lado::Topo), (self.doca.get(), self.reservado_doca.get(), Lado::Baixo)]
+            .into_iter()
+            .filter_map(|(p, r, l)| Some((p?, r?, l)))
+            .filter(|(_, r, l)| !lugares::reservada(*r, *l))
+            .collect();
+        if !self.manda() || falta.is_empty() {
             self.sem_reserva.set(0);
             return;
         }
         bandeja::com_a_do_explorer(self.bandeja.get(), || {
-            lugares::liberar(b.h);
-            lugares::reservar(b.h, r);
+            for (p, r, l) in &falta {
+                lugares::liberar(p.h);
+                lugares::reservar(p.h, *r, *l);
+            }
         });
         // Insiste por uns segundos; depois, uma vez por minuto.
         let n = self.sem_reserva.get().saturating_add(1);
@@ -228,6 +235,7 @@ impl Central {
                 self.vigia.borrow_mut().seguir_nativa();
                 self.guardar_lugar();
                 self.reservado.set(None);
+                self.reservado_doca.set(None);
                 self.lugar();
                 // O nosso próprio pedido também chega aqui; só o do Explorer precisa de outro.
                 if self.pedido.get().is_some_and(|t| t.elapsed().as_secs() >= 5) {
@@ -264,7 +272,7 @@ impl Central {
             mover::MINIMO => self.faixa_minimo(w as isize, l as i32, (l as i64 >> 32) as i32),
             ajudante::LIGOU => self.faixa_reler(),
             BANDEJA => self.ler_icones(),
-            SAIU => self.em(RECOLHER, 500),
+            SAIU => self.em(if w == 1 { RECOLHER_DOCA } else { RECOLHER }, 500),
             CHEGOU => {
                 if self.com(|e| e.receber()) == Some(true) {
                     self.redesenhar();
@@ -273,12 +281,16 @@ impl Central {
             FECHAR => {
                 let painel = self.painel.get().is_some_and(|p| p.h.0 as isize == l);
                 let barra = self.barra.get().is_some_and(|p| p.h.0 as isize == l);
+                let visao = self.visao.get().is_some_and(|p| p.h.0 as isize == l);
                 if self.com(|e| {
                     if painel {
                         e.fechar_painel();
                     }
+                    if let Some(v) = e.visao.as_mut().filter(|_| visao) {
+                        v.fechando = true;
+                    }
                     let t = barra && std::mem::take(&mut e.teclado);
-                    painel || t
+                    painel || visao || t
                 }) == Some(true)
                 {
                     self.em(RECOLHER, 500);
@@ -313,6 +325,7 @@ impl Central {
                         self.ver_tela_cheia();
                     }
                     RECOLHER => self.talvez_recolher(),
+                    RECOLHER_DOCA => self.talvez_recolher_doca(),
                     CHEIA => {
                         self.ver_tela_cheia();
                         self.faixa_maximizou();
@@ -389,6 +402,9 @@ impl Central {
                     lugares::liberar(b.h);
                 }
             }
+            if let Some(p) = self.doca.get().filter(|_| self.reservado_doca.take().is_some()) {
+                lugares::liberar(p.h);
+            }
             let t = self.bandeja.replace(HWND::default());
             if !t.is_invalid() {
                 let _ = DestroyWindow(t);
@@ -401,12 +417,15 @@ impl Central {
             self.barra.set(None);
             self.painel.set(None);
             self.previas.set(None);
+            self.doca.set(None);
+            self.visao.set(None);
             for p in l {
                 let _ = DestroyWindow(p.h);
             }
-            let b = self.borda.replace(HWND::default());
-            if !b.is_invalid() {
-                let _ = DestroyWindow(b);
+            for b in [self.borda.replace(HWND::default()), self.borda_baixo.replace(HWND::default())] {
+                if !b.is_invalid() {
+                    let _ = DestroyWindow(b);
+                }
             }
             PostQuitMessage(0);
         }

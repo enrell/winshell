@@ -95,9 +95,9 @@ impl Ajustes {
         let n = Fixo::TODOS.iter().filter(|f| self.vale(**f) && c.fixos[**f as usize].is_some()).count() + c.meus.iter().filter(|m| m.combo.is_some()).count() + c.menu as usize + c.numeros as usize;
         plural(n, t!("on|one"), t!("on|many"))
     }
-    /// Os das janelas roláveis só contam com elas ligadas.
+    /// Os que arrumam as janelas só contam nos jeitos em que o winshell as arruma.
     fn vale(&self, f: Fixo) -> bool {
-        !f.da_rolagem() || self.rolagem.cfg.ligada
+        !f.da_rolagem() || self.rolagem.cfg.modo.arruma()
     }
     fn gravar_atalhos(&self, q: &mut Quadro) {
         let c = self.atalhos.cfg.clone();
@@ -187,10 +187,10 @@ impl Ajustes {
             }
         }
         if cfg.numeros {
-            let com = if self.rolagem.cfg.ligada { "Win + Ctrl" } else { "Win" };
+            let com = if self.rolagem.cfg.modo.arruma() { "Win + Ctrl" } else { "Win" };
             usos.extend((b'1'..=b'9').map(|n| (n, tf!("{com} + {}: program {} on the bar", com; n as char, n as char), "numeros".to_string())));
         }
-        if self.rolagem.cfg.ligada {
+        if self.rolagem.cfg.modo.arruma() {
             // Na frente dos programas: é o que a tecla faz só com Win.
             usos.splice(0..0, (b'1'..=b'9').map(|n| (n, tf!("Win + {}: workspace {}. Add Shift to take the column along"; n as char, n as char), "areas-numeros".to_string())));
         }
@@ -252,7 +252,7 @@ impl Ajustes {
     // Linhas ---------------------------------------------------------------------------------------------------------
     pub fn linhas_atalhos(&mut self, q: &mut Quadro, l: &mut Linhas) {
         let c = self.atalhos.cfg.clone();
-        let rolaveis = self.rolagem.cfg.ligada;
+        let rolaveis = self.rolagem.cfg.modo.arruma();
         for (k, n, s, ligado) in [
             ("menu", t!("Launcher"), t!("The Windows key alone opens winshell's launcher. When off, it opens the Windows one"), c.menu),
             ("numeros", t!("Programs on the bar"), if rolaveis { t!("Win + Ctrl + 1 to 9 opens or shows each one, in bar order. Add Shift to open another window") } else { t!("Win + 1 to 9 opens or shows each one, in bar order. Add Shift to open another window") }, c.numeros),
@@ -276,6 +276,7 @@ impl Ajustes {
                 Fixo::Tarefas => t!("What's running on the PC"),
                 Fixo::Rapido => t!("Sound, brightness, network and music"),
                 Fixo::Avisos => t!("The ones under the clock on the bar"),
+                Fixo::Todas => t!("Every window side by side. Click one to go to it"),
                 Fixo::Copias => t!("Search and paste again. Ctrl + Shift + V pastes text only in any program"),
                 Fixo::FecharJanela => t!("The one in use. The program may still ask if you want to save"),
                 _ => t!("The one from winshell"),
@@ -283,7 +284,7 @@ impl Ajustes {
             self.linha_atalho(q, l, Qual::Fixo(f), sub);
         }
         let w = q.largura_botao(t!("View"));
-        let li = l.linha(q, "das janelas", t!("Scrolling windows"), t!("Arrows to move between windows, carry them, stack them and switch workspaces"), w);
+        let li = l.linha(q, "das janelas", t!("Windows and workspaces"), t!("Arrows to move between windows, carry them, stack them and switch workspaces"), w);
         if l.botao(q, &li, t!("View")) {
             self.pedir(Acao::Ir(Pagina::Janelas, String::new()));
         }

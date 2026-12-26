@@ -44,7 +44,9 @@ impl Visor {
         if v < 0.01 { return; }
         let y = MARGEM - 20.0 * (1.0 - v);
         let painel = q.area.direita() - livre.direita() > 1.0;
-        let j = ret(q.area.direita() - MARGEM - JANELA, y, JANELA, 42.0);
+        // No jeito macOS a cápsula dos botões troca de canto com o nome da foto.
+        let luzes = q.botoes_a_esquerda() && !self.em_tela_cheia;
+        let j = if luzes { ret(q.area.x + MARGEM, y, 78.0, 42.0) } else { ret(q.area.direita() - MARGEM - JANELA, y, JANELA, 42.0) };
         let cheia = self.em_tela_cheia;
         self.com_alfa(q, j, v, |eu, q| {
             if cheia {
@@ -55,10 +57,11 @@ impl Visor {
                 }
             } else {
                 capsula_presa(q, "janela", j, 12.0);
-                q.botoes_janela(j.recuar_xy(3.0, 0.0), BRANCO);
+                q.botoes_janela(if luzes { j } else { j.recuar_xy(3.0, 0.0) }, BRANCO);
             }
         });
-        let fim = if painel { livre.direita() - MARGEM } else { j.x - 12.0 };
+        let fim = if painel || luzes { livre.direita() - MARGEM } else { j.x - 12.0 };
+        let inicio = livre.x + MARGEM + if luzes { j.l + 8.0 } else { 0.0 };
         // Na edição, as ferramentas ficam no meio do topo.
         let fim = if editando { self.mesa.limite_do_nome.min(fim) } else { fim };
         let nome = match self.foto() {
@@ -70,8 +73,8 @@ impl Visor {
         let conta = if n > 1 { tf!("{} of {}"; milhares(self.atual as u64 + 1), milhares(n as u64)) } else { String::new() };
         let (en, ec) = (Estilo::novo(14.0).forte(), Estilo::novo(14.0));
         let lc = if conta.is_empty() { 0.0 } else { q.d.largura(&conta, &ec) + 12.0 };
-        let l = (32.0 + q.d.largura(&nome, &en) + lc).min((fim - livre.x - MARGEM).max(90.0));
-        let r = ret(livre.x + MARGEM, y, l, 42.0);
+        let l = (32.0 + q.d.largura(&nome, &en) + lc).min((fim - inicio).max(90.0));
+        let r = ret(inicio, y, l, 42.0);
         self.com_alfa(q, r, v, |eu, q| {
             capsula(q, r, 12.0);
             let s = q.tocar(id("nome da foto"), r, if eu.em_tela_cheia { Papel::Area } else { Papel::Titulo }, &nome);

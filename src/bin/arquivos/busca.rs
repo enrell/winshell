@@ -303,3 +303,33 @@ mod testes {
         std::fs::remove_dir_all(d).unwrap();
     }
 }
+
+#[cfg(all(test, debug_assertions))]
+mod medidas {
+    use super::*;
+    use std::sync::mpsc::channel;
+    use winshell::ui::medidas::*;
+    #[test]
+    #[ignore = "medida de velocidade: use o exemplo `medidas`"]
+    fn medir_busca() {
+        let l = nomes(100_000);
+        let p = Procura::nova("orcam 7");
+        cronometrar("Files: compare 100,000 names with a search", || l.iter().filter(|n| p.acha(n)).count());
+        let r = arvore(2000, 30);
+        cronometrar("Files: search 2,000 folders with 60,000 files", || {
+            let (tx, rx) = channel();
+            let c = Canal { tx, av: winshell::ui::Punho { h: Default::default() }.avisador() };
+            buscar(nomes(30)[17].clone(), vec![r.clone()], Filtros::default(), false, 3, c, Parar::default());
+            let mut n = 0;
+            loop {
+                match rx.recv_timeout(Duration::from_secs(60)).unwrap() {
+                    Novidade::Itens(_, v) => n += v.len(),
+                    Novidade::Fim(..) => break,
+                    _ => {}
+                }
+            }
+            assert!(n >= 2000);
+            n
+        });
+    }
+}

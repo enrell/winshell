@@ -35,6 +35,7 @@ pub const RAPIDO: usize = 7;
 pub const AVISOS: usize = 8;
 pub const FECHAR: usize = 9;
 pub const COPIAS: usize = 30;
+pub const TODAS: usize = 31;
 /// `ROLAR + i`: o atalho `i` das janelas roláveis, na ordem de `Fixo`. `AREA + 1` vai à área 1, `LEVA + 1` leva a coluna.
 pub const ROLAR: usize = 40;
 pub const AREA: usize = 70;
@@ -137,6 +138,7 @@ fn tabela(a: &Atalhos, rolaveis: bool) -> Tabela {
         Fixo::Avisos => AVISOS,
         Fixo::FecharJanela => FECHAR,
         Fixo::Copias => COPIAS,
+        Fixo::Todas => TODAS,
         f => ROLAR + f as usize - Fixo::GERAIS,
     };
     let fixos = Fixo::TODOS.into_iter().filter(|f| rolaveis || !f.da_rolagem()).filter_map(|f| Some((a.fixos[f as usize]?, codigo(f))));
@@ -234,7 +236,7 @@ unsafe fn armar(donos: &mut Vec<usize>) {
     for i in 0..donos.len() {
         let _ = UnregisterHotKey(None, i as i32);
     }
-    let t = tabela(&Atalhos::ler(), Rolagem::ler().ligada);
+    let t = tabela(&Atalhos::ler(), Rolagem::ler().modo.arruma());
     *donos = t.sem_win.iter().map(|x| x.1).collect();
     for (i, (c, _)) in t.sem_win.iter().enumerate() {
         let _ = RegisterHotKey(None, i as i32, c.marcas(), c.tecla as u32);
@@ -340,8 +342,9 @@ mod testes {
         assert_eq!(t.sem_win, [(sem, MEU + 1)]);
         a.numeros = false;
         a.fixos[0] = None;
-        // Desligadas, as setas continuam do Windows; só fica o atalho que as liga.
-        assert_eq!(tabela(&a, false).com_win.len(), 8);
+        // Soltas, as setas continuam do Windows; ficam o atalho que muda de jeito e o que mostra todas.
+        assert_eq!(tabela(&a, false).com_win.len(), 9);
+        assert!(tabela(&a, false).com_win.iter().any(|x| x.1 == super::TODAS));
         let t = tabela(&a, true);
         let acha = |c: Combo| t.com_win.iter().find(|x| x.0 == c).map(|x| x.1);
         assert_eq!((acha(Combo::win(0x25)), acha(Combo::win(b'2')), acha(Combo { shift: true, ..Combo::win(b'2') })), (Some(ROLAR + 1), Some(AREA + 2), Some(LEVA + 2)));

@@ -48,6 +48,17 @@ pub fn monitor() -> (Caixa, Caixa) {
         (caixa(i.rcMonitor), caixa(i.rcWork))
     }
 }
+/// Só há um monitor: o que sai pelos lados não aparece em outro.
+pub fn um_monitor() -> bool {
+    unsafe { GetSystemMetrics(SM_CMONITORS) <= 1 }
+}
+pub fn ponteiro() -> (i32, i32) {
+    let mut p = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut p);
+    }
+    (p.x, p.y)
+}
 pub fn existe(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
 }
@@ -129,12 +140,9 @@ pub fn mouse_apertado() -> bool {
 /// Contorno com a cor de destaque; `None` devolve o de antes.
 pub fn contornar(h: isize, cor: Option<Cor>) {
     let c = match cor {
-        Some(c) => {
-            let x = c.para_hex();
-            (x & 0xFF) << 16 | x & 0xFF00 | x >> 16 & 0xFF
-        }
+        Some(c) => c.para_windows(),
         // As nossas nascem com um contorno próprio.
-        None if classe(hwnd(h)).starts_with("Winshell") => 0x5f5555,
+        None if classe(hwnd(h)).starts_with("Winshell") => Cor::hex(0x55555f).para_windows(),
         None => DWMWA_COLOR_DEFAULT,
     };
     if de_administrador(h) {
@@ -239,6 +247,8 @@ pub struct Pedido {
     pub lugares: Vec<(isize, Caixa)>,
     pub vista: Caixa,
     pub desliza: bool,
+    /// Vê-se quem vai de um lado para o outro da tela. Sem isto, uma área que não é a de antes nem a de agora cruzaria a tela.
+    pub atravessa: bool,
     /// Estas janelas dão um impulso para um lado e voltam: mostra para onde a coluna foi quando ela termina no mesmo ponto da tela.
     pub impulso: Option<Impulso>,
 }
@@ -261,10 +271,10 @@ fn vai_e_volta(t: f32) -> f32 {
     (t.clamp(0.0, 1.0).powf(0.6) * std::f32::consts::PI).sin().max(0.0)
 }
 /// O caminho passa pela tela, mesmo começando e acabando fora dela.
-fn atravessa(de: Caixa, para: Caixa, v: &Caixa) -> bool {
+fn atravessa(de: Caixa, para: Caixa, v: &Caixa, por_tras: bool) -> bool {
     let x = de.x.min(para.x);
     let varrido = Caixa { x, l: de.direita().max(para.direita()) - x, ..para };
-    de.cruza(v) || para.cruza(v) || (de.y - para.y).abs() < 20 && varrido.cruza(v)
+    de.cruza(v) || para.cruza(v) || por_tras && (de.y - para.y).abs() < 20 && varrido.cruza(v)
 }
 fn curva(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(4)
@@ -292,7 +302,7 @@ fn comecar(p: &Pedido) -> Vec<Indo> {
             continue;
         }
         let x = Indo { h, de, para, m, cheia, impulso };
-        if !p.desliza || !atravessa(de, para, &p.vista) {
+        if !p.desliza || !atravessa(de, para, &p.vista, p.atravessa) {
             por(h, para, m, cheia);
             continue;
         }
@@ -416,8 +426,8 @@ mod testes {
         assert!(vai_e_volta(0.0) < 0.001 && vai_e_volta(1.0) < 0.001 && vai_e_volta(0.32) > 0.95);
         // A vizinha que passa por trás, de um lado ao outro, desliza; a de outra área, longe, não.
         let c = |x, y| Caixa { x, y, l: 900, a: 1000 };
-        assert!(atravessa(c(1980, 52), c(-960, 52), &T));
-        assert!(!atravessa(c(1980, 1192), c(-960, 1192), &T) && !atravessa(c(1980, 52), c(1920, 52), &T));
+        assert!(atravessa(c(1980, 52), c(-960, 52), &T, true) && !atravessa(c(1980, 52), c(-960, 52), &T, false));
+        assert!(!atravessa(c(1980, 1192), c(-960, 1192), &T, true) && !atravessa(c(1980, 52), c(1920, 52), &T, true));
     }
     /// Uma janela que o próprio programa escondeu continua escondida quando o winshell arruma ou sai.
     #[test]
@@ -472,7 +482,7 @@ mod testes {
             let alvo = |x| Caixa { x: LONGE + x, y: 10, l: 600, a: 600 };
             let m = Mover::novo(central.0 as isize);
             let lugares = vec![(a.0 as isize, alvo(8)), (b.0 as isize, alvo(620)), (999_999_999, alvo(0))];
-            m.mandar(Pedido { lugares, vista, desliza: true, impulso: Some(Impulso { janelas: vec![a.0 as isize], x: 900.0, y: 0.0 }) });
+            m.mandar(Pedido { lugares, vista, desliza: true, atravessa: true, impulso: Some(Impulso { janelas: vec![a.0 as isize], x: 900.0, y: 0.0 }) });
             // Ao menos 900 ms, para ver onde ela para; mais que isso só num PC ocupado.
             let (inicio, mut minimo) = (Instant::now(), None);
             while inicio.elapsed() < Duration::from_millis(900)

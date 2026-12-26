@@ -558,8 +558,10 @@ impl Tarefas {
         let t = q.t;
         q.titulo(r);
         let mut x = r.recuar_xy(16.0, 0.0);
-        q.botoes_janela(ret(r.direita() - 128.0, r.y + 6.0, 120.0, 40.0), t.texto);
-        x.l = r.direita() - 140.0 - x.x;
+        let largo = q.largo_botoes();
+        q.botoes_janela(if largo > 0.0 { ret(r.direita() - 8.0 - largo, r.y + 6.0, largo, 40.0) } else { r }, t.texto);
+        x.x += q.recuo_janela() - if largo > 0.0 { 0.0 } else { 8.0 };
+        x.l = r.direita() - if largo > 0.0 { 20.0 + largo } else { 12.0 } - x.x;
         let nome = Estilo::novo(20.0).negrito();
         if r.l > 940.0 {
             let c = x.esq(q.d.largura(t!("Tasks"), &nome) + 24.0);

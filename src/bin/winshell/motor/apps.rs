@@ -272,3 +272,22 @@ mod testes {
         assert!(descricao(r"C:\nao\existe.exe").is_none());
     }
 }
+
+#[cfg(all(test, debug_assertions))]
+mod medidas {
+    use super::*;
+    use winshell::ui::medidas::*;
+    #[test]
+    #[ignore = "medida de velocidade: use o exemplo `medidas`"]
+    fn medir_programas() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let l: Vec<Entrada> = nomes(600).into_iter().map(|n| entrada(n.replace('.', " "), &n, "")).collect();
+        let usos = HashMap::new();
+        cronometrar("Launcher: filter 600 apps, five letters typed", || {
+            ["p", "pr", "pro", "proj", "proje"].iter().map(|q| buscar(&l, q, &usos).len()).sum::<usize>()
+        });
+        cronometrar("Launcher: read the installed apps", instalados);
+    }
+}

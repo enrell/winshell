@@ -15,6 +15,7 @@ const AREA: f32 = 30.0;
 const LADO: f32 = 12.0;
 const TITULO: Estilo = Estilo::novo(14.0).forte();
 const NUMERO: Estilo = Estilo::novo(14.0).forte();
+const NOME: Estilo = Estilo::novo(14.5).negrito();
 /// Quanto o ponteiro precisa ficar parado para a prévia abrir, e quanto ela espera antes de sumir.
 pub const DEMORA: f64 = 0.35;
 pub const DESPEDE: f64 = 0.28;
@@ -63,6 +64,7 @@ fn largura(q: &Quadro, e: &Estado, m: &str) -> f32 {
     match m {
         "menu" => e.barra.altura as f32 + 6.0,
         "areas" => (0..e.areas.nomes.len()).map(|i| largura_da_area(q, e, i) + 4.0).sum::<f32>() + if e.rolaveis { 0.0 } else { AREA } + LADO,
+        "aplicativo" => da_frente(e).map_or(0.0, |(a, _)| (q.d.largura(&a.nome, &NOME) + 2.0 * LADO + 1.0).min(260.0)),
         "janela" => da_frente(e).map_or(0.0, |(_, t)| (q.d.largura(&t, &TITULO) + 32.0 + 2.0 * LADO).min(460.0)),
         "programas" => {
             let (v, s) = quais(e);
@@ -158,7 +160,7 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, o: (f32, f32), some: f32) -> Ret
     if let Some(Evento::Solta { .. }) = q.evento() {
         e.aperto(false);
     }
-    previa(q, e, ob.dica, o);
+    dica(q, e, ob.dica, o, false);
     teclado(q, e, &ob.ids);
     ret(-o.0, -o.1, e.monitor.0, alto)
 }
@@ -205,6 +207,7 @@ fn modulo(q: &mut Quadro, e: &mut Estado, m: &str, b: Ret, ob: &mut Obra) {
     match m {
         "menu" => menu(q, e, b, ob),
         "areas" => areas(q, e, b, ob),
+        "aplicativo" => aplicativo(q, e, b, ob),
         "janela" => janela(q, e, b, ob),
         "programas" => programas(q, e, b, ob),
         "relogio" => relogio(q, e, b, ob),
@@ -222,18 +225,20 @@ fn modulo(q: &mut Quadro, e: &mut Estado, m: &str, b: Ret, ob: &mut Obra) {
 }
 
 fn menu(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
-    let s = q.tocar(id("iniciar"), b, Papel::Botao, t!("Launcher"));
+    let s = q.tocar(id("iniciar"), b, Papel::Botao, if e.mac() { t!("System") } else { t!("Launcher") });
     ob.ids.push(s.id);
     marca(q, e, &s, b);
-    let aberto = e.aberto(&Painel::Iniciar);
+    // No jeito macOS este é o menu do sistema: o lançador mora no Dock.
+    let p = if e.mac() { Painel::Sistema } else { Painel::Iniciar };
+    let aberto = e.aberto(&p);
     if aberto {
         q.estado(s.id, winshell::ui::Estado::Ligado(true));
     }
     if s.clicou {
-        e.alternar_painel(Painel::Iniciar);
+        e.alternar_painel(p);
     }
     if s.sobre {
-        ob.dica = Some(("#iniciar".into(), Some(t!("Search and open").into()), b));
+        ob.dica = Some(("#iniciar".into(), Some(if e.mac() { t!("System") } else { t!("Search and open") }.into()), b));
     }
     let em_pe = q.mola(id("iniciar em pe"), aberto as u8 as f32, SALTO);
     let sobe = q.mola(id("iniciar sobe"), if s.segura { 0.88 } else if s.sobre { 1.1 } else { 1.0 }, SALTO);
@@ -313,6 +318,19 @@ fn rodar_areas(q: &mut Quadro, e: &mut Estado, b: Ret, n: usize) {
     }
 }
 
+/// O nome do programa em uso, como na barra de menus do macOS. Um clique abre as opções dele.
+fn aplicativo(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
+    let Some((app, _)) = da_frente(e) else { return };
+    let s = q.tocar(id("aplicativo"), b, Papel::Botao, &app.nome);
+    ob.ids.push(s.id);
+    marca(q, e, &s, b);
+    fundo_botao(q, &s, b, !e.de_baixo && e.aberto(&Painel::Programa(app.chave.clone())));
+    q.d.texto(b.recuar_xy(LADO, 0.0), &app.nome, &NOME.centro(), q.t.texto);
+    ob.anc.por(&app.chave, b);
+    if s.clicou || s.direito {
+        e.alternar_painel(Painel::Programa(app.chave));
+    }
+}
 fn janela(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
     let Some((app, titulo)) = da_frente(e) else { return };
     let s = q.tocar(id("janela atual"), b, Papel::Botao, &titulo);
@@ -644,7 +662,11 @@ pub fn clique_bandeja(e: &mut Estado, (dono, id): (isize, u32), s: &Resposta) {
 }
 
 /// Abre, troca e fecha a prévia conforme o ponteiro anda.
-fn previa(q: &mut Quadro, e: &mut Estado, sobre: Option<(String, Option<String>, Ret)>, o: (f32, f32)) {
+/// A barra e o Dock dividem a mesma: cada um só fecha a que abriu.
+pub fn dica(q: &mut Quadro, e: &mut Estado, sobre: Option<(String, Option<String>, Ret)>, o: (f32, f32), da_doca: bool) {
+    if sobre.is_none() && e.previa.da_doca != da_doca {
+        return;
+    }
     let antes = (e.previa.chave.clone(), e.previa.aberta);
     let agora = e.agora;
     if e.painel.is_some() || e.teclado {
@@ -654,10 +676,10 @@ fn previa(q: &mut Quadro, e: &mut Estado, sobre: Option<(String, Option<String>,
             Some((chave, rotulo, r)) => {
                 let x = r.meio().0 + o.0;
                 let aberta = e.previa.aberta;
-                if e.previa.chave != chave {
-                    e.previa = Previa { chave, rotulo, x, aberta, desde: agora, ..Default::default() };
+                if e.previa.chave != chave || e.previa.da_doca != da_doca {
+                    e.previa = Previa { chave, rotulo, x, aberta, desde: agora, da_doca, ..Default::default() };
                 } else {
-                    e.previa.rotulo = rotulo;
+                    (e.previa.rotulo, e.previa.x) = (rotulo, x);
                 }
                 e.previa.saiu = None;
                 let falta = DEMORA - (agora - e.previa.desde);

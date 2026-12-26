@@ -43,8 +43,23 @@ impl Quadro<'_> {
         let t = self.t; self.d.caixa(r, r.a / 2.0, Cor::hex(0x3a3a46)); let sabe = (0.0..=1.0).contains(&valor); let c = ret(r.x, r.y, r.l * if sabe { valor } else { 1.0 }, r.a); if c.l < 1.0 { return; } self.d.camada(c, r.a / 2.0, 1.0); self.d.ret(c, t.destaque);
         let passo = 16.0; let anda = if t.ap.movimento { (self.agora as f32 * 16.0) % passo } else { 0.0 }; let mut x = c.x - passo * 2.0 + anda; let segunda = t.destaque.misturar(TINTA, 0.28); while x < c.direita() { self.d.poligono(&[(x, c.base()), (x + r.a, c.y), (x + r.a + 8.0, c.y), (x + 8.0, c.base())], segunda); x += passo; } self.d.fim_camada(); if t.ap.movimento && valor < 1.0 { self.animar(); }
     }
+    /// No jeito macOS os botões da janela ficam à esquerda: quem desenha o topo abre espaço ali.
+    pub fn botoes_a_esquerda(&self) -> bool { super::aparencia::semaforo() }
+    /// O espaço que eles tomam no canto esquerdo da janela; zero no jeito do Windows.
+    pub fn recuo_janela(&self) -> f32 { if self.botoes_a_esquerda() { 66.0 } else { 0.0 } }
+    /// O mesmo, à direita.
+    pub fn largo_botoes(&self) -> f32 { if self.botoes_a_esquerda() { 0.0 } else { 120.0 } }
+    /// Fechar, minimizar e aumentar, em três luzes. Os sinais aparecem com o ponteiro perto.
+    fn luzes(&mut self, r: Ret) {
+        let z = self.maximizada(); let y = r.meio().1; let perto = self.rato().is_some_and(|p| ret(r.x, y - 16.0, 72.0, 32.0).contem(p)); let g = self.liga(id("luzes"), perto, FIRME).clamp(0.0, 1.0); let viva = self.janela_ativa() || perto; let apagada = self.t.ativo.misturar(self.t.texto, 0.18);
+        for (i, (p, d, n, c)) in [(Papel::Fechar, ic::FECHAR, t!("Close"), CORAL), (Papel::Minimizar, ic::MENOS, t!("Minimize"), AMARELO), (Papel::Maximizar, if z { ic::MENOS } else { ic::MAIS }, if z { t!("Restore") } else { t!("Maximize") }, VERDE)].into_iter().enumerate() {
+            let m = (r.x + 19.0 + 20.0 * i as f32, y); let k = id(("janela", p as u8)); let s = self.tocar(k, ret(m.0 - 10.0, m.1 - 14.0, 20.0, 28.0), p, n); let cresce = self.mola(id((k, "c")), if s.segura { 0.86 } else { 1.0 }, SALTO); let c = if viva { c } else { apagada };
+            self.d.circulo(m, 6.5 * cresce, c); if g > 0.01 { self.d.icone_em(d, ret(m.0 - 5.0, m.1 - 5.0, 10.0, 10.0), 9.0, c.tinta().alfa(g), 3.4, 1.0); }
+        }
+    }
     /// Os três botões da janela, à direita de `r`. `cor` é a do traço.
     pub fn botoes_janela(&mut self, r: Ret, cor: Cor) {
+        if self.botoes_a_esquerda() { return self.luzes(r); }
         let mut r = r; let z = self.maximizada(); for (p, d, n, perigo) in [(Papel::Fechar, ic::FECHAR, t!("Close"), true), (Papel::Maximizar, if z { ic::RESTAURAR } else { ic::MAXIMIZAR }, if z { t!("Restore") } else { t!("Maximize") }, false), (Papel::Minimizar, ic::MENOS, t!("Minimize"), false)] {
             let b = r.dir(40.0).centro(36.0, 36.0f32.min(r.a)); let i = id(("janela", n)); let s = self.tocar(i, b, p, n); let nc = self.n.barra_nc == Some(p); let g = self.liga(id((i, "g")), s.sobre || nc, FIRME); let (fundo, tinta) = if perigo { (CORAL, cor.misturar(TINTA, g)) } else { (cor.alfa(0.16), cor) }; self.d.caixa(b, self.t.raio(8.0), fundo.alfa(fundo.a * g)); self.d.icone_em(d, b, 16.0, tinta, 2.2, 1.0);
         }

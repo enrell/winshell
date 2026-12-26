@@ -132,6 +132,7 @@ unsafe extern "system" fn janela(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
         WM_GETMINMAXINFO => { let e = GetDpiForWindow(h) as i32; (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 720 * e / 96, y: 420 * e / 96 }; }
         WM_DPICHANGED => { let r = &*(l.0 as *const RECT); let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE); fonte(); arrumar(); }
         WM_SETTINGCHANGE => { if l.0 != 0 && PCWSTR(l.0 as _).to_string().is_ok_and(|s| s == "ImmersiveColorSet") { pintar_tema(); } }
+        _ if m == winshell::ui::janela::aviso_aparencia() => pintar_tema(),
         WM_ERASEBKGND => { let Some(p) = com(|a| a.pincel) else { return DefWindowProcW(h, m, w, l) }; let mut r = RECT::default(); let _ = GetClientRect(h, &mut r); FillRect(HDC(w.0 as _), &r, p); return LRESULT(1); }
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLOREDIT => { if let Some((p, c)) = com(|a| (a.pincel, a.cores)) { let d = HDC(w.0 as _); SetTextColor(d, c.texto); SetBkColor(d, c.fundo); return LRESULT(p.0 as isize); } }
         WM_COMMAND => match w.0 & 0xFFFF {

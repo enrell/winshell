@@ -1,20 +1,22 @@
-//! As janelas roláveis de verdade: liga os avisos do Windows à conta de `rolar` e manda `mover` pôr cada janela no lugar.
+//! As janelas que o winshell arruma: liga os avisos do Windows à conta de `rolar` ou de `ladrilho` e manda `mover` pôr cada janela no lugar.
 //! Diálogos e janelas de tamanho fixo ficam soltos. As abertas como administrador só entram com o ajudante. Ao desligar ou sair, cada janela
 //! volta para onde estava.
 use super::*;
 use crate::motor::{
     ajudante,
     mover::{self, Impulso, Mover, Pedido},
+    arranjo::Arranjo,
+    ladrilho::Ladrilho,
     rolar::Rolar,
 };
 use std::collections::HashSet;
 use winshell::{
-    rolagem::{Rolagem, LARGURAS},
+    rolagem::{Modo as Jeito, Rolagem, LARGURAS},
     tela::Preferencias,
 };
 
 pub struct Faixa {
-    pub r: Rolar,
+    pub r: Box<dyn Arranjo>,
     cfg: Rolagem,
     mover: Mover,
     /// Onde cada janela estava antes de entrar.
@@ -28,18 +30,46 @@ pub struct Faixa {
     /// Mandada sair de maximizada: até ela obedecer, não conta como pedido seu.
     voltando: Option<(isize, Instant)>,
 }
+/// Cada jeito lembra a própria arrumação.
+fn chave_dos_lugares(m: Jeito) -> &'static str {
+    if m == Jeito::Lado { "LugaresLado" } else { "Lugares" }
+}
+fn guardar_lugares(f: &Faixa, guarda: bool) {
+    let Some(p) = Preferencias::abrir("Rolagem") else { return };
+    let k = chave_dos_lugares(f.cfg.modo);
+    if guarda {
+        p.gravar_texto(k, &f.r.para_texto());
+    } else {
+        p.apagar(k);
+    }
+}
+/// As mesmas janelas, nas mesmas áreas, com a mesma em uso.
+fn passar_para(velho: &dyn Arranjo, novo: &mut dyn Arranjo) {
+    let (_, ativa) = velho.areas();
+    for (i, l) in velho.por_area().into_iter().enumerate() {
+        novo.ir_area(i);
+        for h in l {
+            novo.entrar(h, false);
+        }
+    }
+    novo.ir_area(ativa);
+    if let Some(h) = velho.em_uso() {
+        novo.focou(h);
+    }
+}
 impl Central {
     /// Fora do ensaio, que não pode mexer nas suas janelas.
     fn com_faixa<R>(&self, f: impl FnOnce(&mut Faixa) -> R) -> Option<R> {
         self.rolar.try_borrow_mut().ok()?.as_mut().map(f)
     }
     /// Lê a escolha dos Ajustes: liga, desliga ou só refaz as contas.
-    pub(super) fn ligar_rolagem(&self) {
+    pub(super) fn ligar_rolagem(self: &Rc<Self>) {
         if self.modo == Modo::Ensaio {
             return;
         }
         let cfg = Rolagem::ler();
-        if !cfg.ligada {
+        self.por_modo(&cfg);
+        if !cfg.modo.arruma() {
             // Ligar de novo traz a mesma arrumação.
             self.soltar_faixa(true);
             return;
@@ -47,13 +77,33 @@ impl Central {
         let (tela, livre) = mover::monitor();
         let vao = cfg.vao as f32 * self.escala();
         let largura = LARGURAS[cfg.largura].1;
-        if self.com_faixa(|f| (f.r.vao, f.r.largura, f.cfg) = (vao, largura, cfg)).is_some() {
+        let novo = || -> Box<dyn Arranjo> {
+            match cfg.modo {
+                Jeito::Lado => Box::new(Ladrilho::novo(livre, tela, vao, mover::um_monitor())),
+                _ => Box::new(Rolar::novo(livre, tela.a, vao, largura)),
+            }
+        };
+        if self
+            .com_faixa(|f| {
+                if f.cfg.modo == cfg.modo {
+                    f.r.vestir(livre, tela, vao, largura);
+                } else {
+                    // De um jeito para o outro as janelas não voltam ao lugar antigo: cada uma vai direto ao novo, na mesma área.
+                    guardar_lugares(f, true);
+                    let velho = std::mem::replace(&mut f.r, novo());
+                    passar_para(&*velho, &mut *f.r);
+                    f.cfg.modo = cfg.modo;
+                }
+                f.cfg = cfg;
+            })
+            .is_some()
+        {
             self.arrumar();
             return self.contornar();
         }
-        let mut r = Rolar::novo(livre, tela.a, vao, largura);
+        let mut r = novo();
         let abertas = self.que_servem(&HashSet::new());
-        if let Some(t) = Preferencias::abrir("Rolagem").and_then(|p| p.texto("Lugares")) {
+        if let Some(t) = Preferencias::abrir("Rolagem").and_then(|p| p.texto(chave_dos_lugares(cfg.modo))) {
             r.de_texto(&t, &abertas);
         }
         mover::marcar(true);
@@ -84,13 +134,7 @@ impl Central {
     /// Tudo volta para onde estava. `guarda` lembra a arrumação para quando o winshell abrir de novo.
     pub(super) fn soltar_faixa(&self, guarda: bool) {
         let Some(f) = self.rolar.borrow_mut().take() else { return };
-        if let Some(p) = Preferencias::abrir("Rolagem") {
-            if guarda {
-                p.gravar_texto("Lugares", &f.r.para_texto());
-            } else {
-                p.apagar("Lugares");
-            }
-        }
+        guardar_lugares(&f, guarda);
         // A linha que move acaba antes, para não desfazer o que vem agora.
         drop(f.mover);
         if f.contornada != 0 {
@@ -134,7 +178,7 @@ impl Central {
         let frente = janelas::da_frente();
         let mudou = self.com_faixa(|f| {
             // Título novo ou janela solta não mexem na faixa, e chegam o tempo todo.
-            let mudou = f.r.sincronizar(&abertas, mover::existe) || abertas.iter().any(|h| !f.antes.contains_key(h)) || abertas.contains(&frente) && f.foco != frente;
+            let mudou = f.r.sincronizar(&abertas, &mover::existe) || abertas.iter().any(|h| !f.antes.contains_key(h)) || abertas.contains(&frente) && f.foco != frente;
             if !mudou {
                 return false;
             }
@@ -176,7 +220,7 @@ impl Central {
             if f.foco != h && f.foco != 0 && f.r.tem(f.foco) && mover::foi_embora(f.foco) {
                 let foi = f.foco;
                 let abertas: Vec<isize> = f.r.todas().into_iter().filter(|x| *x != foi && mover::a_mostra(*x)).collect();
-                f.r.sincronizar(&abertas, mover::existe);
+                f.r.sincronizar(&abertas, &mover::existe);
                 f.r.acertar_foco();
                 return Some(f.r.em_uso());
             }
@@ -210,10 +254,10 @@ impl Central {
         let Some((n, atual)) = self.com_faixa(|f| {
             let mut lugares = f.r.arrumar();
             lugares.retain(|x| x.0 != f.na_mao);
-            let v = f.r.vista;
+            let v = f.r.vista();
             let impulso = impulso.map(|(x, y)| Impulso { janelas: f.r.da_coluna(), x: x * v.l as f32 * 0.09, y: y * v.a as f32 * 0.11 });
-            f.mover.mandar(Pedido { lugares, vista: v, desliza, impulso });
-            (f.r.areas.len(), f.r.ativa)
+            f.mover.mandar(Pedido { lugares, vista: v, desliza, atravessa: f.r.passa_por_tras(), impulso });
+            f.r.areas()
         }) else {
             return;
         };
@@ -239,17 +283,14 @@ impl Central {
         let e = self.escala();
         if self.com_faixa(|f| {
             let (tela, livre) = mover::monitor();
-            let vao = f.cfg.vao as f32 * e;
-            let mudou = (f.r.vista, f.r.tela, f.r.vao) != (livre, tela.a, vao);
-            (f.r.vista, f.r.tela, f.r.vao) = (livre, tela.a, vao);
-            mudou
+            f.r.vestir(livre, tela, f.cfg.vao as f32 * e, LARGURAS[f.cfg.largura].1)
         }) == Some(true)
         {
             self.arrumar();
         }
     }
     pub(super) fn faixa_minimo(&self, h: isize, l: i32, a: i32) {
-        if self.com_faixa(|f| f.na_mao != h && ((l > 0 && f.r.minimo(h, l)) | (a > 0 && f.r.minimo_a(h, a)))) == Some(true) {
+        if self.com_faixa(|f| f.na_mao != h && f.r.minimo(h, l, a)) == Some(true) {
             self.arrumar();
         }
     }
@@ -271,7 +312,7 @@ impl Central {
             if !mover::maximizada(h) {
                 let era = f.r.arrumar().into_iter().find(|x| x.0 == h);
                 if let (Some((_, era)), Some(r)) = (era, mover::lugar(h)) {
-                    f.r.soltou(h, r, era);
+                    f.r.soltou(h, r, era, mover::ponteiro());
                     f.r.focou(h);
                 }
             }
@@ -319,7 +360,7 @@ impl Central {
     }
     pub(super) fn levar_ate(&self, i: usize) {
         let Some((mudou, de)) = self.com_faixa(|f| {
-            let de = f.r.ativa;
+            let de = f.r.areas().1;
             (f.r.levar_ate(i), de)
         }) else {
             return;
@@ -328,10 +369,16 @@ impl Central {
             self.arrumar_com(Some((0.0, if i > de { 1.0 } else { -1.0 })));
         }
     }
-    pub(super) fn faixa(&self, k: Fixo) {
+    pub(super) fn ordem_da_faixa(&self) -> Option<Vec<isize>> {
+        self.com_faixa(|f| f.r.todas())
+    }
+    pub(super) fn faixa(self: &Rc<Self>, k: Fixo) {
+        if k == Fixo::Todas {
+            return self.alternar_visao();
+        }
         if k == Fixo::Rolaveis {
             let mut c = Rolagem::ler();
-            c.ligada = !c.ligada;
+            c.alternar();
             c.gravar();
             winshell::rolagem::avisar();
             return;
@@ -341,31 +388,7 @@ impl Central {
             return self.flutuar(frente);
         }
         let Some(depois) = self.com_faixa(|f| {
-            let r = &mut f.r;
-            let mudou = match k {
-                Fixo::Esquerda => r.andar(-1),
-                Fixo::Direita => r.andar(1),
-                Fixo::Acima => r.subir(-1),
-                Fixo::Abaixo => r.subir(1),
-                Fixo::LevarEsquerda => r.levar(-1),
-                Fixo::LevarDireita => r.levar(1),
-                Fixo::LevarAcima => r.levar_vertical(-1),
-                Fixo::LevarAbaixo => r.levar_vertical(1),
-                Fixo::AreaAcima => r.passar(-1),
-                Fixo::AreaAbaixo => r.passar(1),
-                Fixo::LevarAreaAcima => r.levar_area(-1),
-                Fixo::LevarAreaAbaixo => r.levar_area(1),
-                Fixo::MaisEstreita => r.alargar_um(-1),
-                Fixo::MaisLarga => r.alargar_um(1),
-                Fixo::MaisBaixa => r.crescer_um(-1),
-                Fixo::MaisAlta => r.crescer_um(1),
-                Fixo::Largura => r.alargar(),
-                Fixo::Encher => r.em_uso().is_some_and(|h| r.encher(h)),
-                Fixo::Centro => r.centrar(),
-                Fixo::Juntar => r.juntar(),
-                _ => false,
-            };
-            mudou.then(|| r.em_uso())
+            f.r.tecla(k).then(|| f.r.em_uso())
         })
         else {
             return;

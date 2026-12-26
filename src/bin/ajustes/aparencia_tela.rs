@@ -49,6 +49,9 @@ fn nome_da_cor(c: Cor) -> String {
 
 impl Ajustes {
     pub fn resumo_aparencia(&self) -> String {
+        if self.ap.tema > 0 {
+            return temas::TEMAS[self.ap.tema].nome.into();
+        }
         format!("{} · {}", if self.ap.vidro { t!("Glass") } else { "Flat" }, nome_da_cor(self.ap.destaque))
     }
     pub fn mudar(&mut self, f: impl FnOnce(&mut Aparencia)) {
@@ -88,7 +91,7 @@ impl Ajustes {
             3 => Ajuste::Caber,
             _ => Ajuste::Cobrir,
         };
-        q.d.ret(tela, Cor::hex(papel.cor));
+        q.d.ret(tela, Cor::hex(papel.cor).fixa());
         let foto = self.figuras.papel(q, &papel.caminho, tela, ajuste, false, 0.0, 1.0);
         if !foto && (!papel.caminho.is_empty() || self.d.visual.is_none()) {
             paisagem(q, tela, e);
@@ -102,7 +105,7 @@ impl Ajustes {
         if ap.vidro {
             q.d.camada(j, rj, 1.0);
             if !self.figuras.papel(q, &papel.caminho, tela, ajuste, true, 0.0, 1.0) {
-                q.d.ret(j, Cor::hex(papel.cor));
+                q.d.ret(j, Cor::hex(papel.cor).fixa());
             }
             q.d.ret(j, Cor::hex(0x0e0e14).alfa(0.5));
             q.d.fim_camada();
@@ -163,6 +166,7 @@ impl Ajustes {
 
     pub fn linhas_aparencia(&mut self, q: &mut Quadro, l: &mut Linhas) {
         let ap = self.ap;
+        self.escolher_tema(q, l);
         let li = l.linha(q, "vidro", t!("Glass"), t!("Blurs what's behind the windows. Colors stay the same."), 54.0);
         if l.chave(q, &li, t!("Glass"), ap.vidro) {
             self.mudar(|a| a.vidro = !a.vidro);
@@ -203,7 +207,7 @@ impl Ajustes {
                 if i < 6 {
                     self.mudar(|a| a.destaque = cor);
                 } else {
-                    self.cor = Escolha { aberta: true, hexa: Campo::novo(&format!("{:06X}", ap.destaque.para_hex())), em: c };
+                    self.cor = Escolha { aberta: true, hexa: Campo::novo(&format!("{:06X}", ap.destaque.do_tema().para_hex())), em: c };
                 }
             }
         }
@@ -266,6 +270,63 @@ impl Ajustes {
         let li = l.linha(q, "temas", t!("More from Windows"), t!("Lock screen, themes, fonts and cursors"), c);
         if l.botao(q, &li, t!("Open")) {
             self.pedir(Acao::Abrir("ms-settings:personalization".into()));
+        }
+    }
+
+    /// Um cartão por tema, pintado com as cores dele. Vale na hora em todos os programas.
+    fn escolher_tema(&mut self, q: &mut Quadro, l: &mut Linhas) {
+        const VAO: f32 = 12.0;
+        const ALTURA: f32 = 86.0;
+        l.grupo(q, t!("Theme"), temas::TEMAS[self.ap.tema].nome);
+        let n = temas::TEMAS.len();
+        let col = (((l.r.l + VAO) / (164.0 + VAO)) as usize).clamp(2, 8);
+        let lc = (l.r.l - VAO * (col - 1) as f32) / col as f32;
+        let filas = n.div_ceil(col) as f32;
+        let li = l.bloco(q, "temas", filas * (ALTURA + VAO) + 6.0);
+        l.partes(q, &li, n, self.ap.tema);
+        if !li.na_tela {
+            return;
+        }
+        for (i, t) in temas::TEMAS.iter().enumerate() {
+            let c = ret(li.toda.x + (i % col) as f32 * (lc + VAO), li.toda.y + 4.0 + (i / col) as f32 * (ALTURA + VAO), lc, ALTURA);
+            if c.cruza(&l.janela).is_none() {
+                continue;
+            }
+            let cor = |x: u32| Cor::hex(x).fixa();
+            let s = q.tocar(id((li.id, i)), c, Papel::Aba, t.nome);
+            let sel = i == self.ap.tema;
+            q.estado(s.id, Estado::Escolhido(sel));
+            let g = q.liga(id((s.id, "sel")), sel, SALTO).clamp(0.0, 1.0);
+            let h = q.liga(id((s.id, "h")), s.sobre, SALTO);
+            let e = if s.segura { 0.97 } else { 1.0 + 0.025 * h };
+            let raio = q.t.raio(12.0);
+            q.d.transformar(c.meio(), e, 0.0, (0.0, 0.0));
+            q.d.caixa(c, raio, cor(t.fundo));
+            q.d.contorno(c, raio, cor(t.borda), 1.0);
+            q.d.texto(ret(c.x + 14.0, c.y + 11.0, c.l - if sel { 42.0 } else { 22.0 }, 22.0), t.nome, &Estilo::novo(14.0).forte(), cor(t.texto));
+            // As seis cores; a do destaque do tema é a comprida.
+            let (alto, largo) = (22.0, (c.l - 28.0 - 5.0 * 5.0) / 7.4);
+            let mut x = c.x + 14.0;
+            for (k, v) in t.cores.iter().enumerate() {
+                let lb = if k == t.destaque { largo * 2.4 } else { largo };
+                let sobe = 3.0 * h * ((k as f32 * 1.3).sin().abs() + 0.4);
+                q.d.caixa(ret(x, c.base() - 14.0 - alto - sobe, lb, alto + sobe), q.t.raio(6.0), cor(*v));
+                x += lb + 5.0;
+            }
+            if g > 0.01 {
+                q.d.contorno(c.recuar(-3.0), raio + 3.0, BRANCO.alfa(g), 2.5);
+                let m = (c.direita() - 21.0, c.y + 21.0);
+                q.d.circulo(m, 10.0 * g, cor(t.cores[t.destaque]));
+                q.d.icone_em(ic::CERTO, ret(m.0 - 6.0, m.1 - 6.0, 12.0, 12.0), 12.0, cor(t.tinta), 3.0, g);
+            }
+            q.d.fim_transformar();
+            q.marca_foco(&s, raio);
+            if s.clicou {
+                self.mudar(|a| {
+                    a.tema = i;
+                    a.destaque = t.destaque();
+                });
+            }
         }
     }
 

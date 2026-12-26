@@ -217,6 +217,7 @@ unsafe extern "system" fn janela(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
         WM_TIMER if w.0 == RELOGIO => { let _ = KillTimer(Some(h), RELOGIO); estado(); }
         WM_DPICHANGED => { let r = &*(l.0 as *const RECT); let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE); pintar(); arrumar(); }
         WM_SETTINGCHANGE => if mudou_tema(l) { pintar(); },
+        _ if m == winshell::ui::janela::aviso_aparencia() => pintar(),
         WM_ERASEBKGND => { let Some(p) = com(|a| a.pincel) else { return LRESULT(0) }; let mut r = RECT::default(); let _ = GetClientRect(h, &mut r); FillRect(HDC(w.0 as _), &r, p); return LRESULT(1); }
         WM_CTLCOLORSTATIC => if let Some(p) = com(|a| a.pincel) { let d = HDC(w.0 as _); SetTextColor(d, cores.fraco); SetBkColor(d, cores.fundo); return LRESULT(p.0 as isize); },
         WM_INITMENUPOPUP => ligar(HMENU(w.0 as _)),

@@ -19,7 +19,14 @@ impl App for Mesa {
         fundo(q);
         e.monitor = (q.area.l, q.area.a);
         let esconde = q.mola(id("barra desce"), !e.visivel as u8 as f32, telas::CRESCE);
+        if e.visao.is_some() {
+            telas::visao::desenhar(q, e);
+        }
         telas::barra::desenhar(q, e, (0.0, 0.0), esconde);
+        if e.mac() {
+            let some = q.mola(id("doca desce"), !e.doca_visivel as u8 as f32, telas::CRESCE);
+            telas::doca::desenhar(q, e, (0.0, 0.0), some);
+        }
         previas::desenhar(q, e, (0.0, 0.0));
         if let Some(p) = e.painel.clone() {
             let t = telas::tamanho(q, e, &p);
@@ -70,6 +77,15 @@ pub fn correr(roteiro: &str) -> windows::core::Result<()> {
         }
         if a == "--teclado" {
             e.teclado = true;
+        }
+        if a == "--mac" {
+            e.modo = winshell::rolagem::Modo::Mac;
+            e.barra = winshell::barra::Barra::do_mac();
+        }
+        if a == "--visao" {
+            let r = |x, y, l, a| ret(x, y, l, a);
+            let l = vec![(1, r(80.0, 90.0, 760.0, 520.0)), (2, r(420.0, 160.0, 700.0, 500.0)), (3, r(200.0, 240.0, 520.0, 420.0)), (5, r(640.0, 70.0, 560.0, 340.0)), (6, r(30.0, 380.0, 380.0, 300.0))];
+            e.visao = Some(crate::estado::Visao::nova(l, 1, false));
         }
         if a == "--escondida" {
             e.visivel = false;

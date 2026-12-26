@@ -121,6 +121,7 @@ impl Tipo {
                 cb = f.tinta().misturar(f, 0.3);
             }
         }
+        let cb = if self == Tipo::Pasta { cb } else { cb.sobre(ca) };
         d.forma(a, (24.0, 24.0), r, ca);
         // Na pasta, a frente se inclina um pouco quando o mouse passa: ela "abre".
         if tampa > 0.001 && self == Tipo::Pasta {

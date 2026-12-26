@@ -59,6 +59,8 @@ pub struct Vivo {
     pub h: isize,
     pub r: Ret,
     pub alfa: f32,
+    /// Só esta parte dela.
+    pub fonte: Option<windows::Win32::Foundation::RECT>,
 }
 /// Devolve o que foi pintado e o lugar das imagens vivas. `o` é onde a janela começa no monitor. `None`: nada à mostra.
 pub fn desenhar(q: &mut Quadro, e: &mut Estado, o: (f32, f32)) -> Option<(Ret, Vec<Vivo>)> {
@@ -67,14 +69,17 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, o: (f32, f32)) -> Option<(Ret, V
     let Some(m) = m else { return None };
     let t = q.t;
     let (l, a) = tamanho(q, &m);
-    let base = e.dock.a + VAO;
-    let alvo = ret(e.previa.x - l / 2.0, base, l, a).prender(&ret(VAO, 0.0, e.monitor.0 - 2.0 * VAO, e.monitor.1));
+    // As da barra descem dela; as do Dock ficam em pé acima dos ícones.
+    let baixo = e.previa.da_doca;
+    let base = if baixo { super::doca::acima(e, true) } else { e.dock.a + VAO };
+    let sinal = if baixo { -1.0 } else { 1.0 };
+    let alvo = ret(e.previa.x - l / 2.0, base, l, a).prender(&ret(VAO, -9999.0, e.monitor.0 - 2.0 * VAO, 99999.0));
     // Passa de um programa para o outro deslizando.
     let r = ret(q.mola(id("previa x"), alvo.x, CRESCE), 0.0, q.mola(id("previa l"), alvo.l, CRESCE), q.mola(id("previa a"), alvo.a, CRESCE));
-    let r = ret(r.x - o.0, base - o.1 - VAO * (1.0 - k), r.l, r.a);
+    let r = ret(r.x - o.0, base - o.1 - sinal * VAO * (1.0 - k) - if baixo { r.a } else { 0.0 }, r.l, r.a);
     let raio = t.raio(if matches!(m, Modo::Nome(_)) { 10.0 } else { 16.0 });
     let alfa = (k * 1.4).min(1.0);
-    let fundo = q.tocar(id("previa fundo"), ret(r.x, r.y - VAO, r.l, r.a + VAO), Papel::Area, "");
+    let fundo = q.tocar(id("previa fundo"), if baixo { ret(r.x, r.y, r.l, r.a + VAO) } else { ret(r.x, r.y - VAO, r.l, r.a + VAO) }, Papel::Area, "");
     let dentro = q.rato().is_some_and(|p| fundo.ret.contem(p));
     if dentro != e.previa.na_janela {
         e.previa.na_janela = dentro;
@@ -122,7 +127,7 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, o: (f32, f32)) -> Option<(Ret, V
                         icone_app(q, e, a, im.centro(38.0, 38.0), Tam::Barra);
                     }
                 } else {
-                    vivos.push(Vivo { h: j.h, r: im.recuar(5.0), alfa });
+                    vivos.push(Vivo { h: j.h, r: im.recuar(5.0), alfa, fonte: None });
                 }
                 agir(e, j.h, s.clicou, x.clicou || s.do_meio);
             }

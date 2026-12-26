@@ -8,6 +8,11 @@ pub const fn rgb(r: u32, g: u32, b: u32) -> COLORREF { COLORREF(r | g << 8 | b <
 pub const ESCURO: Cores = Cores { fundo: rgb(32, 32, 32), lista: rgb(25, 25, 25), texto: rgb(240, 240, 240), fraco: rgb(170, 170, 170), aviso: rgb(255, 200, 87), marcado: rgb(58, 64, 76), linha: rgb(60, 60, 60), destaque: rgb(96, 184, 255), escuro: true };
 pub const CLARO: Cores = Cores { fundo: rgb(243, 243, 243), lista: rgb(255, 255, 255), texto: rgb(26, 26, 26), fraco: rgb(95, 95, 95), aviso: rgb(157, 82, 0), marcado: rgb(204, 228, 247), linha: rgb(214, 214, 214), destaque: rgb(0, 103, 192), escuro: false };
 pub fn tema() -> Cores {
+    // Com um tema do winshell escolhido, ele vale também aqui; no original, estas janelas seguem o Windows.
+    if let n @ 1.. = crate::ui::Aparencia::ler().tema {
+        let t = &crate::ui::temas::TEMAS[n]; let c = |x: u32| rgb(x >> 16, x >> 8 & 0xFF, x & 0xFF);
+        return Cores { fundo: c(t.fundo), lista: c(t.fundo), texto: c(t.texto), fraco: c(t.fraco), aviso: c(t.cores[0]), marcado: c(t.ativo), linha: c(t.ativo), destaque: c(t.cores[t.destaque]), escuro: true };
+    }
     let claro = crate::registro::Chave::usuario().abrir(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").ok().and_then(|k| k.numero("AppsUseLightTheme")); if claro == Some(0) { ESCURO } else { CLARO }
 }
 

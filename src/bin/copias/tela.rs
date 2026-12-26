@@ -214,7 +214,7 @@ fn cor(j: Jeito) -> (Cor, &'static str) {
         Jeito::Texto => (AZUL, ic::DOCUMENTO),
         Jeito::Link => (VIOLETA, ic::REDE),
         Jeito::Imagem => (VERDE, ic::IMAGEM),
-        Jeito::Cor(c) => (Cor::hex(c), ""),
+        Jeito::Cor(c) => (Cor::hex(c).fixa(), ""),
     }
 }
 /// A peça de cada item: cor e figura do tipo, a própria cor ou a imagem em miniatura.
@@ -346,7 +346,7 @@ fn item(q: &mut Quadro, e: &mut Estado, i: &Arc<Linha>, r: Ret) {
         }
         Jeito::Cor(c) => {
             let nome = i.titulo.to_uppercase();
-            let c = Cor::hex(c);
+            let c = Cor::hex(c).fixa();
             q.d.caixa(v, t.raio(12.0), c.alfa(k));
             q.d.contorno(v, t.raio(12.0), t.borda, 1.0);
             q.d.texto(v, &nome, &Estilo::novo(34.0).negrito().centro(), c.tinta().alfa(k));

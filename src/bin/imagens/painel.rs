@@ -66,7 +66,7 @@ impl Visor {
                 x += l;
                 let h = hex(*cor);
                 let s = q.tocar(id(("cor", k, cor.para_hex())), b, Papel::Botao, &tf!("Copy color {h}", h));
-                q.d.ret(b.recuar_xy(-0.5, 0.0), *cor);
+                q.d.ret(b.recuar_xy(-0.5, 0.0), cor.fixa());
                 if copiada.is_some_and(|c| c.0 == cor.para_hex()) { q.d.icone_em(ic::CERTO, b, 20.0, cor.tinta(), 2.6, 1.0); }
                 q.dica(&s, &h);
                 if s.foco { focada = Some(s); }

@@ -386,3 +386,13 @@ mod testes {
         assert_eq!(uso_dos_nucleos(&[], &[(25, 100)]), [0.0]);
     }
 }
+
+#[cfg(all(test, debug_assertions))]
+mod medidas {
+    #[test]
+    #[ignore = "medida de velocidade: use o exemplo `medidas`"]
+    fn medir_processos() {
+        let mut m = super::Medidor::default();
+        crate::ui::medidas::cronometrar("Tasks: read every running program", || m.medir().processos.len());
+    }
+}

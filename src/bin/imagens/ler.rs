@@ -608,3 +608,18 @@ pub mod testes {
         assert_eq!(reduzida((100_000, 1), 1000), (1000, 1));
     }
 }
+
+#[cfg(all(test, debug_assertions))]
+mod medidas {
+    use super::{testes::*, *};
+    use winshell::ui::medidas::*;
+    #[test]
+    #[ignore = "medida de velocidade: use o exemplo `medidas`"]
+    fn medir_imagens() {
+        let d = Pasta::nova("medidas");
+        let p = d.0.join("foto.jpg");
+        gravar(&p, &GUID_ContainerFormatJpeg, &[quadrantes(6000, 4000)], &[]);
+        cronometrar("Images: open a 24 MP photo", || abrir(&p, None).ok().unwrap().para_tela(Some(1920), &nunca).ok().unwrap().px.dados.len());
+        cronometrar("Images: thumbnail of a 24 MP photo", || abrir(&p, None).ok().unwrap().mini(192, &nunca).ok().unwrap().dados.len());
+    }
+}

@@ -1,0 +1,124 @@
+# Abre janelas de verdade e o winshell em uma máquina descartável, troca de jeito ao vivo e confere onde cada janela ficou.
+# Mexe no registro, no papel de parede e na barra do Windows: só roda no GitHub Actions.
+if (-not $env:GITHUB_ACTIONS) { throw 'Only for a disposable machine.' }
+$ErrorActionPreference = 'Stop'
+$raiz = Resolve-Path "$PSScriptRoot/../.."
+$bin = "$raiz/target/debug"; $fotos = "$raiz/target/telas"; New-Item -ItemType Directory -Force $fotos | Out-Null
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class W {
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, D, B; }
+  public delegate bool F(IntPtr h, IntPtr l);
+  [DllImport("user32")] public static extern bool EnumWindows(F f, IntPtr l);
+  [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr h, StringBuilder b, int n);
+  [DllImport("user32", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr h, StringBuilder b, int n);
+  [DllImport("dwmapi")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out R r, int n);
+  [DllImport("user32", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessageW(string s);
+  [DllImport("user32")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr x);
+  [DllImport("user32")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+  [DllImport("user32")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32")] public static extern bool SystemParametersInfoW(uint a, uint p, ref R r, uint f);
+  public static R Livre() { R r = new R(); SystemParametersInfoW(48, 0, ref r, 0); return r; }
+  public static List<string> Janelas() {
+    var v = new List<string>();
+    EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true; var t = new StringBuilder(200); var c = new StringBuilder(200); GetWindowTextW(h, t, 200); GetClassNameW(h, c, 200); R r; DwmGetWindowAttribute(h, 9, out r, 16);
+      if (r.D - r.L > 40) v.Add(string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}", h, c, t, r.L, r.T, r.D - r.L, r.B - r.T)); return true; }, IntPtr.Zero);
+    return v;
+  }
+}
+'@
+[void][W]::SetProcessDPIAware()
+$log = [System.Collections.Generic.List[string]]::new(); $script:falhas = 0
+function Diz($t) { Write-Host $t; $log.Add($t) }
+function Confere($t, $ok) { if (-not $ok) { $script:falhas++ }; Diz "$(if ($ok) { 'ok    ' } else { 'FALHOU' }) $t" }
+function Foto($n) {
+  $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = [Drawing.Bitmap]::new($r.Width, $r.Height); $g = [Drawing.Graphics]::FromImage($b)
+  $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$fotos/$n.png"); $g.Dispose(); $b.Dispose()
+}
+function Tecla([byte[]]$k) { foreach ($x in $k) { [W]::keybd_event($x, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }; [array]::Reverse($k); foreach ($x in $k) { [W]::keybd_event($x, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 } }
+function Clique($x, $y) { [void][W]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300; [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+function Nossas { [W]::Janelas() | ForEach-Object { $p = $_.Split('|'); [pscustomobject]@{ H = [IntPtr][long]$p[0]; Classe = $p[1]; Titulo = $p[2]; X = [int]$p[3]; Y = [int]$p[4]; L = [int]$p[5]; A = [int]$p[6] } } }
+$apps = { Nossas | Where-Object { $_.Classe -in 'WinshellArquivos', 'WinshellTarefas', 'WinshellAjustes', 'WinshellImagens', 'Notepad', 'MSPaintApp', 'WordPadClass' } }
+$chave = 'HKCU:\Software\winshell\Teste\Rolagem'
+function Jeito($m) {
+  New-Item -Force $chave | Out-Null; Set-ItemProperty $chave Modo $m -Type DWord
+  [void][W]::PostMessageW([IntPtr]0xffff, [W]::RegisterWindowMessageW('winshell.rolagem'), 0, 0); Start-Sleep 2
+}
+function Cobre($l) { $n = 0; for ($i = 0; $i -lt $l.Count; $i++) { for ($j = $i + 1; $j -lt $l.Count; $j++) { $a = $l[$i]; $b = $l[$j]; if ([Math]::Min($a.X + $a.L, $b.X + $b.L) - [Math]::Max($a.X, $b.X) -gt 2 -and [Math]::Min($a.Y + $a.A, $b.Y + $b.A) - [Math]::Max($a.Y, $b.Y) -gt 2) { $n++ } } }; $n }
+function Mostra($l) { $l | ForEach-Object { Diz "       $($_.Classe) $($_.X),$($_.Y) $($_.L)x$($_.A)" } }
+
+$tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; Diz "screen $($tela.Width)x$($tela.Height)"
+# As telas de boas-vindas da máquina não são assunto nosso.
+Get-Process ServerManager -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Process "$bin/winshell-arquivos.exe" "$raiz"; Start-Sleep 2
+Start-Process "$bin/winshell-tarefas.exe"; Start-Sleep 2
+Start-Process "$bin/winshell-ajustes.exe" 'janelas'; Start-Sleep 3
+Foto '0-antes'
+New-Item -Force $chave | Out-Null; Set-ItemProperty $chave Modo 0 -Type DWord
+Start-Process "$bin/winshell.exe"; Start-Sleep 6
+Nossas | ForEach-Object { Diz "  $($_.Classe) | $($_.Titulo) | $($_.X),$($_.Y) $($_.L)x$($_.A)" }
+Confere 'the bar is on screen' ([bool](Nossas | Where-Object { $_.Classe -like 'WinshellBarra*' }))
+$soltas = & $apps; Mostra $soltas
+Foto '1-soltas'
+
+Jeito 2
+$l = @(& $apps); Mostra $l
+Confere 'tiling: three windows, none over another' ($l.Count -eq 3 -and (Cobre $l) -eq 0)
+$livre = [W]::Livre(); $area = ($l | ForEach-Object { $_.L * $_.A } | Measure-Object -Sum).Sum / (($livre.D - $livre.L) * ($livre.B - $livre.T))
+Confere "tiling: they use the whole screen ($([Math]::Round($area * 100))%)" ($area -gt 0.9)
+Foto '2-lado'
+Start-Process "$bin/winshell-imagens.exe"; Start-Sleep 4
+$l = @(& $apps); Mostra $l
+Confere 'tiling: a fourth window makes room for itself' ($l.Count -eq 4 -and (Cobre $l) -eq 0)
+Foto '2-lado-quatro'
+Tecla 0x5B, 0x11, 0x27; Tecla 0x5B, 0x11, 0x27; Start-Sleep 1
+Foto '2-lado-largura'
+$n = @(& $apps); Confere 'tiling: Win+Ctrl+Right changes a size' ((Cobre $n) -eq 0 -and (Compare-Object ($l | ForEach-Object { "$($_.H)$($_.L)" }) ($n | ForEach-Object { "$($_.H)$($_.L)" })))
+Tecla 0x5B, 0x10, 0x32; Start-Sleep 2; Foto '2-lado-area2'
+Tecla 0x5B, 0x31; Start-Sleep 2; $l = @(& $apps | Where-Object { $_.X -ge 0 -and $_.X -lt $tela.Width -and $_.Y -ge 0 -and $_.Y -lt $tela.Height }); Mostra $l
+Confere 'tiling: Win+Shift+2 sends one to workspace 2, Win+1 comes back to three' ($l.Count -eq 3)
+Tecla 0x5B, 0x09; Start-Sleep -Milliseconds 1500; Foto '2-lado-visao'
+Confere 'Win+Tab shows every window' ([bool](Nossas | Where-Object Classe -eq 'WinshellVisao'))
+Tecla @(0x1B); Start-Sleep 1
+Confere 'Esc closes it' (-not (Nossas | Where-Object Classe -eq 'WinshellVisao'))
+
+Jeito 1
+Foto '3-rolar'; $l = @(& $apps); Mostra $l
+Confere 'scrolling: none over another' ((Cobre $l) -eq 0)
+
+Jeito 3; Start-Sleep 2
+Foto '4-mac'; $livre = [W]::Livre(); $l = @(& $apps); Mostra $l
+$d = Nossas | Where-Object Classe -eq 'WinshellDoca'
+Confere 'macOS: the Dock is on screen' ([bool]$d)
+Confere "macOS: maximized windows leave the Dock and the bar free ($($livre.T) to $($livre.B) of $($tela.Height))" ($livre.B -lt $tela.Height - 50 -and $livre.T -gt 20)
+Confere 'macOS: every window is back on screen' (@($l | Where-Object { $_.X -gt -50 -and $_.X -lt $tela.Width -and $_.Y -gt -50 -and $_.Y -lt $tela.Height }).Count -eq 4)
+[void][W]::SetCursorPos($tela.Width / 2 - 200, $tela.Height - 40); Start-Sleep -Milliseconds 300; [void][W]::SetCursorPos($tela.Width / 2 - 195, $tela.Height - 38); Start-Sleep 2; Foto '4-mac-ampliado'
+[void][W]::SetCursorPos($tela.Width / 2, 300); Start-Sleep 1
+Tecla 0x5B, 0x09; Start-Sleep -Milliseconds 250; Foto '4-mac-visao-indo'; Start-Sleep -Milliseconds 1200; Foto '4-mac-visao'
+Tecla @(0x27); Tecla @(0x0D); Start-Sleep -Milliseconds 1500; Foto '4-mac-escolhida'
+Clique 18 15; Start-Sleep 1; Foto '4-mac-menu'; Tecla @(0x1B); Start-Sleep 1
+
+Set-ItemProperty $chave DockEsconde 1 -Type DWord; Jeito 3; Start-Sleep 4
+$livre = [W]::Livre(); Foto '5-mac-escondido'
+Confere 'macOS: hidden, the Dock gives its space back' ($livre.B -ge $tela.Height - 4)
+[void][W]::SetCursorPos($tela.Width / 2, $tela.Height - 1); Start-Sleep -Milliseconds 1500; Foto '5-mac-volta'
+[void][W]::SetCursorPos($tela.Width / 2, 300); Start-Sleep 3
+Set-ItemProperty $chave DockEsconde 0 -Type DWord
+
+Jeito 0
+$l = @(& $apps); Mostra $l; Foto '6-soltas'
+$livre = [W]::Livre(); Confere 'floating: the Dock is gone, with its space' (-not (Nossas | Where-Object Classe -eq 'WinshellDoca') -and $livre.B -ge $tela.Height - 4)
+$volta = 0; foreach ($s in $soltas) { $a = $l | Where-Object H -eq $s.H; if ($a -and [Math]::Abs($a.X - $s.X) -le 4 -and [Math]::Abs($a.Y - $s.Y) -le 4 -and [Math]::Abs($a.L - $s.L) -le 4) { $volta++ } }
+Confere "floating: the windows went back to where they were ($volta of $($soltas.Count))" ($volta -eq $soltas.Count)
+foreach ($m in 1, 2, 3, 2, 0, 3, 1) { New-Item -Force $chave | Out-Null; Set-ItemProperty $chave Modo $m -Type DWord; [void][W]::PostMessageW([IntPtr]0xffff, [W]::RegisterWindowMessageW('winshell.rolagem'), 0, 0); Start-Sleep -Milliseconds 250 }
+Start-Sleep 2; Confere 'still running after switching quickly' ([bool](Get-Process winshell -ErrorAction SilentlyContinue)); Foto '7-depressa'
+& "$bin/winshell.exe" --sair; Start-Sleep 4; Foto '8-saiu'
+Confere 'quitting brings the Windows taskbar back' ([bool](Nossas | Where-Object Classe -eq 'Shell_TrayWnd'))
+$log | Set-Content "$fotos/resultado.txt"
+Get-Process winshell* -ErrorAction SilentlyContinue | Stop-Process -Force
+if ($script:falhas) { Write-Host "$($script:falhas) failed"; exit 1 }

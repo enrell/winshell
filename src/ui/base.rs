@@ -52,10 +52,24 @@ impl Cor {
     pub const fn hex(v: u32) -> Cor { Cor { r: ((v >> 16) & 255) as f32 / 255.0, g: ((v >> 8) & 255) as f32 / 255.0, b: (v & 255) as f32 / 255.0, a: 1.0 } }
     pub fn para_hex(&self) -> u32 { let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32; c(self.r) << 16 | c(self.g) << 8 | c(self.b) }
     pub const fn alfa(self, a: f32) -> Cor { Cor { a, ..self } }
-    pub fn misturar(self, o: Cor, t: f32) -> Cor { let t = t.clamp(0.0, 1.0); let m = |a: f32, b: f32| a + (b - a) * t; Cor { r: m(self.r, o.r), g: m(self.g, o.g), b: m(self.b, o.b), a: m(self.a, o.a) } }
+    /// Mistura as cores como elas estão no tema em uso.
+    pub fn misturar(self, o: Cor, t: f32) -> Cor { self.do_tema().mescla(o.do_tema(), t) }
+    /// Esta cor no tema em uso. Quem pinta já faz isto; só é preciso ao entregar a cor ao Windows.
+    pub fn do_tema(self) -> Cor { super::temas::trocar(self) }
+    /// A mesma cor, igual em todos os temas: para amostras. A diferença não chega a mudar um pixel.
+    pub fn fixa(self) -> Cor { Cor { r: self.r + 1e-4, ..self } }
+    pub(super) fn mescla(self, o: Cor, t: f32) -> Cor { let t = t.clamp(0.0, 1.0); let m = |a: f32, b: f32| a + (b - a) * t; Cor { r: m(self.r, o.r), g: m(self.g, o.g), b: m(self.b, o.b), a: m(self.a, o.a) } }
     fn luz(&self) -> f32 { let c = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }; 0.2126 * c(self.r) + 0.7152 * c(self.g) + 0.0722 * c(self.b) }
     /// Contraste entre duas cores opacas, como a WCAG mede (1 a 21).
-    pub fn contraste(&self, o: &Cor) -> f32 { let (a, b) = (self.luz(), o.luz()); (a.max(b) + 0.05) / (a.min(b) + 0.05) }
+    pub fn contraste(&self, o: &Cor) -> f32 { self.do_tema().razao(o.do_tema()) }
+    pub(super) fn razao(self, o: Cor) -> f32 { let (a, b) = (self.luz(), o.luz()); (a.max(b) + 0.05) / (a.min(b) + 0.05) }
+    /// Desenho sobre outra cor. Nos temas de cores claras, o branco vira preto e as outras escurecem até aparecer.
+    pub fn sobre(self, fundo: Cor) -> Cor {
+        if super::temas::atual() == 0 || self.contraste(&fundo) >= 2.8 { return self; } if self == BRANCO || self == TINTA { return fundo.tinta(); }
+        (1..8).map(|i| self.misturar(TINTA, i as f32 * 0.1)).find(|c| c.contraste(&fundo) >= 2.8).unwrap_or(fundo.tinta())
+    }
+    /// Como o Windows guarda uma cor: azul, verde e vermelho.
+    pub fn para_windows(self) -> u32 { let x = self.do_tema().para_hex(); (x & 0xFF) << 16 | x & 0xFF00 | x >> 16 & 0xFF }
     /// Preto ou branco: o que lê melhor por cima desta cor.
     pub fn tinta(&self) -> Cor { if self.contraste(&TINTA) >= self.contraste(&BRANCO) { TINTA } else { BRANCO } }
 }
