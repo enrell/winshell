@@ -4,7 +4,6 @@ use crate::modelo::chave_de;
 use std::{
     cell::RefCell,
     collections::HashMap,
-    io::Read,
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering::*},
@@ -23,9 +22,8 @@ use windows::{
 };
 use winshell::processos::Id;
 use winshell::{
-    canal::{chamar, Lado},
     processos::{
-        calor::{entender, Medida, Sensores, LEITOR},
+        calor::{Leitor, Medida, Sensores},
         servicos::Servico,
         *,
     },
@@ -81,7 +79,7 @@ pub struct Motor {
     figuras: Sender<Leitura>,
     /// O que o leitor com administrador contou por último, e o sinal para ele parar.
     remoto: Arc<Mutex<Vec<Medida>>>,
-    leitor: RefCell<Option<Arc<AtomicBool>>>,
+    leitor: RefCell<Option<Leitor>>,
     /// Nos testes nada é mudado no computador.
     pub so_leitura: bool,
 }
@@ -186,45 +184,10 @@ impl Motor {
     pub fn monitorar(&self, sim: bool) {
         let mut l = self.leitor.borrow_mut();
         if !sim || self.so_leitura {
-            if let Some(v) = l.take() {
-                v.store(false, Release);
-            }
-            return;
+            *l = None;
+        } else if l.is_none() {
+            *l = Some(Leitor::ligar(self.remoto.clone()));
         }
-        if l.is_some() {
-            return;
-        }
-        let vivo = Arc::new(AtomicBool::new(true));
-        *l = Some(vivo.clone());
-        let remoto = self.remoto.clone();
-        std::thread::spawn(move || {
-            let guardar = |v: Vec<Medida>| {
-                if let Ok(mut r) = remoto.lock() {
-                    *r = v;
-                }
-            };
-            let mut falhas = 0;
-            while vivo.load(Acquire) {
-                if let Some(mut f) = chamar(LEITOR, Lado::SoFala) {
-                    falhas = 0;
-                    let mut b = [0u8; 256];
-                    while let (true, Ok(n @ 1..)) = (vivo.load(Acquire), f.read(&mut b)) {
-                        if let Some(v) = entender(&b[..n]) {
-                            guardar(v);
-                        }
-                    }
-                }
-                guardar(vec![]);
-                falhas += 1;
-                // Sem o leitor instalado, tentar sem parar só gastaria.
-                for _ in 0..if falhas < 4 { 10 } else { 300 } {
-                    if !vivo.load(Acquire) {
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(200));
-                }
-            }
-        });
     }
 
     pub fn ler_linha(&self, chave: &str, ids: &[Id]) {

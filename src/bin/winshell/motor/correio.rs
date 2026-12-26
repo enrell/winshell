@@ -44,6 +44,8 @@ pub enum Novidade {
         processador: u8,
         memoria: u8,
     },
+    /// O painel de uso está aberto e chegou mais uma medida.
+    Detalhe(Box<super::uso::Detalhe>),
     Plugin {
         chave: String,
         saida: winshell::plugins::Saida,

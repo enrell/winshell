@@ -62,6 +62,8 @@ pub enum Painel {
     Barra,
     /// O menu do canto, no jeito macOS.
     Sistema,
+    /// Processador, memória e o resto do computador.
+    Uso,
 }
 
 /// Um programa na barra: fixado, aberto ou os dois.
@@ -191,6 +193,12 @@ pub struct Estado {
     /// Processador e memória, de 0 a 100.
     pub uso: (u8, u8),
     medida: Option<uso::Medida>,
+    /// Os últimos minutos dos dois números, para os gráficos do painel.
+    pub historia: uso::Historia,
+    pub detalhe: Option<Box<uso::Detalhe>>,
+    detalhando: Option<uso::Medida>,
+    /// A lista do painel está por memória, e não por processador.
+    pub por_memoria: bool,
     pub rodando: Plugins,
     pub saidas_plugins: HashMap<String, winshell::plugins::Saida>,
     /// Segundos do relógio comum a todas as janelas.
@@ -302,6 +310,10 @@ impl Estado {
             de_baixo: false,
             visao: None,
             uso: (0, 0),
+            historia: Default::default(),
+            detalhe: None,
+            detalhando: None,
+            por_memoria: false,
             medida: None,
             rodando: Plugins::default(),
             saidas_plugins: HashMap::new(),
@@ -472,10 +484,10 @@ impl Estado {
     /// Lê a montagem e liga só o que os módulos à mostra precisam.
     pub fn montar_barra(&mut self) {
         self.barra = Barra::ler();
-        if !self.barra.tem("processador") && !self.barra.tem("memoria") {
+        if !self.barra.tem("uso") {
             self.medida = None;
         } else if self.medida.is_none() {
-            self.medida = Some(uso::medir(self.correio.clone()));
+            self.medida = Some(uso::medir(self.correio.clone(), self.historia.clone()));
         }
         // Nos testes nenhum programa de fora é aberto.
         if self.real {
@@ -573,6 +585,13 @@ impl Estado {
                 }
             }
             Novidade::Uso { processador, memoria } => self.uso = (processador, memoria),
+            Novidade::Detalhe(d) => {
+                // Uma medida que chegou depois de o painel fechar.
+                if self.painel != Some(Painel::Uso) {
+                    return false;
+                }
+                self.detalhe = Some(d);
+            }
             Novidade::Plugin { chave, saida } => {
                 self.saidas_plugins.insert(chave, saida);
             }
@@ -760,6 +779,11 @@ impl Estado {
                     self.ler_aparelhos();
                 }
             }
+            Painel::Uso => {
+                if !self.amostra {
+                    self.detalhando = Some(uso::detalhar(self.correio.clone()));
+                }
+            }
             Painel::Relogio => {
                 self.mes = 0;
                 self.ler_avisos();
@@ -837,6 +861,10 @@ impl Estado {
             }
             Painel::Programa(c) => {
                 self.do_programa.remove(&c);
+            }
+            Painel::Uso if !self.amostra => {
+                self.detalhando = None;
+                self.detalhe = None;
             }
             _ => {}
         }

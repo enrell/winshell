@@ -19,7 +19,7 @@ use windows::{
 pub fn tarefas() -> [(&'static str, &'static str); 2] {
     [
         ("winshell-janelas", t!("Moves administrator windows when winshell asks. Runs only while one is open.")),
-        ("winshell-sensores", t!("Reads temperatures for winshell Tasks. Runs only while the Monitor screen is open.")),
+        ("winshell-sensores", t!("Reads temperatures for winshell. Runs only while the Monitor screen or the usage panel is open.")),
     ]
 }
 fn xml(t: &str) -> String {

@@ -1,5 +1,5 @@
 //! A faixa de cima: cinco blocos de cor, um por parte do computador. O escolhido abre e manda na lista de baixo.
-use crate::{modelo::*, monitor::em_graus, Tarefas};
+use crate::{modelo::*, Tarefas};
 use winshell::{
     processos::{calor::Peca, *},
     ui::*,
@@ -53,7 +53,7 @@ impl Tarefas {
         let vistos: Vec<f32> = self.vistos().map(|m| (rec.geral(&m.geral) / teto) as f32).collect();
         let passo = area.l / (self.cabem() - 1) as f32;
         let fundo = cor.misturar(TINTA, 0.10 + 0.14 * a);
-        grafico(q, area, &vistos, self.cabem(), fundo, cor.misturar(TINTA, 0.86 * a));
+        q.d.grafico(area, &vistos, self.cabem(), fundo, cor.misturar(TINTA, 0.86 * a));
         // Passando o mouse, o bloco aberto conta aquele momento.
         let mut momento = ultimo;
         let mut atras = None;
@@ -189,24 +189,4 @@ impl Tarefas {
         let m = self.vistos().map(|m| Recurso::Rede.geral(&m.geral)).fold(0.0, f64::max);
         [128e3, 512e3, 1e6, 2e6, 5e6, 1e7, 2e7, 5e7, 1e8, 2e8, 5e8, 1e9].into_iter().find(|t| *t >= m).unwrap_or(m.max(1.0))
     }
-}
-/// Área cheia com a linha por cima; o mais novo encosta na direita. Valores de 0 a 1.
-pub fn grafico(q: &Quadro, r: Ret, v: &[f32], cabem: usize, area: Cor, linha: Cor) {
-    if v.len() < 2 || cabem < 2 {
-        return;
-    }
-    let passo = r.l / (cabem - 1) as f32;
-    let mut p: Vec<(f32, f32)> = v
-        .iter()
-        .rev()
-        .take(cabem)
-        .enumerate()
-        .map(|(k, v)| (r.direita() - k as f32 * passo, r.base() - 1.0 - v.clamp(0.0, 1.0) * (r.a - 4.0)))
-        .collect();
-    let fim = p.last().map_or(r.x, |x| x.0);
-    let topo = p.clone();
-    p.push((fim, r.base()));
-    p.push((r.direita(), r.base()));
-    q.d.poligono(&p, area);
-    q.d.pontos(&topo, linha, 2.0);
 }

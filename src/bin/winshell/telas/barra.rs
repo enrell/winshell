@@ -13,6 +13,8 @@ const VAGA: f32 = 40.0;
 const AREA: f32 = 30.0;
 /// Respiro dos lados de cada módulo.
 const LADO: f32 = 12.0;
+/// A barrinha de um medidor e o vão até o número.
+const MEDIDOR: f32 = 13.0;
 const TITULO: Estilo = Estilo::novo(14.0).forte();
 const NUMERO: Estilo = Estilo::novo(14.0).forte();
 const NOME: Estilo = Estilo::novo(14.5).negrito();
@@ -75,7 +77,7 @@ fn largura(q: &Quadro, e: &Estado, m: &str) -> f32 {
             let avisos = if e.avisos.is_empty() { 0.0 } else { 30.0 };
             q.d.largura(&e.hora, &hora()) + 10.0 + q.d.largura(&format!("{sem}, {dia}"), &Estilo::novo(13.0)) + 2.0 * LADO + avisos + 2.0
         }
-        "processador" | "memoria" => 2.0 * LADO + 12.0 + q.d.largura("100%", &NUMERO),
+        "uso" => 2.0 * LADO + 2.0 * MEDIDOR + 12.0 + q.d.largura(&format!("{}%", e.uso.0), &NUMERO) + q.d.largura(&format!("{}%", e.uso.1), &NUMERO),
         "copias" if e.copias.a_mostra => VAGA,
         "bandeja" => {
             let (v, o) = e.icones_da_bandeja();
@@ -211,8 +213,7 @@ fn modulo(q: &mut Quadro, e: &mut Estado, m: &str, b: Ret, ob: &mut Obra) {
         "janela" => janela(q, e, b, ob),
         "programas" => programas(q, e, b, ob),
         "relogio" => relogio(q, e, b, ob),
-        "processador" => medidor(q, e, b, ob, t!("Processor"), e.uso.0, VERDE),
-        "memoria" => medidor(q, e, b, ob, t!("Memory"), e.uso.1, VIOLETA),
+        "uso" => uso(q, e, b, ob),
         "bandeja" => bandeja(q, e, b, &mut ob.anc, &mut ob.ids, &mut ob.dica),
         "copias" => copias(q, e, b, ob),
         "estado" => estado(q, e, b, &mut ob.anc, &mut ob.ids, &mut ob.dica),
@@ -425,23 +426,36 @@ fn programas(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
     }
 }
 
-fn medidor(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra, nome: &str, v: u8, cor: Cor) {
+fn uso(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
     let t = q.t;
-    let s = q.tocar(id(("medidor", nome)), b, Papel::Botao, &format!("{nome}: {v}%"));
+    let (p, m) = e.uso;
+    let frase = tf!("Processor: {p}%, memory: {m}%", p, m);
+    let s = q.tocar(id("uso"), b, Papel::Botao, &frase);
     ob.ids.push(s.id);
+    ob.anc.por("#uso", b);
     marca(q, e, &s, b);
-    fundo_botao(q, &s, b, false);
+    let aberto = e.aberto(&Painel::Uso);
+    fundo_botao(q, &s, b, aberto);
     let alto = (b.a - 20.0).min(22.0);
-    let c = ret(b.x + LADO, b.y, 6.0, b.a).centro(6.0, alto);
-    q.d.caixa(c, 2.0, t.campo);
-    let k = q.mola(id((s.id, "v")), v as f32 / 100.0, FIRME).clamp(0.0, 1.0);
-    q.d.caixa(ret(c.x, c.base() - (alto * k).max(2.0), c.l, (alto * k).max(2.0)), 2.0, if v >= 90 { CORAL } else { cor });
-    q.d.texto(ret(c.direita() + 8.0, b.y, b.direita() - c.direita() - 8.0, b.a), &format!("{v}%"), &NUMERO, t.texto);
+    let mut x = b.x + LADO;
+    for (i, (v, cor)) in [(p, AZUL), (m, VIOLETA)].into_iter().enumerate() {
+        let c = ret(x, b.y, 6.0, b.a).centro(6.0, alto);
+        q.d.caixa(c, 2.0, t.campo);
+        let k = q.mola(id((s.id, "v", i)), v as f32 / 100.0, FIRME).clamp(0.0, 1.0);
+        q.d.caixa(ret(c.x, c.base() - (alto * k).max(2.0), c.l, (alto * k).max(2.0)), 2.0, if v >= 90 { CORAL } else { cor });
+        let n = format!("{v}%");
+        let l = q.d.largura(&n, &NUMERO);
+        q.d.texto(ret(x + MEDIDOR, b.y, l + 2.0, b.a), &n, &NUMERO, t.texto);
+        x += MEDIDOR + l + 12.0;
+    }
     if s.clicou {
+        e.alternar_painel(Painel::Uso);
+    }
+    if s.do_meio {
         e.agir(Acao::Gerenciador);
     }
-    if s.sobre {
-        ob.dica = Some((format!("#{nome}"), Some(nome.into()), b));
+    if s.sobre && !aberto {
+        ob.dica = Some(("#uso".into(), Some(frase), b));
     }
 }
 

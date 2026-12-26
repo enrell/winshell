@@ -95,6 +95,36 @@ pub fn por(s: &mut Estado) {
     );
     s.areas = crate::motor::areas::Areas { nomes: vec![String::new(), String::new(), "Study".into()], atual: 0 };
     s.uso = (23, 61);
+    if let Ok(mut h) = s.historia.lock() {
+        *h = (0..crate::motor::uso::GUARDA).map(|i| (i as f32 * 0.31, i as f32)).map(|(x, i)| ((18.0 + 12.0 * x.sin() + 9.0 * (x * 2.7).cos()) as u8, (54.0 + i * 0.12 + 1.5 * x.sin()) as u8)).collect();
+    }
+    let gasto = |c: &str, n: &str, cpu, mb: u64, h| crate::motor::uso::Gasto { caminho: c.into(), nome: n.into(), cpu, memoria: mb << 20, janela: h };
+    let l = [
+        gasto("nav", "Browser", 11.4, 2310, Some(2)),
+        gasto("mus", "Music", 4.2, 310, Some(6)),
+        gasto("cod", "Code Editor", 3.1, 1240, None),
+        gasto("winshell-arquivos.exe", "Files", 1.3, 62, Some(1)),
+        gasto("ter", "Terminal", 0.6, 148, Some(5)),
+    ];
+    let mut m = l.to_vec();
+    m.sort_by_key(|g| std::cmp::Reverse(g.memoria));
+    use winshell::processos::{calor::{Calor, Peca}, Geral};
+    let calor = |peca: Peca, graus| Calor { peca, nome: peca.nome().into(), graus, limite: Some(100.0), giros: None };
+    let geral = Geral {
+        ghz: Some(3.4),
+        memoria_usada: (9.8 * 1073741824.0) as u64,
+        memoria_total: 16 << 30,
+        gpu: Some(12.0),
+        disco: Some(4.0),
+        lendo: 1.4e6,
+        gravando: 3.2e5,
+        baixando: 2.6e6,
+        enviando: 8.4e4,
+        ligado_ha: 12_300,
+        calores: vec![calor(Peca::Processador, 52.0), calor(Peca::Video, 48.0), calor(Peca::Disco, 41.0)],
+        ..Default::default()
+    };
+    s.detalhe = Some(Box::new(crate::motor::uso::Detalhe { geral, maiores: [l.to_vec(), m] }));
     s.barra.por("plugin:clima", Some(2));
     s.barra.andar("plugin:clima", -9);
     s.saidas_plugins.insert("clima".into(), winshell::plugins::Saida { texto: "21 °C".into(), dica: "Clear sky".into(), classe: winshell::plugins::Classe::Bom });

@@ -70,12 +70,12 @@ fn rodar_tarefa(nome: &str) -> Result<()> {
 
 // A parte com administrador ----------------------------------------------------------------------------------------------
 static FALANDO: AtomicBool = AtomicBool::new(false);
-/// Abre o canal e espera `cliente` (um nome de arquivo desta pasta). Sem ninguém em 20 segundos, o processo termina.
-pub fn atender(programa: &str, cliente: &str, lado: Lado) -> Result<HANDLE> {
-    atender_a(&unsafe { minha_conta() }?, programa, cliente, lado)
+/// Abre o canal e espera um dos `clientes` (nomes de arquivo desta pasta). Sem ninguém em 20 segundos, o processo termina.
+pub fn atender(programa: &str, clientes: &[&str], lado: Lado) -> Result<HANDLE> {
+    atender_a(&unsafe { minha_conta() }?, programa, clientes, lado)
 }
 /// O mesmo para outra conta: a de quem usa o PC, quando o UAC pediu a senha de um administrador.
-pub fn atender_a(conta: &str, programa: &str, cliente: &str, lado: Lado) -> Result<HANDLE> {
+pub fn atender_a(conta: &str, programa: &str, clientes: &[&str], lado: Lado) -> Result<HANDLE> {
     unsafe {
         let canal = abrir(&endereco(programa), conta, lado)?;
         std::thread::spawn(|| {
@@ -89,7 +89,7 @@ pub fn atender_a(conta: &str, programa: &str, cliente: &str, lado: Lado) -> Resu
                 return Err(e);
             }
         }
-        if !e_ele(canal, cliente) {
+        if !e_ele(canal, clientes) {
             let _ = CloseHandle(canal);
             return Err(E_ACCESSDENIED.into());
         }
@@ -132,7 +132,7 @@ unsafe fn minha_conta() -> Result<String> {
     let _ = LocalFree(Some(HLOCAL(p.0 as _)));
     Ok(s)
 }
-unsafe fn e_ele(canal: HANDLE, cliente: &str) -> bool {
+unsafe fn e_ele(canal: HANDLE, clientes: &[&str]) -> bool {
     let mut pid = 0;
     if GetNamedPipeClientProcessId(canal, &mut pid).is_err() {
         return false;
@@ -143,7 +143,7 @@ unsafe fn e_ele(canal: HANDLE, cliente: &str) -> bool {
     let _ = CloseHandle(h);
     let quem = PathBuf::from(OsString::from_wide(&b[..n as usize]));
     let Ok(eu) = std::env::current_exe() else { return false };
-    r.is_ok() && quem.as_os_str().eq_ignore_ascii_case(eu.with_file_name(cliente))
+    r.is_ok() && clientes.iter().any(|c| quem.as_os_str().eq_ignore_ascii_case(eu.with_file_name(c)))
 }
 
 #[cfg(test)]
@@ -164,7 +164,7 @@ mod testes {
                 }
                 std::thread::sleep(Duration::from_millis(5));
             });
-            let r = atender(&nome, cliente, Lado::SoFala);
+            let r = atender(&nome, &["nenhum.exe", cliente], Lado::SoFala);
             assert_eq!(r.is_ok(), entra);
             if let Ok(h) = r {
                 use std::os::windows::io::FromRawHandle;

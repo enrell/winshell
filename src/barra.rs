@@ -7,15 +7,14 @@ use windows::{
 };
 
 /// Chave, nome e explicação dos módulos que já vêm prontos.
-pub const MODULOS: [(&str, &str, &str); 11] = [
+pub const MODULOS: [(&str, &str, &str); 10] = [
     ("menu", marca!("Launcher"), marca!("The button that opens search for everything")),
     ("areas", marca!("Workspaces"), marca!("One mark per workspace. Click to switch, scroll to step through, the last one adds another")),
     ("aplicativo", marca!("Program name"), marca!("The program in use, in bold, like the macOS menu bar. Click for its options")),
     ("janela", marca!("Current window"), marca!("The name of what's in front. Click to see every open window")),
     ("programas", marca!("Programs"), marca!("Pinned and open programs, as icons")),
     ("relogio", marca!("Clock"), marca!("Time, date and notifications. Click to open the calendar")),
-    ("processador", marca!("Processor"), marca!("How much is in use")),
-    ("memoria", marca!("Memory"), marca!("How much is in use")),
+    ("uso", marca!("Processor and memory"), marca!("How much is in use, in one button. Click for the details")),
     ("bandeja", marca!("Tray"), marca!("Icons of programs running in the background")),
     ("copias", marca!("What you copied"), marca!("Clipboard history. Click to open; Win + V works too")),
     ("estado", marca!("Network, sound and battery"), marca!("Click to open the quick panel; scroll to change the volume")),
@@ -35,11 +34,12 @@ pub const LADOS: [&str; 3] = [marca!("Left"), marca!("Center"), marca!("Right")]
 impl Default for Barra {
     fn default() -> Self {
         let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect();
-        Barra { lados: [l(&["menu", "areas", "janela"]), l(&["relogio"]), l(&["bandeja", "copias", "processador", "memoria", "estado"])], altura: 44 }
+        Barra { lados: [l(&["menu", "areas", "janela"]), l(&["relogio"]), l(&["bandeja", "copias", "uso", "estado"])], altura: 44 }
     }
 }
+/// Processador e memória já foram dois módulos: quem tinha um deles fica com o botão que junta os dois, no mesmo lugar.
 fn de_texto(t: &str) -> Vec<String> {
-    t.lines().map(str::trim).filter(|m| MODULOS.iter().any(|x| x.0 == *m) || m.strip_prefix(PLUGIN).is_some_and(|n| !n.is_empty())).map(Into::into).take(24).collect()
+    t.lines().map(|m| if matches!(m.trim(), "processador" | "memoria") { "uso" } else { m.trim() }).filter(|m| MODULOS.iter().any(|x| x.0 == *m) || m.strip_prefix(PLUGIN).is_some_and(|n| !n.is_empty())).map(Into::into).take(24).collect()
 }
 /// O jeito macOS tem a montagem dele: escolher um não desfaz a do outro.
 fn chave(mac: bool) -> &'static str {
@@ -150,5 +150,8 @@ mod testes {
     #[test]
     fn texto() {
         assert_eq!(de_texto("menu\nnada\n plugin:x \nplugin:\n"), ["menu", "plugin:x"]);
+        let mut b = Barra { lados: [de_texto("menu"), de_texto("memoria"), de_texto("copias\nprocessador\nestado")], altura: 44 };
+        b.limpar();
+        assert_eq!(b.lados, [vec!["menu"], vec!["uso"], vec!["copias", "estado"]]);
     }
 }

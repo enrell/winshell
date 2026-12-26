@@ -1,10 +1,16 @@
 //! Temperaturas. Placas de vídeo e SSDs o Windows entrega sem administrador. O processador só um driver lê, e os HDs antigos só contam a um
 //! administrador: esses vêm do `winshell-sensores`. Sem ele, a do processador ainda vem do MSI Afterburner, se estiver aberto.
 //! `unsafe` aqui: consultas ao driver de vídeo e aos discos, cada uma em um bloco nosso, e a leitura da memória que o Afterburner publica.
+use crate::canal::{chamar, Lado};
 use std::{
     ffi::c_void,
+    io::Read,
     mem::{offset_of, size_of, size_of_val},
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+    sync::{
+        atomic::{AtomicBool, Ordering::*},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 use windows::{
@@ -65,6 +71,51 @@ pub fn entender(b: &[u8]) -> Option<Vec<Medida>> {
     let d = |a: u8, b: u8| i16::from_le_bytes([a, b]) as f64 / 10.0;
     let l = resto.chunks_exact(5).map(|m| Medida { disco: m[0].checked_sub(1), graus: d(m[1], m[2]), limite: Some(d(m[3], m[4])).filter(|l| *l > 0.0) });
     Some(l.filter(|m| possivel(m.graus)).collect())
+}
+/// O leitor com administrador, ligado enquanto isto existir. Só existe com as temperaturas à vista.
+pub struct Leitor {
+    vivo: Arc<AtomicBool>,
+}
+impl Drop for Leitor {
+    fn drop(&mut self) {
+        self.vivo.store(false, Release);
+    }
+}
+impl Leitor {
+    /// `contou`: onde fica o que ele contou por último, para quem mede em outra linha.
+    pub fn ligar(contou: Arc<Mutex<Vec<Medida>>>) -> Leitor {
+        let l = Leitor { vivo: Arc::new(AtomicBool::new(true)) };
+        let vivo = l.vivo.clone();
+        std::thread::spawn(move || {
+            let guardar = |v: Vec<Medida>| {
+                if let Ok(mut r) = contou.lock() {
+                    *r = v;
+                }
+            };
+            let mut falhas = 0;
+            while vivo.load(Acquire) {
+                if let Some(mut f) = chamar(LEITOR, Lado::SoFala) {
+                    falhas = 0;
+                    let mut b = [0u8; 256];
+                    while let (true, Ok(n @ 1..)) = (vivo.load(Acquire), f.read(&mut b)) {
+                        if let Some(v) = entender(&b[..n]) {
+                            guardar(v);
+                        }
+                    }
+                }
+                guardar(vec![]);
+                falhas += 1;
+                // Sem o leitor instalado, tentar sem parar só gastaria.
+                for _ in 0..if falhas < 4 { 10 } else { 300 } {
+                    if !vivo.load(Acquire) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            }
+        });
+        l
+    }
 }
 struct Placa {
     adaptador: u32,

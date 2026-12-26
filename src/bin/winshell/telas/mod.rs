@@ -9,6 +9,7 @@ pub mod listas;
 pub mod previas;
 pub mod rapido;
 pub mod relogio;
+pub mod uso;
 pub mod visao;
 use crate::{
     estado::{Estado, Icone, Painel},
@@ -111,6 +112,7 @@ pub fn tamanho(q: &mut Quadro, e: &mut Estado, p: &Painel) -> (f32, f32) {
         Painel::Iniciar => iniciar::tamanho(e),
         Painel::Rapido => (368.0, rapido::altura(e)),
         Painel::Relogio => relogio::tamanho(e),
+        Painel::Uso => (uso::LARGURA, uso::ALTURA),
         Painel::Bandeja => bandeja::tamanho(q, e),
         Painel::Excesso => listas::tamanho_excesso(e),
         Painel::Programa(c) => listas::tamanho_programa(q, e, c),
@@ -127,6 +129,7 @@ pub fn lugar(e: &Estado, p: &Painel, (l, a): (f32, f32)) -> Ret {
         Painel::Iniciar => ret((e.monitor.0 - l) / 2.0, (e.monitor.1 * 0.2).max(y).min(e.monitor.1 - iniciar::MAIOR - 12.0).max(y), l, a),
         Painel::Rapido => sob("#estado"),
         Painel::Relogio => sob("#relogio"),
+        Painel::Uso => sob("#uso"),
         Painel::Bandeja => sob("#bandeja"),
         Painel::Excesso => sob("#mais"),
         Painel::Programa(c) if e.de_baixo => {
@@ -166,6 +169,7 @@ pub fn painel_aberto(q: &mut Quadro, e: &mut Estado, r: Ret) -> Option<Ret> {
         Painel::Iniciar => iniciar::desenhar(q, e, r),
         Painel::Rapido => rapido::desenhar(q, e, r),
         Painel::Relogio => relogio::desenhar(q, e, r),
+        Painel::Uso => uso::desenhar(q, e, r),
         Painel::Bandeja => bandeja::desenhar(q, e, r),
         Painel::Excesso => listas::excesso(q, e, r),
         Painel::Programa(c) => listas::programa(q, e, r, c),

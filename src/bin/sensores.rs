@@ -1,5 +1,5 @@
 //! winshell-sensores: lê a temperatura do processador e dos HDs antigos, que o Windows só entrega a um administrador, e conta ao
-//! `winshell-tarefas`. Roda só com a tela Monitor aberta e sai quando ela fecha.
+//! `winshell-tarefas` ou à barra. Roda só com a tela Monitor ou o painel de uso abertos, e sai quando eles fecham.
 //!
 //! - Não recebe nada: o canal só vai daqui para lá.
 //! - Não traz driver. Usa o PawnIO, se você o tiver instalado, com o módulo `IntelMSR.bin`, que o próprio driver confere.
@@ -28,7 +28,7 @@ use winshell::{
 };
 
 fn main() {
-    let Ok(canal) = atender(LEITOR, "winshell-tarefas.exe", Lado::SoFala) else { std::process::exit(5) };
+    let Ok(canal) = atender(LEITOR, &["winshell-tarefas.exe", "winshell.exe"], Lado::SoFala) else { std::process::exit(5) };
     let cpu = Intel::abrir();
     let discos = Sensores::so_discos();
     let (mut lidos, mut quando) = (vec![], None::<Instant>);

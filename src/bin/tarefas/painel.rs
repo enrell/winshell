@@ -1,5 +1,5 @@
 //! O painel da direita: tudo sobre o programa ou serviço escolhido, e o que dá para fazer com ele.
-use crate::{faixa::grafico, lista::nome_da_situacao, modelo::*, *};
+use crate::{lista::nome_da_situacao, modelo::*, *};
 use winshell::processos::Id;
 use winshell::{arquivo::Assinatura, processos::servicos::*};
 
@@ -93,7 +93,7 @@ impl Tarefas {
             q.d.ret(g, Cor::hex(0x131318).misturar(r.cor(), 0.14));
             let v: Vec<f32> = h.iter().map(|x| x / teto).collect();
             q.recortar(g);
-            grafico(q, ret(g.x, g.y + 24.0, g.l, g.a - 24.0), &v, GUARDA_LINHA, r.cor().misturar(TINTA, 0.45), r.cor());
+            q.d.grafico(ret(g.x, g.y + 24.0, g.l, g.a - 24.0), &v, GUARDA_LINHA, r.cor().misturar(TINTA, 0.45), r.cor());
             q.soltar();
             q.d.texto(ret(g.x + 10.0, g.y + 5.0, g.l, 18.0), r.nome(), &Estilo::novo(13.0).forte(), BRANCO);
             q.d.texto(ret(g.x, g.y + 5.0, g.l - 10.0, 18.0), &r.texto(l.valores[r as usize]), &Estilo::novo(14.0).negrito().direita(), BRANCO);

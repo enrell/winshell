@@ -1861,9 +1861,6 @@ Quantos pontos formam a imagem. Volta sozinha se você não confirmar.
 How many times per second the screen is redrawn
 Quantas vezes a tela se redesenha por segundo
 
-How much is in use
-Quanto está em uso
-
 How the image fills the screen
 Como a imagem ocupa a tela
 
@@ -3625,8 +3622,8 @@ Lendo o que abre com o PC…
 Reading...
 Lendo...
 
-Reads temperatures for winshell Tasks. Runs only while the Monitor screen is open.
-Lê temperaturas para o Tarefas do winshell. Roda só com a tela Monitor aberta.
+Reads temperatures for winshell. Runs only while the Monitor screen or the usage panel is open.
+Lê as temperaturas para o winshell. Só roda com a tela Monitor ou o painel de uso abertos.
 
 Ready
 Pronto
@@ -6195,3 +6192,36 @@ Workspace {}
 
 This Windows came without its media features
 Este Windows veio sem os recursos de mídia
+
+Processor and memory
+Processador e memória
+
+How much is in use, in one button. Click for the details
+Quanto está em uso, em um botão só. Clique para ver os detalhes
+
+Computer usage
+Uso do computador
+
+Processor: {p}%, memory: {m}%
+Processador: {p}%, memória: {m}%
+
+{} of {}
+{} de {}
+
+The last two minutes
+Os últimos dois minutos
+
+Reading {}, writing {}
+Lendo {}, gravando {}
+
+Graphics card memory: {}
+Memória da placa de vídeo: {}
+
+Using the most
+Quem mais usa
+
+Measuring…
+Medindo…
+
+On for {}
+Ligado há {}

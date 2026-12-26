@@ -768,6 +768,7 @@ fn titulo(p: &Painel) -> &'static str {
         Painel::Programa(_) => t!("Program options"),
         Painel::Barra => t!("Bar options"),
         Painel::Sistema => t!("System"),
+        Painel::Uso => t!("Computer usage"),
     }
 }
 

@@ -1,7 +1,7 @@
 //! A tela Monitor: só gráficos, de ponta a ponta. Processador em cima; memória, vídeo, disco e rede embaixo; temperaturas ao lado.
 //! O mouse em qualquer gráfico mostra o mesmo momento em todos.
-use crate::{faixa::grafico, modelo::*, *};
-use winshell::processos::calor::{Calor, Peca};
+use crate::{modelo::*, *};
+use winshell::processos::{calor::{Calor, Peca}, em_graus};
 
 pub const TEMPOS: [(u32, &str); 3] = [(60, "1 min"), (300, "5 min"), (600, "10 min")];
 
@@ -11,9 +11,6 @@ fn cor_da_peca(p: Peca) -> Cor {
         Peca::Video => VERDE,
         Peca::Disco => LARANJA,
     }
-}
-pub fn em_graus(g: f64) -> String {
-    format!("{g:.0} °C")
 }
 impl Tarefas {
     pub fn monitor(&mut self, q: &mut Quadro, r: Ret) {
@@ -64,10 +61,10 @@ impl Tarefas {
         for k in [0.0, 0.5] {
             q.d.ret(ret(area.x, (area.y + (area.a - 4.0) * k).round() + 2.0, area.l, 1.0), cor.alfa(0.22));
         }
-        grafico(q, area, &serie(&|g| rec.geral(g)), cabem, cor.misturar(TINTA, 0.35), cor);
+        q.d.grafico(area, &serie(&|g| rec.geral(g)), cabem, cor.misturar(TINTA, 0.35), cor);
         if rec == Recurso::Rede {
             // Por cima, só o que sai.
-            grafico(q, area, &serie(&|g| g.enviando), cabem, cor.alfa(0.0), BRANCO);
+            q.d.grafico(area, &serie(&|g| g.enviando), cabem, cor.alfa(0.0), BRANCO);
         }
         if s.sobre {
             if let Some((x, _)) = q.rato() {
@@ -204,7 +201,7 @@ impl Tarefas {
                 let depois = (serie.len() - fim) as f32 * passo;
                 let n = ((area.l - depois) / passo) as usize + 1;
                 if n >= 2 {
-                    grafico(q, ret(area.x, area.y, (n - 1) as f32 * passo, area.a), &v, n, cor.misturar(TINTA, 0.35), cor);
+                    q.d.grafico(ret(area.x, area.y, (n - 1) as f32 * passo, area.a), &v, n, cor.misturar(TINTA, 0.35), cor);
                 }
             }
             fim = fim.saturating_sub(trecho.len() + 1);

@@ -33,7 +33,7 @@ fn main() {
 }
 fn trabalhar() -> Result<()> {
     unsafe {
-        let canal = atender(NOME, "winshell.exe", Lado::SoOuve)?;
+        let canal = atender(NOME, &["winshell.exe"], Lado::SoOuve)?;
         let mut antes: HashMap<i64, WINDOWPLACEMENT> = HashMap::new();
         loop {
             // Um a mais: um recado grande demais não passa por certo.

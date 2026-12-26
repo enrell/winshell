@@ -91,6 +91,12 @@ impl Desenho {
     pub fn poligono(&self, p: &[(f32, f32)], c: Cor) { if self.nada(c) || p.len() < 3 { return; } let mut v: Vec<Cmd> = p.iter().map(|p| Cmd::Linha(p.0, p.1)).collect(); v[0] = Cmd::Mover(p[0].0, p[0].1); v.push(Cmd::Fechar); if let Ok(g) = geometria(&self.g, &v) { unsafe { self.g.ctx.FillGeometry(&g, self.tinta(c), None::<&ID2D1Brush>); } } }
     /// Linha que passa por vários pontos.
     pub fn pontos(&self, p: &[(f32, f32)], c: Cor, esp: f32) { if self.nada(c) || p.len() < 2 { return; } let mut v: Vec<Cmd> = p.iter().map(|p| Cmd::Linha(p.0, p.1)).collect(); v[0] = Cmd::Mover(p[0].0, p[0].1); self.tracar(&v, c, esp); }
+    /// Gráfico: área cheia com a linha por cima; o mais novo encosta na direita. Valores de 0 a 1, `cabem` no máximo.
+    pub fn grafico(&self, r: Ret, v: &[f32], cabem: usize, area: Cor, linha: Cor) {
+        if v.len() < 2 || cabem < 2 { return; } let passo = r.l / (cabem - 1) as f32;
+        let mut p: Vec<(f32, f32)> = v.iter().rev().take(cabem).enumerate().map(|(k, v)| (r.direita() - k as f32 * passo, r.base() - 1.0 - v.clamp(0.0, 1.0) * (r.a - 4.0))).collect();
+        let fim = p.last().map_or(r.x, |x| x.0); let topo = p.clone(); p.push((fim, r.base())); p.push((r.direita(), r.base())); self.poligono(&p, area); self.pontos(&topo, linha, 2.0);
+    }
     /// Traça um caminho que muda a cada quadro. Para ícones fixos use `icone`, que fica guardado.
     pub fn tracar(&self, v: &[Cmd], c: Cor, esp: f32) { if self.nada(c) { return; } if let Ok(g) = geometria(&self.g, v) { unsafe { self.g.ctx.DrawGeometry(&g, self.tinta(c), esp, &self.redondo); } } }
 

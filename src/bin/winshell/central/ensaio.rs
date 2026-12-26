@@ -73,7 +73,7 @@ pub fn correr() -> Result<()> {
     parado("parada, à mostra");
     parado("de novo");
     c.com(|e| e.ap.barra_esconde = true);
-    for p in [Painel::Iniciar, Painel::Rapido, Painel::Relogio, Painel::Bandeja, Painel::Barra] {
+    for p in [Painel::Iniciar, Painel::Rapido, Painel::Relogio, Painel::Bandeja, Painel::Barra, Painel::Uso] {
         let t = Instant::now();
         c.com(|e| e.abrir_painel(p.clone()));
         c.cumprir();

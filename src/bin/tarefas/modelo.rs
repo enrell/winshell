@@ -75,22 +75,6 @@ pub fn pct(v: f64) -> String {
         winshell::idioma::decimal(format!("{v:.1}%"))
     }
 }
-pub fn por_segundo(v: f64) -> String {
-    if v < 52.0 {
-        "0 KB/s".into()
-    } else {
-        format!("{}/s", tamanho(v))
-    }
-}
-/// "2 d 3 h", "3 h 20 min", "45 s".
-pub fn duracao(s: u64) -> String {
-    match s {
-        s if s >= 86400 => format!("{} d {} h", s / 86400, s % 86400 / 3600),
-        s if s >= 3600 => format!("{} h {} min", s / 3600, s % 3600 / 60),
-        s if s >= 60 => format!("{} min", s / 60),
-        s => format!("{s} s"),
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Vista {

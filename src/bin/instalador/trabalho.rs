@@ -65,7 +65,7 @@ pub fn fazer(args: &[String]) -> i32 {
         None
     } else {
         let eu = std::env::current_exe().ok().and_then(|e| Some(e.file_name()?.to_string_lossy().into_owned())).unwrap_or_default();
-        let Some(c) = maquina::conta().and_then(|c| canal::atender_a(&c, CANAL, &eu, Lado::SoFala).ok()) else { return 4 };
+        let Some(c) = maquina::conta().and_then(|c| canal::atender_a(&c, CANAL, &[&eu], Lado::SoFala).ok()) else { return 4 };
         Some(Mutex::new(unsafe { File::from_raw_handle(c.0) }))
     };
     let falar = |t: String| {
