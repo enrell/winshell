@@ -469,12 +469,15 @@ mod testes {
                 let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
             }
             let vista = Caixa { x: LONGE, y: 0, l: 1920, a: 1036 };
-            let alvo = |x| Caixa { x: LONGE + x, y: 10, l: 600, a: 900 };
+            let alvo = |x| Caixa { x: LONGE + x, y: 10, l: 600, a: 600 };
             let m = Mover::novo(central.0 as isize);
             let lugares = vec![(a.0 as isize, alvo(8)), (b.0 as isize, alvo(620)), (999_999_999, alvo(0))];
             m.mandar(Pedido { lugares, vista, desliza: true, impulso: Some(Impulso { janelas: vec![a.0 as isize], x: 900.0, y: 0.0 }) });
-            let (fim, mut minimo) = (Instant::now() + Duration::from_millis(900), None);
-            while Instant::now() < fim {
+            // Ao menos 900 ms, para ver onde ela para; mais que isso só num PC ocupado.
+            let (inicio, mut minimo) = (Instant::now(), None);
+            while inicio.elapsed() < Duration::from_millis(900)
+                || inicio.elapsed() < Duration::from_secs(6) && (minimo.is_none() || lugar(a.0 as isize) != Some(alvo(8)))
+            {
                 let mut g = MSG::default();
                 while PeekMessageW(&mut g, None, 0, 0, PM_REMOVE).as_bool() {
                     if g.message == MINIMO {

@@ -9,7 +9,11 @@ jobs:
   test:
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
-      - run: cargo test --locked
+      - uses: actions/checkout@v5
+      - run: cargo test --locked --no-fail-fast
+  installer:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
       - run: cargo build --release --locked
       - run: cargo run --release --locked --example empacotar
