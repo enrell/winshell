@@ -12,25 +12,8 @@ use windows::{
     },
 };
 
-/// Sem acento e sem maiúsculas, para comparar com o que você digita.
-pub fn simples(s: &str) -> String {
-    s.chars().map(sem_acento).collect()
-}
-/// A letra em minúscula e sem acento.
-pub fn sem_acento(c: char) -> char {
-    if c.is_ascii() {
-        return c.to_ascii_lowercase();
-    }
-    match c.to_lowercase().next().unwrap_or(c) {
-        'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
-        'é' | 'è' | 'ê' | 'ë' => 'e',
-        'í' | 'ì' | 'î' | 'ï' => 'i',
-        'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
-        'ú' | 'ù' | 'û' | 'ü' => 'u',
-        'ç' => 'c',
-        c => c,
-    }
-}
+pub use crate::procura::{sem_acento, simples};
+
 /// O ícone que o Windows mostra para o alvo, com transparência. `None` quando o programa não tem um. Demora: chame fora da linha da tela.
 pub fn imagem(alvo: &str, lado: i32) -> Option<Pixels> {
     unsafe {

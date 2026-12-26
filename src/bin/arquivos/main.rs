@@ -211,6 +211,7 @@ fn main() -> ExitCode {
     if !teste && reabrir_sem_administrador(&pedido) {
         return ExitCode::SUCCESS;
     }
+    winshell::ui::adiantar();
     let pedido = if pedido.trim().is_empty() && !teste { pendente() } else { Some(pedido) };
     // SAFETY: inicia o COM nesta linha, a mesma que desenha; o arrastar e soltar do Windows exige isto.
     let r = tela::iniciar().and_then(|_| unsafe { OleInitialize(None) }).and_then(|_| {

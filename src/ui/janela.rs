@@ -110,7 +110,8 @@ pub(super) fn pedir(h: HWND, p: PedidoAcesso) { if let Some(v) = unsafe { viva_d
 pub(super) fn ler_nucleo<R>(h: HWND, f: impl FnOnce(&Nucleo) -> R) -> Option<R> { let v = unsafe { viva_de(h) }?; let n = v.n.try_borrow().ok()?; Some(f(&n)) }
 
 struct Viva { h: HWND, op: Opcoes, app: RefCell<Box<dyn App>>, n: RefCell<Nucleo>, sup: RefCell<Option<Superficie>>, ap: Cell<Aparencia>, dpi: Cell<f32>, inicio: Instant, ultimo: Cell<Option<Instant>>, par: Cell<u16>, sobre: Cell<bool>, nc: Cell<bool>, relogio: Cell<bool>, falhas: Cell<u32>, engole: Cell<bool>, /// Um leitor de tela já perguntou por esta janela, e o que ele sabe dela.
-    leitor: Cell<bool>, contado: Cell<(Id, u64)>, pedidos: RefCell<Vec<PedidoAcesso>> }
+    leitor: Cell<bool>, /// Falso enquanto a janela é montada: desenhar um tamanho que já vai mudar seria à toa.
+    pronta: Cell<bool>, contado: Cell<(Id, u64)>, pedidos: RefCell<Vec<PedidoAcesso>> }
 
 // `ManuallyDrop` pelo mesmo motivo que em `gpu`.
 thread_local!(static DESENHO: std::mem::ManuallyDrop<RefCell<Option<Rc<Desenho>>>> = const { std::mem::ManuallyDrop::new(RefCell::new(None)) });
@@ -130,7 +131,7 @@ impl Viva {
     fn e(&self) -> f32 { self.dpi.get() / 96.0 }
     /// Devolve se o programa usou o evento.
     fn passar(&self, ev: Option<Evento>) -> bool {
-        let desenha = ev.is_none(); if DESENHANDO.replace(true) { self.punho().redesenhar(); return false; } let r = self.passar_sem_tarefas(ev); DESENHANDO.set(false); let usou = match r { Ok(u) => { if desenha { self.falhas.set(0); } u } Err(e) => { self.falhou(e, desenha); false } };
+        if !self.pronta.get() { return false; } let desenha = ev.is_none(); if DESENHANDO.replace(true) { self.punho().redesenhar(); return false; } let r = self.passar_sem_tarefas(ev); DESENHANDO.set(false); let usou = match r { Ok(u) => { if desenha { self.falhas.set(0); } u } Err(e) => { self.falhou(e, desenha); false } };
         loop { let Ok(mut n) = self.n.try_borrow_mut() else { break }; if n.tarefas.is_empty() { break; } let t = std::mem::take(&mut n.tarefas); drop(n); for (_, f) in t { f(self.punho()); } self.punho().redesenhar(); }
         usou
     }
@@ -200,14 +201,16 @@ pub fn abrir(op: Opcoes, app: impl App) -> Result<Punho> { unsafe {
     if ja.lpfnWndProc.map(|f| f as usize) != Some(proc_janela as *const () as usize) { return Err(Error::from_hresult(ERROR_CLASS_ALREADY_EXISTS.to_hresult())); }
     let (estilo, ex) = match op.tipo { Tipo::Normal => (WS_OVERLAPPEDWINDOW, WS_EX_NOREDIRECTIONBITMAP), Tipo::Flutuante { foco } => (WS_POPUP, WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | if foco { WINDOW_EX_STYLE(0) } else { WS_EX_NOACTIVATE }) };
     let dpi = { let (mut x, mut y) = (0, 0); let m = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY); if GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y).is_ok() && x > 0 { x } else { GetDpiForSystem() } } as f32; let e = dpi / 96.0; let mut area = RECT::default(); let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as _), Default::default()); let (l, a) = (((op.l * e) as i32).min(area.right - area.left), ((op.a * e) as i32).min(area.bottom - area.top)); let (x, y) = if op.tipo == Tipo::Normal { (area.left + (area.right - area.left - l) / 2, area.top + (area.bottom - area.top - a) / 2) } else { (0, 0) };
-    let viva = Rc::new(Viva { h: HWND::default(), op, app: RefCell::new(Box::new(app)), n: RefCell::new(Nucleo::default()), sup: RefCell::new(None), ap: Cell::new(Aparencia::ler()), dpi: Cell::new(dpi), inicio: Instant::now(), ultimo: Cell::new(None), par: Cell::new(0), sobre: Cell::new(false), nc: Cell::new(false), relogio: Cell::new(false), falhas: Cell::new(0), engole: Cell::new(false), leitor: Cell::new(false), contado: Cell::new((0, 0)), pedidos: RefCell::default() });
+    let viva = Rc::new(Viva { h: HWND::default(), op, app: RefCell::new(Box::new(app)), n: RefCell::new(Nucleo::default()), sup: RefCell::new(None), ap: Cell::new(Aparencia::ler()), dpi: Cell::new(dpi), inicio: Instant::now(), ultimo: Cell::new(None), par: Cell::new(0), sobre: Cell::new(false), nc: Cell::new(false), relogio: Cell::new(false), falhas: Cell::new(0), engole: Cell::new(false), leitor: Cell::new(false), pronta: Cell::new(false), contado: Cell::new((0, 0)), pedidos: RefCell::default() });
     let h = CreateWindowExW(ex, PCWSTR(classe.as_ptr()), &HSTRING::from(op.titulo), estilo, x, y, l, a, None, None, Some(inst), Some(Rc::into_raw(viva) as _))?;
     let (escuro, borda, vidro) = (BOOL(1), COLORREF(Cor::hex(0x55555f).para_windows()), BOOL(1)); let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &escuro as *const _ as _, 4); let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &vidro as *const _ as _, 4);
     if op.tipo == Tipo::Normal { let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &borda as *const _ as _, 4); let _ = DwmExtendFrameIntoClientArea(h, &MARGINS { cyTopHeight: 1, ..Default::default() }); let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
-    if let Some((d, c)) = op.marca { for (qual, lado) in [(ICON_SMALL, GetSystemMetricsForDpi(SM_CXSMICON, dpi as u32)), (ICON_BIG, GetSystemMetricsForDpi(SM_CXICON, dpi as u32))] { if let Ok(i) = super::imagem::marca(d, c, lado as u32).and_then(|p| p.para_hicon()) { SendMessageW(h, WM_SETICON, Some(WPARAM(qual as usize)), Some(LPARAM(i.0 as isize))); } } }
     let modo = if op.tipo == Tipo::Normal { let maximizada = op.lembrar.and_then(Preferencias::abrir).is_some_and(|p| p.lugar_da_janela(h)); modo_de_abrir(pedido_de_quem_abriu(), maximizada) } else { SW_SHOWNOACTIVATE };
     // O primeiro quadro fica pronto antes de a janela aparecer: nada de piscar em branco.
-    if let Some(v) = viva_de(h) { /* O lugar guardado pode ser em outro monitor. */ v.dpi.set(GetDpiForWindow(h).max(96) as f32); v.passar(None); } if !op.oculta { let _ = ShowWindow(h, modo); } Ok(Punho { h })
+    if let Some(v) = viva_de(h) { /* O lugar guardado pode ser em outro monitor. */ v.dpi.set(GetDpiForWindow(h).max(96) as f32); v.pronta.set(true); v.passar(None); } if !op.oculta { let _ = ShowWindow(h, modo); }
+    // Depois de aparecer: até aqui o Windows mostra o ícone do próprio programa, que é igual.
+    if let Some((d, c)) = op.marca { for (qual, lado) in [(ICON_SMALL, GetSystemMetricsForDpi(SM_CXSMICON, dpi as u32)), (ICON_BIG, GetSystemMetricsForDpi(SM_CXICON, dpi as u32))] { if let Ok(i) = super::imagem::marca(d, c, lado as u32).and_then(|p| p.para_hicon()) { SendMessageW(h, WM_SETICON, Some(WPARAM(qual as usize)), Some(LPARAM(i.0 as isize))); } } }
+    Ok(Punho { h })
 } }
 /// O que veio na linha de comando, sem o nome do programa nem o roteiro dos testes.
 pub fn argumentos() -> Vec<String> { let mut v: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect(); if cfg!(debug_assertions) { if let Some(i) = v.iter().position(|a| a == "--roteiro") { v.drain(i..(i + 2).min(v.len())); } } v }

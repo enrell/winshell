@@ -713,6 +713,7 @@ fn main() -> windows::core::Result<()> {
     if !roteiro && (winshell::tela::reabrir_sem_administrador() || motor::mostrar_a_aberta(CLASSE)) {
         return Ok(());
     }
+    winshell::ui::adiantar();
     let o = Opcoes {
         classe: CLASSE,
         titulo: t!("Tasks"),

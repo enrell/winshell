@@ -72,6 +72,9 @@ fn ate_zero(b: &[u16]) -> String {
 }
 fn saude(qual: u32) -> Saude {
     let mut s = -1;
+    if !winshell::sistema::tem(windows::core::w!("wscapi.dll")) {
+        return Saude::SemResposta;
+    }
     if unsafe { WscGetSecurityProviderHealth(qual, &mut s) }.0 != 0 {
         return Saude::SemResposta;
     }

@@ -1,6 +1,7 @@
 //! Busca de ajustes: acha pelo nome, pelo jeito comum de chamar e com um erro de digitação. O que o winshell não cobre
 //! leva à página certa das Configurações do Windows.
 use crate::Pagina::{self, *};
+use winshell::idioma::Idioma;
 
 /// (página, linha, nome, outros jeitos de chamar)
 const NOSSOS: &[(Pagina, &str, &str, &str)] = &[
@@ -178,31 +179,21 @@ pub struct Achado {
 
 /// Minúsculas e sem acento, para "inicialização" e "INICIALIZACAO" serem iguais.
 pub fn simples(t: &str) -> String {
-    t.to_lowercase()
-        .chars()
-        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
-        .map(|c| match c {
-            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
-            'é' | 'ê' | 'è' | 'ë' => 'e',
-            'í' | 'ì' | 'î' | 'ï' => 'i',
-            'ó' | 'ô' | 'õ' | 'ò' | 'ö' => 'o',
-            'ú' | 'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            'ñ' => 'n',
-            '-' | '_' | '/' | '.' | ',' | ':' => ' ',
-            c => c,
-        })
-        .collect::<String>()
-        .trim()
-        .to_string()
+    let mut t = winshell::procura::simples(t);
+    if t.contains(SEPARA) {
+        t = t.replace(SEPARA, " ");
+    }
+    t.trim().to_string()
 }
+const SEPARA: [char; 6] = ['-', '_', '/', '.', ',', ':'];
 /// Cabe com uma letra trocada, faltando ou sobrando, ou duas vizinhas invertidas.
+/// Os textos já vêm sem acento, então cada letra é um byte.
 fn quase(a: &str, b: &str) -> bool {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len().abs_diff(b.len()) > 1 {
         return false;
     }
-    let i = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let i = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let (ra, rb) = (&a[i..], &b[i..]);
     if ra.is_empty() || rb.is_empty() {
         return true;
@@ -253,17 +244,15 @@ const VAZIAS: &[&str] = &[
     "configure",
 ];
 
-/// Pontos de um item para a busca já simplificada; `None` se alguma palavra não aparece em lugar nenhum.
-fn pontos(busca: &[&str], nome: &str, outros: &str) -> Option<i32> {
-    let (n, o) = (simples(nome), simples(outros));
-    let inteiro = busca.join(" ");
+/// Pontos de um item para a busca, tudo já simplificado; `inteiro` são as palavras juntas. `None` se alguma palavra não aparece em lugar nenhum.
+fn pontos(busca: &[&str], inteiro: &str, n: &str, o: &str) -> Option<i32> {
     let mut total = if n == inteiro {
         1000
-    } else if n.starts_with(&inteiro) {
+    } else if n.starts_with(inteiro) {
         400
-    } else if n.contains(&format!(" {inteiro}")) {
+    } else if n.match_indices(inteiro).any(|(i, _)| i > 0 && n.as_bytes()[i - 1] == b' ') {
         200
-    } else if busca.len() > 1 && o.contains(&inteiro) {
+    } else if busca.len() > 1 && o.contains(inteiro) {
         150
     } else {
         0
@@ -285,7 +274,7 @@ fn pontos(busca: &[&str], nome: &str, outros: &str) -> Option<i32> {
                 .max()
                 .unwrap_or(0)
         };
-        let mut m = em(&n, 100, 40).max(em(&o, 60, 15));
+        let mut m = em(n, 100, 40).max(em(o, 60, 15));
         if m == 0 && p.chars().count() >= 4 && n.split_whitespace().chain(o.split_whitespace()).any(|w| quase(p, w)) {
             m = 8;
         }
@@ -297,6 +286,17 @@ fn pontos(busca: &[&str], nome: &str, outros: &str) -> Option<i32> {
     Some(total)
 }
 
+/// Nome e termos de cada ajuste, já simplificados uma vez só: a busca roda a cada letra.
+type Prontos = Vec<(String, String)>;
+fn prontos() -> &'static (Prontos, Prontos) {
+    // Um lugar por idioma: ele pode ser trocado com a janela aberta.
+    static FEITOS: [std::sync::OnceLock<(Prontos, Prontos)>; Idioma::TODOS.len()] = [const { std::sync::OnceLock::new() }; Idioma::TODOS.len()];
+    FEITOS[winshell::idioma::atual() as usize].get_or_init(|| (
+        NOSSOS.iter().map(|(p, _, n, o)| (simples(t!(*n)), simples(&format!("{o} {}", p.nome())))).collect(),
+        DO_WINDOWS.iter().map(|(_, n, o)| (simples(t!(*n)), simples(o))).collect(),
+    ))
+}
+
 /// Procura nos ajustes do winshell, no que as páginas mostram agora (`extras`) e nas telas do Windows, nesta ordem.
 pub fn procurar(texto: &str, extras: &[Achado]) -> Vec<Achado> {
     let t = simples(texto);
@@ -306,6 +306,9 @@ pub fn procurar(texto: &str, extras: &[Achado]) -> Vec<Achado> {
     }
     let uteis: Vec<&str> = todas.iter().copied().filter(|p| !VAZIAS.contains(p)).collect();
     let b = if uteis.is_empty() { &todas } else { &uteis };
+    let inteiro = b.join(" ");
+    let extra = |a: &Achado| pontos(b, &inteiro, &simples(&a.nome), &simples(&a.onde));
+    let (nossos, do_windows) = prontos();
     let ordenar = |mut v: Vec<(i32, Achado)>, max: usize| {
         v.sort_by_key(|x| -x.0);
         v.truncate(max);
@@ -313,22 +316,20 @@ pub fn procurar(texto: &str, extras: &[Achado]) -> Vec<Achado> {
     };
     let mut aqui: Vec<(i32, Achado)> = NOSSOS
         .iter()
-        .filter_map(|(p, l, n, o)| {
-            let n = t!(*n);
-            Some((
-                pontos(b, n, &format!("{o} {}", p.nome()))?,
-                Achado { nome: n.to_string(), onde: p.nome().into(), destino: Destino::Linha(*p, l.to_string()) },
-            ))
+        .zip(nossos)
+        .filter_map(|((p, l, n, _), (sn, so))| {
+            Some((pontos(b, &inteiro, sn, so)?, Achado { nome: t!(*n).to_string(), onde: p.nome().into(), destino: Destino::Linha(*p, l.to_string()) }))
         })
         .collect();
-    aqui.extend(extras.iter().filter_map(|a| Some((pontos(b, &a.nome, &a.onde)? - 5, a.clone()))));
+    aqui.extend(extras.iter().filter_map(|a| Some((extra(a)? - 5, a.clone()))));
     let melhor = aqui.iter().map(|a| a.0).max().unwrap_or(0);
     let mut aqui = ordenar(aqui, 9);
     // Um nome exato vale mais que dez parecidos.
     aqui.retain(|a| a.0 * 6 >= melhor);
     let fora = DO_WINDOWS
         .iter()
-        .filter_map(|(u, n, o)| Some((pontos(b, t!(*n), o)?, Achado { nome: t!(*n).to_string(), onde: t!("Windows Settings").into(), destino: Destino::Windows(u) })))
+        .zip(do_windows)
+        .filter_map(|((u, n, _), (sn, so))| Some((pontos(b, &inteiro, sn, so)?, Achado { nome: t!(*n).to_string(), onde: t!("Windows Settings").into(), destino: Destino::Windows(u) })))
         .collect();
     let fora = ordenar(fora, if aqui.is_empty() { 8 } else { 4 });
     let minimo = if aqui.is_empty() { 0 } else { 50 };

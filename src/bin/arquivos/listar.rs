@@ -89,8 +89,126 @@ fn de_achado(d: &WIN32_FIND_DATAW) -> Option<Item> {
     let tam = if pasta { 0 } else { (d.nFileSizeHigh as u64) << 32 | d.nFileSizeLow as u64 };
     Some(Item::novo(nome, pasta, tam, tempo(d.ftLastWriteTime), tempo(d.ftCreationTime), d.dwFileAttributes))
 }
+/// Um nome da pasta como o disco o guarda, antes de virar `Item`.
+pub struct Cru<'a> {
+    pub nome: &'a [u16],
+    pub atrib: u32,
+    pub tam: u64,
+    /// O espaço que ocupa de verdade.
+    pub ocupa: u64,
+    pub modif: i64,
+    pub criado: i64,
+    /// O tipo do desvio, quando o item é um atalho de pasta.
+    pub desvio: u32,
+}
+impl Cru<'_> {
+    pub fn pasta(&self) -> bool {
+        self.atrib & FILE_ATTRIBUTE_DIRECTORY.0 != 0
+    }
+    pub fn item(&self, nome: String) -> Item {
+        Item::sem_chave(nome, self.pasta(), if self.pasta() { 0 } else { self.tam }, self.modif, self.criado, self.atrib)
+    }
+}
+/// Espaço para `cru`: 64 KB, o maior pedaço que todo disco e toda rede aceitam.
+pub fn espaco() -> Vec<u64> {
+    vec![0; 8192]
+}
+/// A lista da pasta em pedaços grandes, sem abrir nenhum arquivo. `f` devolve `false` para parar. O `bool` diz se algo já foi entregue
+/// quando deu errado.
+pub fn cru(p: &Path, espaco: &mut [u64], f: &mut dyn FnMut(Cru) -> bool) -> std::result::Result<(), (Error, bool)> {
+    let bytes = std::mem::size_of_val(espaco);
+    let topo = std::mem::offset_of!(FILE_FULL_DIR_INFO, FileName);
+    let mut algo = false;
+    // SAFETY: `espaco` é alinhado a 8 e o tamanho informado é o dele. Cada registro e cada nome só são lidos se couberem no
+    // espaço. A pasta é fechada em todos os caminhos.
+    unsafe {
+        let h = Owned::new(
+            CreateFileW(&largo(p), FILE_LIST_DIRECTORY.0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None)
+                .map_err(|e| (e, false))?,
+        );
+        loop {
+            if let Err(e) = GetFileInformationByHandleEx(*h, FileFullDirectoryInfo, espaco.as_mut_ptr() as _, bytes as u32) {
+                // A raiz de um disco vazio não tem nem o "." para achar.
+                let fim = [ERROR_NO_MORE_FILES, ERROR_FILE_NOT_FOUND].iter().any(|c| e.code() == c.to_hresult());
+                return if fim { Ok(()) } else { Err((e, algo)) };
+            }
+            let mut em = 0usize;
+            while em + size_of::<FILE_FULL_DIR_INFO>() <= bytes {
+                let r = (espaco.as_ptr() as *const u8).add(em) as *const FILE_FULL_DIR_INFO;
+                let i = &*r;
+                let n = i.FileNameLength as usize;
+                if em + topo + n > bytes {
+                    break;
+                }
+                let nome = std::slice::from_raw_parts((r as *const u8).add(topo) as *const u16, n / 2);
+                if nome != [46] && nome != [46, 46] {
+                    algo = true;
+                    let c = Cru {
+                        nome,
+                        atrib: i.FileAttributes,
+                        tam: i.EndOfFile.max(0) as u64,
+                        ocupa: i.AllocationSize.max(0) as u64,
+                        modif: i.LastWriteTime,
+                        criado: i.CreationTime,
+                        desvio: if i.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 { i.EaSize } else { 0 },
+                    };
+                    if !f(c) {
+                        return Ok(());
+                    }
+                }
+                if i.NextEntryOffset == 0 {
+                    break;
+                }
+                em += i.NextEntryOffset as usize;
+            }
+        }
+    }
+}
+/// Quantas linhas de execução dividem um trabalho pesado: nunca mais que metade do processador.
+pub fn maos() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 8)
+}
+/// As chaves de ordenação são a parte cara de ler uma pasta grande: vão para vários núcleos.
+fn por_chaves(v: &mut [Item]) {
+    let faz = |v: &mut [Item]| v.iter_mut().for_each(|i| i.chave = chave_natural(&i.nome));
+    if v.len() < 1500 {
+        return faz(v);
+    }
+    let cada = v.len().div_ceil(maos());
+    std::thread::scope(|s| {
+        for p in v.chunks_mut(cada) {
+            s.spawn(move || faz(p));
+        }
+    });
+}
 /// Percorre uma pasta sem entrar nas subpastas. `f` devolve `false` para parar.
 pub fn pasta(p: &Path, parar: &Parar, f: &mut dyn FnMut(Item) -> bool) -> Result<()> {
+    let (mut v, mut desde, mut segue) = (vec![], Instant::now(), true);
+    let mut entregar = |v: &mut Vec<Item>| {
+        por_chaves(v);
+        v.drain(..).all(&mut *f)
+    };
+    let r = cru(p, &mut espaco(), &mut |c| {
+        v.push(c.item(String::from_utf16_lossy(c.nome)));
+        // Num disco lento ou na rede, o que já chegou aparece logo.
+        if v.len() >= 16_384 || (v.len() % 64 == 0 && desde.elapsed() > Duration::from_millis(40)) {
+            segue = entregar(&mut v);
+            desde = Instant::now();
+        }
+        segue && !parar.parou()
+    });
+    match r {
+        // Nem todo disco sabe responder assim. O caminho antigo também dá o motivo certo quando a pasta não abre.
+        Err((_, false)) => pasta_devagar(p, parar, f),
+        r => {
+            if segue && !parar.parou() {
+                entregar(&mut v);
+            }
+            r.map_err(|e| e.0)
+        }
+    }
+}
+fn pasta_devagar(p: &Path, parar: &Parar, f: &mut dyn FnMut(Item) -> bool) -> Result<()> {
     let mut d = WIN32_FIND_DATAW::default();
     // SAFETY: `d` tem o tipo que FindExInfoBasic preenche e vive até o fim; a busca é fechada em todos os caminhos.
     unsafe {

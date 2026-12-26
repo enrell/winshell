@@ -29,18 +29,47 @@ fn dispositivo(tipo: D3D_DRIVER_TYPE) -> Result<ID3D11Device> { unsafe {
 /// Para janelas pequenas que ficam abertas o dia todo: o driver de vídeo ocupa uns 40 a 60 MB por processo, e em uma barra de
 /// 900 × 62 animando sem parar o processador gastou menos tempo sozinho (0,30 s contra 0,52 s em 6 s, medido em 26/12/2026).
 pub fn usar_processador() { PROCESSADOR.with(|p| p.set(true)); }
+/// As peças do conjunto, ainda sem dono.
+struct Pecas { d3d: ID3D11Device, fabrica: ID2D1Factory1, dwrite: IDWriteFactory }
+// SAFETY: nenhuma é presa à linha em que nasceu. Quem as cria entrega e nunca mais as toca: só uma linha as usa de cada vez.
+unsafe impl Send for Pecas {}
+fn pecas(processador: bool) -> Result<Pecas> { unsafe {
+    let d3d = if processador { dispositivo(D3D_DRIVER_TYPE_WARP) } else { dispositivo(D3D_DRIVER_TYPE_HARDWARE) }.or_else(|_| dispositivo(D3D_DRIVER_TYPE_WARP))?;
+    Ok(Pecas { d3d, fabrica: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?, dwrite: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? })
+} }
+static ADIANTADAS: std::sync::Mutex<Option<std::thread::JoinHandle<Result<Pecas>>>> = std::sync::Mutex::new(None);
+/// Acordar a placa de vídeo e as fontes é metade do tempo de abrir uma janela. Chame assim que o programa souber que vai abrir uma: isso
+/// anda em outra linha enquanto a janela nasce. Só vale para a linha que vai desenhar.
+pub fn adiantar() {
+    use windows::Win32::System::LibraryLoader::*;
+    // As bibliotecas que a outra linha abrir também só podem vir da pasta do Windows.
+    if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) }.is_err() { return; }
+    let p = PROCESSADOR.with(Cell::get);
+    let h = std::thread::Builder::new().name("placa".into()).spawn(move || {
+        // O primeiro texto escrito abre a coleção de fontes, que é do processo inteiro.
+        let letras = std::thread::spawn(|| unsafe { if let Ok(d) = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) { esquentar(&d); } });
+        let r = pecas(p); let _ = letras.join(); r
+    });
+    if let (Ok(h), Ok(mut a)) = (h, ADIANTADAS.lock()) { *a = Some(h); }
+}
+fn esquentar(d: &IDWriteFactory) { unsafe {
+    for (f, p) in [(w!("Segoe UI Variable Text"), 400), (w!("Segoe UI Variable Text"), 600), (w!("Segoe UI Variable Display"), 600)] {
+        let Ok(f) = d.CreateTextFormat(f, None::<&IDWriteFontCollection>, DWRITE_FONT_WEIGHT(p), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0, w!("pt-BR")) else { continue };
+        if let Ok(b) = d.CreateTextLayout(&[65, 103, 233], &f, 100.0, 100.0) { let mut m = DWRITE_TEXT_METRICS::default(); let _ = b.GetMetrics(&mut m); }
+    }
+} }
 /// O conjunto atual, criado se ainda não existir. Sem placa de vídeo utilizável, o Windows desenha pelo processador.
 pub fn atual() -> Result<Rc<Gpu>> {
     if let Some(g) = ATUAL.with(|a| a.borrow().clone()) { return Ok(g); }
     let g = unsafe {
-        let d3d = if PROCESSADOR.with(Cell::get) { dispositivo(D3D_DRIVER_TYPE_WARP) } else { dispositivo(D3D_DRIVER_TYPE_HARDWARE) }.or_else(|_| dispositivo(D3D_DRIVER_TYPE_WARP))?;
+        let prontas = ADIANTADAS.lock().ok().and_then(|mut a| a.take()).and_then(|h| h.join().ok()).and_then(Result::ok);
+        let Pecas { d3d, fabrica, dwrite } = match prontas { Some(p) => p, None => pecas(PROCESSADOR.with(Cell::get))? };
         let dxgi_dev: IDXGIDevice1 = d3d.cast()?; dxgi_dev.SetMaximumFrameLatency(1)?;
         let dxgi: IDXGIFactory2 = dxgi_dev.GetAdapter()?.GetParent()?;
-        let fabrica: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
         let ctx = fabrica.CreateDevice(&dxgi_dev)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
         // Sobre fundo transparente o ClearType deixa franjas coloridas.
         ctx.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        Rc::new(Gpu { d3d, fabrica, ctx, dwrite: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, dxgi, geracao: GERACAO.with(|g| { g.set(g.get() + 1); g.get() }) })
+        Rc::new(Gpu { d3d, fabrica, ctx, dwrite, dxgi, geracao: GERACAO.with(|g| { g.set(g.get() + 1); g.get() }) })
     };
     ATUAL.with(|a| *a.borrow_mut() = Some(g.clone())); Ok(g)
 }
@@ -54,6 +83,6 @@ pub fn compositor() -> Result<Compositor> {
     let c = Compositor::new()?; COMPOSITOR.with(|g| *g.borrow_mut() = Some((fila, c.clone()))); Ok(c)
 }
 /// Antes de o processo terminar, para o Windows soltar tudo na ordem certa.
-pub fn encerrar() { ATUAL.with(|a| a.borrow_mut().take()); COMPOSITOR.with(|c| c.borrow_mut().take()); }
+pub fn encerrar() { let sobra = ADIANTADAS.lock().ok().and_then(|mut a| a.take()); if let Some(h) = sobra { let _ = h.join(); } ATUAL.with(|a| a.borrow_mut().take()); COMPOSITOR.with(|c| c.borrow_mut().take()); }
 
 pub const FORMATO: D2D1_PIXEL_FORMAT = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED };

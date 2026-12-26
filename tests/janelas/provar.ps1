@@ -23,6 +23,13 @@ public static class W {
   [DllImport("user32")] public static extern bool SetProcessDPIAware();
   [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32")] public static extern bool SystemParametersInfoW(uint a, uint p, ref R r, uint f);
+  [DllImport("user32")] public static extern bool ShowWindow(IntPtr h, int n);
+  [DllImport("user32", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
+  [DllImport("user32")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
+  [StructLayout(LayoutKind.Sequential)] public struct B { public int N; public IntPtr H; public uint M; public uint E; public R C; public IntPtr P; }
+  [DllImport("shell32")] public static extern UIntPtr SHAppBarMessage(uint m, ref B d);
+  public static string Quem(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); try { return System.Diagnostics.Process.GetProcessById((int)p).ProcessName; } catch { return "?"; } }
   public static R Livre() { R r = new R(); SystemParametersInfoW(48, 0, ref r, 0); return r; }
   public static List<string> Janelas() {
     var v = new List<string>();
@@ -40,6 +47,9 @@ function Foto($n) {
   $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = [Drawing.Bitmap]::new($r.Width, $r.Height); $g = [Drawing.Graphics]::FromImage($b)
   $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$fotos/$n.png"); $g.Dispose(); $b.Dispose()
 }
+function Onde($t) { $r = [W]::Livre(); Diz "       $t`: free $($r.L),$($r.T) to $($r.R),$($r.B); taskbar found: $([W]::Quem([W]::FindWindowW('Shell_TrayWnd', $null))); in front: $([W]::Quem([W]::GetForegroundWindow()))" }
+# Sem um terminal novo para cada programa: a compilação de teste escreve no desta prova.
+function Abre($p, $a) { if ($a) { Start-Process -NoNewWindow "$bin/$p.exe" $a } else { Start-Process -NoNewWindow "$bin/$p.exe" } }
 function Tecla([byte[]]$k) { foreach ($x in $k) { [W]::keybd_event($x, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }; [array]::Reverse($k); foreach ($x in $k) { [W]::keybd_event($x, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 } }
 function Clique($x, $y) { [void][W]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300; [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
 function Nossas { [W]::Janelas() | ForEach-Object { $p = $_.Split('|'); [pscustomobject]@{ H = [IntPtr][long]$p[0]; Classe = $p[1]; Titulo = $p[2]; X = [int]$p[3]; Y = [int]$p[4]; L = [int]$p[5]; A = [int]$p[6] } } }
@@ -54,15 +64,23 @@ function Mostra($l) { $l | ForEach-Object { Diz "       $($_.Classe) $($_.X),$($
 
 $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; Diz "screen $($tela.Width)x$($tela.Height)"
 # As telas de boas-vindas da máquina não são assunto nosso.
-Get-Process ServerManager -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Process "$bin/winshell-arquivos.exe" "$raiz"; Start-Sleep 2
-Start-Process "$bin/winshell-tarefas.exe"; Start-Sleep 2
-Start-Process "$bin/winshell-ajustes.exe" 'janelas'; Start-Sleep 3
+Get-Process ServerManager, SystemPropertiesAdvanced -ErrorAction SilentlyContinue | Stop-Process -Force
+Nossas | Where-Object { $_.Classe -eq 'CASCADIA_HOSTING_WINDOW_CLASS' } | ForEach-Object { [void][W]::ShowWindow($_.H, 6) }
+Nossas | Where-Object { $_.Titulo -eq 'System Properties' } | ForEach-Object { [void][W]::PostMessageW($_.H, 0x10, 0, 0) }
+Onde 'start'
+# Uma faixa qualquer, sem o winshell: o Windows desta máquina reserva espaço para alguém?
+$fx = [System.Windows.Forms.Form]::new(); $bd = [W+B]::new(); $bd.N = [Runtime.InteropServices.Marshal]::SizeOf($bd); $bd.H = $fx.Handle; $bd.E = 1; $bd.M = 0x8001
+$cx = [W+R]::new(); $cx.R = $tela.Width; $cx.B = 40; $bd.C = $cx
+[void][W]::SHAppBarMessage(0, [ref]$bd); [void][W]::SHAppBarMessage(3, [ref]$bd); Start-Sleep 1; Onde 'someone else reserves 40'
+$script:reserva = [W]::Livre().T -ge 40; [void][W]::SHAppBarMessage(1, [ref]$bd); Start-Sleep 1; $fx.Dispose()
+Abre winshell-arquivos "$raiz"; Start-Sleep 2
+Abre winshell-tarefas; Start-Sleep 2
+Abre winshell-ajustes janelas; Start-Sleep 3
 Foto '0-antes'
 New-Item -Force $chave | Out-Null; Set-ItemProperty $chave Modo 0 -Type DWord
-Start-Process "$bin/winshell.exe"; Start-Sleep 6
+Abre winshell; Start-Sleep 6; Onde 'winshell open'; Start-Sleep 6; Onde 'later'
 Nossas | ForEach-Object { Diz "  $($_.Classe) | $($_.Titulo) | $($_.X),$($_.Y) $($_.L)x$($_.A)" }
-Confere 'the bar is on screen' ([bool](Nossas | Where-Object { $_.Classe -like 'WinshellBarra*' }))
+Confere 'the bar is on screen' ([bool](Nossas | Where-Object { $_.Classe -like 'WinshellTopo' }))
 $soltas = & $apps; Mostra $soltas
 Foto '1-soltas'
 
@@ -72,11 +90,11 @@ Confere 'tiling: three windows, none over another' ($l.Count -eq 3 -and (Cobre $
 $livre = [W]::Livre(); $area = ($l | ForEach-Object { $_.L * $_.A } | Measure-Object -Sum).Sum / (($livre.D - $livre.L) * ($livre.B - $livre.T))
 Confere "tiling: they use the whole screen ($([Math]::Round($area * 100))%)" ($area -gt 0.9)
 Foto '2-lado'
-Start-Process "$bin/winshell-imagens.exe"; Start-Sleep 4
+Abre winshell-imagens; Start-Sleep 4
 $l = @(& $apps); Mostra $l
 Confere 'tiling: a fourth window makes room for itself' ($l.Count -eq 4 -and (Cobre $l) -eq 0)
 Foto '2-lado-quatro'
-Tecla 0x5B, 0x11, 0x27; Tecla 0x5B, 0x11, 0x27; Start-Sleep 1
+Tecla 0x5B, 0x11, 0x27; Tecla 0x5B, 0x11, 0x27; Start-Sleep 1; Onde 'after Win+Ctrl+Right'
 Foto '2-lado-largura'
 $n = @(& $apps); Confere 'tiling: Win+Ctrl+Right changes a size' ((Cobre $n) -eq 0 -and (Compare-Object ($l | ForEach-Object { "$($_.H)$($_.L)" }) ($n | ForEach-Object { "$($_.H)$($_.L)" })))
 Tecla 0x5B, 0x10, 0x32; Start-Sleep 2; Foto '2-lado-area2'
@@ -92,7 +110,7 @@ Foto '3-rolar'; $l = @(& $apps); Mostra $l
 Confere 'scrolling: none over another' ((Cobre $l) -eq 0)
 
 Jeito 3; Start-Sleep 2
-Foto '4-mac'; $livre = [W]::Livre(); $l = @(& $apps); Mostra $l
+Foto '4-mac'; Onde 'macOS'; $livre = [W]::Livre(); $l = @(& $apps); Mostra $l
 $d = Nossas | Where-Object Classe -eq 'WinshellDoca'
 Confere 'macOS: the Dock is on screen' ([bool]$d)
 Confere "macOS: maximized windows leave the Dock and the bar free ($($livre.T) to $($livre.B) of $($tela.Height))" ($livre.B -lt $tela.Height - 50 -and $livre.T -gt 20)

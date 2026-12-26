@@ -3,18 +3,14 @@
 //! - trabalha em fatias: uma pasta enorme não segura a fila das pequenas, e sair da pasta interrompe a conta;
 //! - guarda o resultado de cada subpasta que custou a medir: entrar nela, ou medir a de cima de novo, aproveita;
 //! - quanto mais demorou, por mais tempo vale. Repetir medidas nunca passa de meio por cento do tempo.
-//! `unsafe` aqui: abre a pasta e lê a lista dela em um espaço próprio; todo tamanho vindo do Windows é conferido.
-use super::{fundo::*, itens::*};
+use super::{fundo::*, itens::*, listar};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
-use windows::Win32::{
-    Foundation::*,
-    Storage::FileSystem::*,
-};
+use windows::Win32::Storage::FileSystem::*;
 
 const FATIA: Duration = Duration::from_millis(80);
 const TETO: usize = 40_000;
@@ -176,7 +172,7 @@ impl Medidor {
             }
             // Só quem mostra pastas em lista paga por isto.
             self.ligado = true;
-            for k in 0..2 {
+            for k in 0..listar::maos().clamp(2, 4) {
                 let (d, c) = (self.dentro.clone(), self.canal.clone());
                 trabalhar("tamanhos", move || {
                     if k == 0 {
@@ -224,7 +220,7 @@ impl Drop for Medidor {
 }
 
 fn trabalhador(d: &Dentro, canal: &Canal, grava: bool) {
-    let mut espaco = vec![0u64; 8192];
+    let mut espaco = listar::espaco();
     let mut gravou = Instant::now();
     loop {
         let mut c = {
@@ -332,19 +328,22 @@ impl Nivel {
     fn ler(&mut self, espaco: &mut [u64]) {
         let t = Instant::now();
         let (mut soma, mut filhas) = (0u64, vec![]);
-        let ok = listar(&self.caminho, espaco, &mut |nome, i| {
-            if i.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 == 0 {
-                soma += i.AllocationSize.max(0) as u64;
-                return;
+        let r = listar::cru(&self.caminho, espaco, &mut |i| {
+            if !i.pasta() {
+                soma += i.ocupa;
+                return true;
             }
             // Atalhos de pasta levam a outro lugar, ou em círculos. As pastas do OneDrive também usam essa marca, mas são de verdade.
-            let desvio = i.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 && i.EaSize & 0x2000_0000 != 0;
+            let desvio = i.desvio & 0x2000_0000 != 0;
             // Listar uma pasta que só existe na nuvem a traria para o PC.
-            let nuvem = i.FileAttributes & (FILE_ATTRIBUTE_RECALL_ON_OPEN.0 | FILE_ATTRIBUTE_OFFLINE.0) != 0;
+            let nuvem = i.atrib & (FILE_ATTRIBUTE_RECALL_ON_OPEN.0 | FILE_ATTRIBUTE_OFFLINE.0) != 0;
             if !desvio && !nuvem {
-                filhas.push((nome, i.LastWriteTime));
+                filhas.push((String::from_utf16_lossy(i.nome), i.modif));
             }
+            true
         });
+        // Aberta e lida até onde deu: só a que nem abriu conta como negada.
+        let ok = !matches!(r, Err((_, false)));
         let base = &self.caminho;
         self.filhas = filhas.into_iter().map(|(n, m)| (base.join(n), m)).collect();
         self.soma += soma;
@@ -352,48 +351,6 @@ impl Nivel {
         self.custo += t.elapsed().max(Duration::from_nanos(1));
     }
 }
-/// A lista da pasta com o espaço que cada arquivo ocupa, sem abrir nenhum deles.
-fn listar(p: &Path, espaco: &mut [u64], f: &mut dyn FnMut(String, &FILE_FULL_DIR_INFO)) -> bool {
-    let bytes = std::mem::size_of_val(espaco);
-    let topo = std::mem::offset_of!(FILE_FULL_DIR_INFO, FileName);
-    // SAFETY: `espaco` é alinhado a 8 e o tamanho informado é o dele. Cada registro e cada nome só são lidos se couberem no
-    // espaço. A pasta é fechada em todos os caminhos.
-    unsafe {
-        let Ok(h) = CreateFileW(
-            &largo(p),
-            FILE_LIST_DIRECTORY.0,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            None,
-            OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS,
-            None,
-        ) else {
-            return false;
-        };
-        while GetFileInformationByHandleEx(h, FileFullDirectoryInfo, espaco.as_mut_ptr() as _, bytes as u32).is_ok() {
-            let mut em = 0usize;
-            while em + size_of::<FILE_FULL_DIR_INFO>() <= bytes {
-                let r = (espaco.as_ptr() as *const u8).add(em) as *const FILE_FULL_DIR_INFO;
-                let i = &*r;
-                let n = i.FileNameLength as usize;
-                if em + topo + n > bytes {
-                    break;
-                }
-                let nome = std::slice::from_raw_parts((r as *const u8).add(topo) as *const u16, n / 2);
-                if nome != [46] && nome != [46, 46] {
-                    f(if i.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 { String::from_utf16_lossy(nome) } else { String::new() }, i);
-                }
-                if i.NextEntryOffset == 0 {
-                    break;
-                }
-                em += i.NextEntryOffset as usize;
-            }
-        }
-        let _ = CloseHandle(h);
-        true
-    }
-}
-
 #[cfg(test)]
 mod testes {
     use super::*;

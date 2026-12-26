@@ -54,6 +54,48 @@ pub fn ler_em(k: &Chave, b: &[u8], ini: usize) -> Option<Registro> {
     let claro = k.decifrar(&nonce, cifrado, &c[..AAD])?;
     Some(Registro { tipo: c[9], id: u64::from_le_bytes(c[12..20].try_into().ok()?), ini, fim: fim + 4, claro })
 }
+/// Onde cada registro começa, só pelos cabeçalhos. `None` se algum não confere: aí a leitura cuidadosa decide o que se salva.
+fn inicios(b: &[u8]) -> Option<Vec<usize>> {
+    let (mut p, mut v) = (0, vec![]);
+    while p < b.len() {
+        let c = b.get(p..p.checked_add(CABECALHO)?)?;
+        if c[..8] != MARCA || crc32(&c[..36]) != u32le(&c[36..40])? {
+            return None;
+        }
+        v.push(p);
+        p = p.checked_add(CABECALHO + 4)?.checked_add(u32le(&c[20..24])? as usize)?;
+    }
+    (p == b.len()).then_some(v)
+}
+/// O mesmo que `varrer`, com a decifração dividida entre os núcleos quando há muito o que ler. `f` recebe os registros fora de ordem,
+/// mas a lista volta na ordem do arquivo.
+pub fn varrer_todos<T: Send>(k: &Chave, b: &[u8], f: impl Fn(Registro) -> Option<T> + Sync) -> (Vec<T>, usize) {
+    let maos = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 8);
+    if let Some(l) = inicios(b).filter(|l| maos > 1 && l.len() >= 400) {
+        let partes: Vec<Option<Vec<T>>> = std::thread::scope(|s| {
+            let v: Vec<_> = l
+                .chunks(l.len().div_ceil(maos))
+                .map(|l| {
+                    let (k, f) = (k.gemea(), &f);
+                    s.spawn(move || {
+                        let mut v = Vec::with_capacity(l.len());
+                        for p in l {
+                            v.extend(f(ler_em(&k, b, *p)?));
+                        }
+                        Some(v)
+                    })
+                })
+                .collect();
+            v.into_iter().map(|h| h.join().ok().flatten()).collect()
+        });
+        if let Some(v) = partes.into_iter().collect::<Option<Vec<_>>>() {
+            return (v.into_iter().flatten().collect(), 0);
+        }
+    }
+    let mut v = vec![];
+    let perdidos = varrer(k, b, |r| v.extend(f(r)));
+    (v, perdidos)
+}
 /// Entrega cada registro íntegro e devolve quantos bytes não puderam ser aproveitados.
 pub fn varrer(k: &Chave, b: &[u8], mut f: impl FnMut(Registro)) -> usize {
     let (mut p, mut perdidos) = (0, 0);

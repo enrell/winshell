@@ -13,6 +13,7 @@ use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 use winshell::{
     copias::{cofre, permissoes::Regra},
     oficina::Linha,
+    procura::contem,
     programas,
     tempo::{self, Data, Momento},
     ui::{Campo, Imagem, Pixels},
@@ -266,25 +267,6 @@ impl Estado {
         self.tentaram.values().sum::<u32>() + self.sem_nome
     }
 }
-/// `alvo` já sem acento e em minúsculas.
-fn contem(texto: &str, alvo: &str) -> bool {
-    // Sem copiar textos grandes: a maioria não tem nem a primeira letra no lugar certo.
-    let mut i = texto.chars();
-    loop {
-        let (mut a, mut b) = (i.clone(), alvo.chars());
-        loop {
-            let Some(q) = b.next() else { return true };
-            let Some(c) = a.next() else { return false };
-            if programas::sem_acento(c) != q {
-                break;
-            }
-        }
-        if i.next().is_none() {
-            return false;
-        }
-    }
-}
-
 impl Estado {
     /// Pedidos de leitura, feitos no meio do quadro. O que muda algo vai por `Acao::Pedir`.
     pub fn ler(&mut self, p: Pedido) {

@@ -146,13 +146,12 @@ impl Cofre {
         for arq in clips(&self.dir.join("historico"))? {
             let b = fs::read(&arq)?;
             let arq = Arc::new(arq);
-            self.bytes_perdidos += registro::varrer(&self.chave, &b, |r| {
-                let Some((meta, _)) = Meta::desempacotar(&r.claro) else { return };
-                if vistos.insert(r.id) {
-                    let onde = Onde::Historico { arq: arq.clone(), ini: r.ini, fim: r.fim, inteiro: r.tipo == INTEIRO };
-                    v.push(Entrada { id: r.id, meta: Arc::new(meta), onde });
-                }
+            let (l, perdidos) = registro::varrer_todos(&self.chave, &b, |r| {
+                let meta = Arc::new(Meta::desempacotar(&r.claro)?.0);
+                Some(Entrada { id: r.id, meta, onde: Onde::Historico { arq: arq.clone(), ini: r.ini, fim: r.fim, inteiro: r.tipo == INTEIRO } })
             });
+            self.bytes_perdidos += perdidos;
+            v.extend(l.into_iter().filter(|e| vistos.insert(e.id)));
         }
         // Cópias grandes carregam o próprio resumo: sobrevivem mesmo sem o registro no histórico.
         for arq in clips(&self.dir.join("grandes"))? {

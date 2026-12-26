@@ -108,7 +108,7 @@ impl Placa {
     fn abrir(tx: Sender<Pedido>) -> Placa {
         unsafe {
             let (mut v, mut h) = (0, HANDLE::default());
-            if WlanOpenHandle(2, None, &mut v, &mut h) != 0 {
+            if !winshell::sistema::tem(windows::core::w!("wlanapi.dll")) || WlanOpenHandle(2, None, &mut v, &mut h) != 0 {
                 return Placa { h: HANDLE::default(), guid: None, procurando: false, conectando: None, _tx: None };
             }
             let tx = Box::new(tx);

@@ -1,6 +1,14 @@
 //! Tarefas agendadas, WMI e atalhos: as três fontes que só existem por COM.
 use windows::{core::*, Win32::{Foundation::*, System::{Com::*, Rpc::*, TaskScheduler::*, Variant::*, Wmi::*}, UI::Shell::*}};
 
+/// O Windows tem esta biblioteca? As versões N vêm sem as de mídia, e o Server, sem as de Wi-Fi e da Central de Segurança. Pergunte antes de
+/// chamar o que está em uma das bibliotecas tardias de `build.rs`.
+pub fn tem(dll: PCWSTR) -> bool {
+    use windows::Win32::System::LibraryLoader::*;
+    // SAFETY: só a pasta do Windows é procurada; a biblioteca fica aberta, pronta para quem perguntou.
+    unsafe { LoadLibraryExW(dll, None, LOAD_LIBRARY_SEARCH_SYSTEM32).is_ok() }
+}
+
 pub struct Com(bool);
 impl Com {
     // SAFETY: cada início que deu certo é desfeito uma vez, na mesma thread (o tipo não é `Send` na prática: vive em uma função).

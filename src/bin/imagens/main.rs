@@ -30,6 +30,7 @@ mod vista;
 use winshell::ui::*;
 
 fn main() -> windows::core::Result<()> {
+    winshell::ui::adiantar();
     winshell::tela::iniciar()?;
     let pedidos = argumentos().into_iter().map(std::path::PathBuf::from).collect();
     rodar(

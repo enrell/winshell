@@ -492,7 +492,13 @@ impl Estado {
         self.catalogo_em = Some(self.agora);
         let c = self.correio.clone();
         let presos = !self.fixos_guardados || self.fixos_menu.is_none();
+        // Ler os aplicativos do Windows leva um quinto de segundo: a lista da última vez já serve enquanto isso.
+        let primeira = self.catalogo.is_empty();
         self.oficinas.leitura.fazer(move || {
+            let guardada = apps::guardados();
+            if primeira && !guardada.is_empty() {
+                c.mandar(Novidade::Catalogo(guardada.clone()));
+            }
             let mut l = apps::instalados();
             for n in apps::nossos() {
                 if l.iter().all(|e| e.chave != n.chave) {
@@ -502,6 +508,9 @@ impl Estado {
             l.sort_by_key(|e| apps::simples(&e.nome));
             if presos {
                 c.mandar(Novidade::DoWindows(apps::presos_no_windows(&l)));
+            }
+            if l != guardada {
+                apps::guardar(&l);
             }
             c.mandar(Novidade::Catalogo(l));
         });
@@ -678,7 +687,7 @@ impl Estado {
             atual.store(vez, std::sync::atomic::Ordering::Relaxed);
             // Quem digita rápido deixa buscas para trás: só a última pergunta ao índice.
             self.oficinas.busca.get_or_insert_with(|| Linha::nova("busca", false)).fazer(move || {
-                std::thread::sleep(std::time::Duration::from_millis(90));
+                std::thread::sleep(std::time::Duration::from_millis(40));
                 if atual.load(std::sync::atomic::Ordering::Relaxed) == vez {
                     c.mandar(Novidade::Arquivos { vez, lista: crate::motor::indice::buscar(&t, 20) });
                 }

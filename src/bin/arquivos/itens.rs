@@ -37,7 +37,12 @@ const FOLHA: &str = "M5 2h10l4 4v16H5z";
 impl Tipo {
     pub fn de_nome(nome: &str) -> Tipo {
         let Some((_, e)) = nome.rsplit_once('.') else { return Tipo::Outro };
-        match e.to_ascii_lowercase().as_str() {
+        // A maior terminação daqui tem 10 letras. Sem criar um texto novo: isto roda uma vez por arquivo.
+        let mut b = [0u8; 10];
+        let Some(m) = b.get_mut(..e.len()) else { return Tipo::Outro };
+        m.copy_from_slice(e.as_bytes());
+        m.make_ascii_lowercase();
+        match std::str::from_utf8(m).unwrap_or_default() {
             "txt" | "md" | "markdown" | "doc" | "docx" | "docm" | "odt" | "rtf" | "log" | "epub" | "mobi" | "tex" | "pages" | "eml" | "msg" | "one" => {
                 Tipo::Documento
             }
@@ -187,8 +192,14 @@ impl Default for Tipo {
 }
 impl Item {
     pub fn novo(nome: String, pasta: bool, tam: u64, modif: i64, criado: i64, atrib: u32) -> Item {
+        let mut i = Item::sem_chave(nome, pasta, tam, modif, criado, atrib);
+        i.chave = chave_natural(&i.nome);
+        i
+    }
+    /// Quem lê uma pasta inteira faz as chaves depois, todas juntas.
+    pub fn sem_chave(nome: String, pasta: bool, tam: u64, modif: i64, criado: i64, atrib: u32) -> Item {
         let tipo = if pasta { Tipo::Pasta } else { Tipo::de_nome(nome_final(&nome)) };
-        Item { chave: chave_natural(&nome), nome, pasta, tam, modif, criado, atrib, tipo, ..Default::default() }
+        Item { nome, pasta, tam, modif, criado, atrib, tipo, ..Default::default() }
     }
     pub fn de_caminho(p: &Path) -> std::io::Result<Item> {
         use std::os::windows::fs::MetadataExt;
@@ -311,16 +322,35 @@ pub fn largo(p: &Path) -> HSTRING {
 
 /// Bytes que, comparados um a um, dão a ordem natural do idioma do Windows. Calcular uma vez por item deixa a ordenação de 50 mil nomes instantânea.
 pub fn chave_natural(n: &str) -> Box<[u8]> {
-    let u: Vec<u16> = n.encode_utf16().collect();
-    if u.is_empty() {
+    if n.is_empty() {
         return Box::default();
     }
+    // Um nome de arquivo cabe aqui: só um texto maior pede memória.
+    let (mut pu, mut pb) = ([0u16; 256], [0u16; 1568]);
+    let (mut gu, mut gb) = (vec![], vec![]);
+    let (u, b) = if n.len() <= pu.len() {
+        let mut k = 0;
+        for c in n.encode_utf16() {
+            pu[k] = c;
+            k += 1;
+        }
+        (&pu[..k], &mut pb[..k * 6 + 32])
+    } else {
+        gu.extend(n.encode_utf16());
+        gb.resize(gu.len() * 6 + 32, 0);
+        (&gu[..], &mut gb[..])
+    };
     let m = LCMAP_SORTKEY | SORT_DIGITSASNUMBERS.0 | LINGUISTIC_IGNORECASE.0;
     // SAFETY: os dois tamanhos informados são os reais. Com LCMAP_SORTKEY o Windows conta o destino em bytes, sempre menos que o espaço reservado.
-    let mut b = vec![0u16; u.len() * 6 + 32];
-    let k = unsafe { LCMapStringEx(PCWSTR::null(), m, &u, Some(&mut b), None, None, LPARAM(0)) };
+    let k = unsafe { LCMapStringEx(PCWSTR::null(), m, u, Some(b), None, None, LPARAM(0)) };
     if k > 0 {
-        return b.iter().flat_map(|v| v.to_le_bytes()).take(k as usize).collect();
+        let k = k as usize;
+        let mut r = Vec::with_capacity(k + 1);
+        for v in &b[..k.div_ceil(2)] {
+            r.extend_from_slice(&v.to_le_bytes());
+        }
+        r.truncate(k);
+        return r.into();
     }
     n.to_lowercase().into_bytes().into()
 }
@@ -400,6 +430,9 @@ pub fn local(t: i64) -> Data {
     }
     Data { ano: l.wYear, mes: l.wMonth, dia: l.wDay, hora: l.wHour, min: l.wMinute, semana: l.wDayOfWeek }
 }
+/// Pedaços de meses já vistos, para `Relogio::chave`.
+#[derive(Default)]
+pub struct Meses(Vec<(std::ops::Range<i64>, u32)>);
 /// O instante em que começou, no fuso do PC, o dia `dias` antes do dia de `t`.
 pub fn inicio_do_dia(t: i64, dias: i64) -> i64 {
     let d = local(t - dias * DIA);
@@ -449,6 +482,24 @@ impl Relogio {
         }
         tf!("{mes} {dia}, {ano}", dia = d.dia, mes = t!(CURTOS[(d.mes as usize).clamp(1, 12) - 1]), ano = d.ano)
     }
+    /// O número de `grupo`, sem o nome. O mês é procurado antes entre os já vistos: perguntar ao Windows o dia de cada item é lento.
+    pub fn chave(&self, t: i64, m: &mut Meses) -> u32 {
+        if t >= self.passada {
+            return self.grupo(t).0;
+        }
+        if let Some(x) = m.0.iter().rev().find(|x| x.0.contains(&t)) {
+            return x.1;
+        }
+        let d = local(t);
+        let k = self.grupo(t).0;
+        // Dois dias de folga em cada ponta: a hora de verão nunca põe um item no mês errado.
+        let dia = t - (d.dia as i64 - 1) * DIA;
+        let faixa = dia + 2 * DIA..dia + 26 * DIA;
+        if faixa.contains(&t) {
+            m.0.push((faixa, k));
+        }
+        k
+    }
     /// Em que grupo a data cai: um número que cresce do mais novo para o mais antigo, e o nome dele.
     pub fn grupo(&self, t: i64) -> (u32, String) {
         if t >= self.hoje {
@@ -471,6 +522,15 @@ impl Relogio {
 #[cfg(test)]
 mod testes {
     use super::*;
+    #[test]
+    fn o_numero_do_grupo_e_o_mesmo_sem_o_nome() {
+        let r = Relogio::novo();
+        let mut m = Meses::default();
+        for i in 0..6000 {
+            let t = r.agora - i * (DIA / 5 + 7_654_321);
+            assert_eq!(r.chave(t, &mut m), r.grupo(t).0, "{i}");
+        }
+    }
     #[test]
     fn tipos_e_nomes() {
         assert_eq!(Tipo::de_nome("FOTO.JPG"), Tipo::Imagem);

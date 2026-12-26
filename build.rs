@@ -17,6 +17,18 @@ const PROGRAMAS: [(&str, &str); 11] = [
     ("winshell-sensores", "winshell Sensor Helper"),
 ];
 
+/// Bibliotecas do Windows que só um canto de cada programa usa: são abertas na hora do uso, não junto com a janela. Além de abrir mais
+/// rápido, o programa abre onde elas não existem: Windows N, sem os recursos de mídia, e Windows Server.
+/// `dxva2`, do brilho dos monitores, fica de fora: aberta depois da placa de vídeo, o driver gasta até 40 MB a mais.
+const TARDIAS: [(&str, &[&str]); 6] = [
+    ("winshell", &["version"]),
+    ("winshell-copias", &["cabinet", "crypt32", "version"]),
+    ("winshell-arquivos", &["mfplay"]),
+    ("winshell-imagens", &["shlwapi"]),
+    ("winshell-ajustes", &["crypt32", "iphlpapi", "pdh", "powrprof", "secur32", "shlwapi", "version", "wevtapi", "wintrust", "wlanapi", "wscapi", "wtsapi32"]),
+    ("winshell-tarefas", &["crypt32", "iphlpapi", "pdh", "version", "wintrust"]),
+];
+
 fn alinhar(v: &mut Vec<u8>) { while v.len() % 4 != 0 { v.push(0); } }
 fn largo(t: &str) -> Vec<u8> { t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect() }
 
@@ -43,6 +55,16 @@ fn main() {
     println!("cargo:rerun-if-changed=winshell.manifest"); println!("cargo:rerun-if-changed=recursos"); println!("cargo:rerun-if-changed=build.rs");
     let raiz = env::var("CARGO_MANIFEST_DIR").unwrap(); let raiz = Path::new(&raiz); let saida = env::var("OUT_DIR").unwrap();
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED"); println!("cargo:rustc-link-arg-bins=/MANIFESTUAC:NO"); /* Sem a hora dentro do arquivo: o que não mudou sai igual, e a instalação não precisa fechá-lo. */ println!("cargo:rustc-link-arg-bins=/Brepro"); println!("cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}", raiz.join("winshell.manifest").display());
+    // As do desenho abrem junto com a placa de vídeo, em outra linha de execução: veja `gpu::adiantar`.
+    for programa in ["winshell", "winshell-copias", "winshell-arquivos", "winshell-ajustes", "winshell-imagens", "winshell-tarefas"] {
+        for d in ["d2d1", "d3d11", "dwrite", "uiautomationcore"] { println!("cargo:rustc-link-arg-bin={programa}=/DELAYLOAD:{d}.dll"); }
+    }
+    for (programa, dlls) in TARDIAS {
+        println!("cargo:rustc-link-arg-bin={programa}=delayimp.lib");
+        // Os testes não usam todas: o aviso de que uma sobrou não interessa.
+        println!("cargo:rustc-link-arg-bin={programa}=/IGNORE:4199");
+        for d in dlls { println!("cargo:rustc-link-arg-bin={programa}=/DELAYLOAD:{d}.dll"); }
+    }
     for (programa, descricao) in PROGRAMAS {
         // O formato começa com um recurso vazio, que é a assinatura do arquivo.
         let mut v = vec![0, 0, 0, 0, 32, 0, 0, 0, 0xFF, 0xFF, 0, 0, 0xFF, 0xFF, 0, 0]; v.extend([0; 16]);

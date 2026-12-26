@@ -525,6 +525,7 @@ fn main() -> windows::core::Result<()> {
             unica::Vez::DeOutra => return Ok(()),
         }
     };
+    winshell::ui::adiantar();
     rodar(
         Opcoes {
             classe: unica::CLASSE,

@@ -8,7 +8,7 @@ use std::{
 };
 use windows::{
     core::*,
-    Win32::{Media::MediaFoundation::*, System::Com::*},
+    Win32::{Foundation::E_NOTIMPL, Media::MediaFoundation::*, System::Com::*},
 };
 use windows_core::implement;
 
@@ -72,7 +72,11 @@ impl Tocador {
                         e = Estado { qual: Some(c.clone()), ..Default::default() };
                         let ouvido: IMFPMediaPlayerCallback = Ouvido(volta.clone()).into();
                         let mut novo = None;
-                        let r = MFPCreateMediaPlayer(PCWSTR::null(), false, MFP_OPTION_FREE_THREADED_CALLBACK, &ouvido, None, Some(&mut novo));
+                        let r = if winshell::sistema::tem(w!("mfplay.dll")) {
+                            MFPCreateMediaPlayer(PCWSTR::null(), false, MFP_OPTION_FREE_THREADED_CALLBACK, &ouvido, None, Some(&mut novo))
+                        } else {
+                            Err(Error::new(E_NOTIMPL, t!("This Windows came without its media features")))
+                        };
                         let r = r.and_then(|_| {
                             let n = novo.ok_or_else(Error::empty)?;
                             let mut i = None;

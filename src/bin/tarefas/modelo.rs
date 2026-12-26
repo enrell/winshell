@@ -4,8 +4,10 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
 };
 use winshell::processos::Id;
+pub use winshell::procura::simples;
 use winshell::{
     processos::{servicos::*, *},
+    procura::contem,
     ui::*,
 };
 
@@ -245,8 +247,8 @@ fn comparar(a: &Linha, b: &Linha, o: Ordem) -> Ordering {
 }
 fn combina(l: &Linha, f: &str) -> bool {
     f.is_empty()
-        || [&l.nome, &l.nota, &l.arquivo, &l.caminho].iter().any(|t| simples(t).contains(f))
-        || l.servicos.iter().any(|s| simples(s).contains(f))
+        || [&l.nome, &l.nota, &l.arquivo, &l.caminho].iter().any(|t| contem(t, f))
+        || l.servicos.iter().any(|s| contem(s, f))
         || l.ids.iter().any(|i| i.pid.to_string() == f)
 }
 
@@ -350,26 +352,10 @@ pub fn manter_ordem(novas: Vec<Linha>, antes: &[Linha]) -> Vec<Linha> {
     v.sort_by_key(|x| x.0);
     v.into_iter().map(|x| x.1).collect()
 }
-/// Minúsculas e sem acento, para procurar e para a ordem.
-pub fn simples(t: &str) -> String {
-    t.chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'í' | 'ì' | 'î' | 'ï' => 'i',
-            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
-            'ú' | 'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            'ñ' => 'n',
-            c => c,
-        })
-        .collect()
-}
 pub fn servicos_a_mostrar<'a>(l: &'a [Servico], filtro: &str) -> Vec<&'a Servico> {
     let mut v: Vec<&Servico> = l
         .iter()
-        .filter(|s| filtro.is_empty() || simples(&s.nome).contains(filtro) || simples(&s.titulo).contains(filtro) || s.pid.to_string() == filtro)
+        .filter(|s| filtro.is_empty() || contem(&s.nome, filtro) || contem(&s.titulo, filtro) || s.pid.to_string() == filtro)
         .collect();
     v.sort_by_cached_key(|s| (s.situacao == Situacao::Parado, simples(&s.titulo)));
     v

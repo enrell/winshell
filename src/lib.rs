@@ -18,6 +18,7 @@ pub mod pacote;
 pub mod padroes;
 pub mod plugins;
 pub mod processos;
+pub mod procura;
 pub mod programas;
 pub mod tempo;
 pub mod texto;

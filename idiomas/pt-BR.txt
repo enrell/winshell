@@ -6168,3 +6168,6 @@ Sem janela daquele lado, vai para a próxima área
 
 Workspace {}
 Área {}
+
+This Windows came without its media features
+Este Windows veio sem os recursos de mídia

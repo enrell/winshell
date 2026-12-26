@@ -1,5 +1,6 @@
 //! A lista de itens de um lugar: ordem, grupos e seleção. Só lógica, sem tela e sem disco.
 use super::itens::*;
+pub use winshell::procura::{comeca, contem, simples};
 use std::{
     cell::Cell,
     cmp::Ordering,
@@ -120,21 +121,12 @@ pub struct Conta {
 }
 
 /// Minúsculas e sem acentos: "Ação" vira "acao", para achar sem precisar digitar igual.
-pub fn simples(s: &str) -> String {
-    s.chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'í' | 'ì' | 'î' | 'ï' => 'i',
-            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
-            'ú' | 'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            'ñ' => 'n',
-            c => c,
-        })
-        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
-        .collect()
+/// Os dezesseis primeiros bytes da chave, na mesma ordem dela.
+fn comeco(c: &[u8]) -> u128 {
+    let mut b = [0u8; 16];
+    let n = c.len().min(16);
+    b[..n].copy_from_slice(&c[..n]);
+    u128::from_be_bytes(b)
 }
 /// A data que conta para "quando chegou aqui".
 fn chegou(i: &Item) -> i64 {
@@ -297,7 +289,7 @@ impl Lista {
                 self.escondidos += 1;
                 continue;
             }
-            if !m.filtro.is_empty() && !simples(&x.nome).contains(&m.filtro) {
+            if !m.filtro.is_empty() && !contem(&x.nome, &m.filtro) {
                 continue;
             }
             v.push(i as u32);
@@ -405,17 +397,35 @@ impl Lista {
                 true => (k.saturating_mul(2).saturating_add(em_grade(i) as u32), t),
             }
         };
+        // Só pela data: o número do grupo sai sem escrever o nome dele.
+        let simples = (!misto && topo == Topo::Pequeno && m.agrupar.unwrap_or(Agrupar::Data) == Agrupar::Data).then_some(data);
         let topo = if misto && topo == Topo::Nada { Topo::Medio } else { topo };
         let por_data = m.agrupar == Some(Agrupar::Data) || (m.agrupar.is_none() && m.forma == Forma::Datas);
         let album = m.forma == Forma::Album;
         let inicio = m.forma == Forma::Inicio;
         // Pastas primeiro, menos quando o assunto é a data: ali a mais nova vem antes, seja o que for.
-        let pastas = |a: &Item, b: &Item| if por_data || inicio { Ordering::Equal } else { b.pasta.cmp(&a.pasta) };
+        let pastas = !por_data && !inicio;
+        // O que decide a ordem vai junto com o número: quase toda comparação se resolve sem ir buscar o item na memória.
+        let ordenar = |v: Vec<u32>| -> Vec<u32> {
+            let decide = |i: &Item| match m.ordem {
+                Ordem::Nome => comeco(&i.chave),
+                Ordem::Data => (data(i) as u64 ^ 1 << 63) as u128,
+                Ordem::Tipo => i.tipo as u128,
+                Ordem::Tamanho | Ordem::Origem => 0,
+            };
+            let mut k: Vec<(bool, u128, u32)> = v.iter().map(|i| (pastas && !it(i).pasta, decide(it(i)), *i)).collect();
+            k.sort_unstable_by(|a, b| {
+                a.0.cmp(&b.0).then_with(|| vira(a.1.cmp(&b.1))).then_with(|| comum(&itens[a.2 as usize], &itens[b.2 as usize])).then_with(|| a.2.cmp(&b.2))
+            });
+            k.into_iter().map(|k| k.2).collect()
+        };
+        // O grupo de cada item, quando ele é só um número.
+        let mut k: Vec<u32> = vec![];
         // Fixadas, recentes e discos já chegam na ordem certa.
         if inicio || m.forma == Forma::Discos {
             v.sort_by_key(|i| dentro(it(i)).0);
         } else if topo == Topo::Nada {
-            v.sort_by(|a, b| pastas(it(a), it(b)).then_with(|| comum(it(a), it(b))));
+            v = ordenar(v);
         } else if album {
             v.sort_by_cached_key(|i| {
                 let x = it(i);
@@ -431,7 +441,13 @@ impl Lista {
                 });
             }
         } else {
-            let k: Vec<u32> = itens.iter().map(|i| dentro(i).0).collect();
+            k = match simples {
+                Some(quando) => {
+                    let mut meses = Meses::default();
+                    itens.iter().map(|i| r.chave(quando(i), &mut meses)).collect()
+                }
+                None => itens.iter().map(|i| dentro(i).0).collect(),
+            };
             // Da data mais antiga para a mais nova, os grupos também viram.
             let contra = por_data && m.ordem == Ordem::Data && !m.desc;
             let grupo = |a: &u32, b: &u32| {
@@ -442,11 +458,15 @@ impl Lista {
                     c
                 }
             };
-            v.sort_by(|a, b| grupo(a, b).then_with(|| pastas(it(a), it(b))).then_with(|| comum(it(a), it(b))));
+            // Um monte por grupo, cada um na sua ordem.
+            v.sort_by(grupo);
+            v = v.chunk_by(|a, b| k[*a as usize] == k[*b as usize]).flat_map(|x| ordenar(x.to_vec())).collect();
         }
         // Os itens já estão juntos por grupo: basta ver onde a chave muda.
         let mut g: Vec<Grupo> = vec![];
         let mut atual: Option<(u32, String)> = None;
+        // Escrever o nome do mês de cada um dos milhares de itens custava mais do que ordenar.
+        let mesmo = |a: u32, b: u32| k.get(a as usize).is_some_and(|x| k.get(b as usize) == Some(x));
         if topo == Topo::Nada {
             if !v.is_empty() {
                 g.push(Grupo { titulo: String::new(), nota: String::new(), ini: 0, n: v.len(), celula, topo });
@@ -454,6 +474,12 @@ impl Lista {
         } else {
             for (p, i) in v.iter().enumerate() {
                 let x = it(i);
+                if p > 0 && mesmo(v[p - 1], *i) {
+                    if let Some(u) = g.last_mut() {
+                        u.n += 1;
+                    }
+                    continue;
+                }
                 let c = dentro(x);
                 if atual.as_ref() == Some(&c) {
                     if let Some(u) = g.last_mut() {
@@ -668,7 +694,7 @@ impl Lista {
         };
         let (busca, pula) = if igual { (s.chars().take(1).collect::<String>(), 1) } else { (s.clone(), (s.chars().count() == 1) as usize) };
         let de = self.pos_cursor().map_or(0, |p| p + pula);
-        (0..n).map(|k| (de + k) % n).find(|p| self.em(*p).is_some_and(|i| simples(i.visivel(extensoes)).starts_with(&busca)))
+        (0..n).map(|k| (de + k) % n).find(|p| self.em(*p).is_some_and(|i| comeca(i.visivel(extensoes), &busca)))
     }
 }
 fn herdar(n: &mut Item, a: &Item) {

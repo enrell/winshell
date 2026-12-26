@@ -31,6 +31,7 @@ pub use aparencia::{Aparencia, Tema};
 pub use base::*;
 pub use campo::{Campo, OpcoesCampo, RespostaCampo};
 pub use desenho::{Ajuste, Desenho, Estilo};
+pub use gpu::adiantar;
 pub use icones as ic;
 pub use imagem::{Imagem, Pixels};
 pub use janela::{abrir, argumentos, laco, rodar, App, Avisador, Opcoes, Punho, Tipo};

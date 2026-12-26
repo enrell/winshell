@@ -9,6 +9,7 @@ use windows::{
     core::*,
     Win32::System::{Com::*, Search::*},
 };
+use winshell::procura::comeca;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Achado {
@@ -47,21 +48,30 @@ fn comando(q: &str) -> Option<String> {
     if p.is_empty() {
         return None;
     }
-    Some(format!("SELECT TOP {TENTA} System.ItemPathDisplay, System.DateModified FROM SystemIndex WHERE SCOPE='file:' AND CONTAINS(System.FileName, '{}') ORDER BY System.DateModified DESC", p.join(" AND ")))
+    Some(format!("SELECT TOP {TENTA} System.ItemPathDisplay, System.DateModified FROM SystemIndex WHERE CONTAINS(System.FileName, '{}') ORDER BY System.DateModified DESC", p.join(" AND ")))
+}
+/// O índice também guarda mensagens e páginas, que não têm caminho no disco nem na rede.
+fn arquivo(c: &str) -> bool {
+    c.as_bytes().get(1..3) == Some(b":\\") || c.starts_with(r"\\")
 }
 /// Atalhos do menu e arquivos internos de programas só atrapalham: os aplicativos já aparecem por conta própria.
 fn interessa(c: &str) -> bool {
     let c = c.to_lowercase();
-    !c.ends_with(".lnk") && ["\\appdata\\", "\\programdata\\", "\\$recycle.bin\\", "\\node_modules\\", "\\.git\\"].iter().all(|x| !c.contains(x))
+    arquivo(&c) && !c.ends_with(".lnk") && ["\\appdata\\", "\\programdata\\", "\\$recycle.bin\\", "\\node_modules\\", "\\.git\\"].iter().all(|x| !c.contains(x))
 }
 
 /// Precisa de COM iniciado. Se o índice estiver desligado, a lista vem vazia.
 pub fn buscar(q: &str, max: usize) -> Vec<Achado> {
     let Some(sql) = comando(q) else { return vec![] };
     let q = simples(q.trim());
-    let mut l: Vec<(String, u64)> = perguntar(&sql).unwrap_or_default().into_iter().filter(|c| interessa(&c.0)).collect();
+    let mut l = perguntar(&sql).unwrap_or_default();
+    // Pedir só arquivos dobra o tempo da resposta: só vale a pena quando as mensagens tomaram o lugar deles.
+    if l.len() >= TENTA && l.iter().filter(|c| arquivo(&c.0)).count() < TENTA / 2 {
+        l = perguntar(&sql.replace("WHERE ", "WHERE SCOPE='file:' AND ")).unwrap_or_default();
+    }
+    l.retain(|c| interessa(&c.0));
     // Primeiro os que começam como o que foi digitado; dentro de cada grupo, os mexidos há menos tempo.
-    l.sort_by_key(|(c, m)| (!simples(c.rsplit('\\').next().unwrap_or(c)).starts_with(&q), std::cmp::Reverse(*m)));
+    l.sort_by_key(|(c, m)| (!comeca(c.rsplit('\\').next().unwrap_or(c), &q), std::cmp::Reverse(*m)));
     l.into_iter()
         .filter_map(|(c, m)| {
             let d = std::fs::metadata(&c).ok()?;
@@ -137,7 +147,7 @@ mod testes {
     #[test]
     fn filtra_o_que_atrapalha() {
         assert!(interessa(r"C:\Users\x\Documents\nota.txt"));
-        for c in [r"C:\Users\x\AppData\Local\a.txt", r"C:\ProgramData\a.txt", r"D:\x\Word.lnk"] {
+        for c in [r"C:\Users\x\AppData\Local\a.txt", r"C:\ProgramData\a.txt", r"D:\x\Word.lnk", "/pessoa/Inbox/oi", "https://exemplo.com"] {
             assert!(!interessa(c));
         }
     }

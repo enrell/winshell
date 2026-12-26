@@ -25,12 +25,33 @@ pub fn sha256(d: &[u8]) -> [u8; 32] {
     assert!(r.is_ok(), "o SHA-256 do Windows falhou");
     o
 }
+/// Dezesseis bytes por volta: cada tabela já traz o efeito do byte com os zeros que viriam depois dele.
 pub fn crc32(d: &[u8]) -> u32 {
-    static T: OnceLock<[u32; 256]> = OnceLock::new();
+    static T: OnceLock<Box<[[u32; 256]; 16]>> = OnceLock::new();
     let t = T.get_or_init(|| {
-        std::array::from_fn(|i| (0..8).fold(i as u32, |c, _| if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 }))
+        let mut t = Box::new([[0u32; 256]; 16]);
+        for i in 0..256 {
+            t[0][i] = (0..8).fold(i as u32, |c, _| if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 });
+        }
+        for k in 1..16 {
+            for i in 0..256 {
+                let c = t[k - 1][i];
+                t[k][i] = t[0][(c & 255) as usize] ^ (c >> 8);
+            }
+        }
+        t
     });
-    !d.iter().fold(!0u32, |c, b| t[((c ^ *b as u32) & 255) as usize] ^ (c >> 8))
+    let (blocos, resto) = d.as_chunks::<16>();
+    let mut c = !0u32;
+    for b in blocos {
+        let p = c.to_le_bytes();
+        c = 0;
+        for k in 0..16 {
+            let x = if k < 4 { b[k] ^ p[k] } else { b[k] };
+            c ^= t[15 - k][x as usize];
+        }
+    }
+    !resto.iter().fold(c, |c, b| t[0][((c ^ *b as u32) & 255) as usize] ^ (c >> 8))
 }
 
 /// A chave do histórico.
@@ -68,6 +89,10 @@ impl Chave {
         let mut k = [0; 32];
         aleatorio(&mut k);
         Self::de(k)
+    }
+    /// A mesma chave para outra linha de execução: cada uma usa a sua, sem esperar pelas outras.
+    pub fn gemea(&self) -> Self {
+        Self::de(self.crua)
     }
     pub fn de(crua: [u8; 32]) -> Self {
         let mut h = BCRYPT_KEY_HANDLE::default();
@@ -193,6 +218,12 @@ mod testes {
     #[test]
     fn somas_conhecidas() {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        // Em todo tamanho, o mesmo que um byte de cada vez.
+        let d: Vec<u8> = (0..100u32).map(|i| (i * 37 + 11) as u8).collect();
+        for n in 0..d.len() {
+            let devagar = !d[..n].iter().fold(!0u32, |c, b| (0..8).fold(c ^ *b as u32, |c, _| if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 }));
+            assert_eq!(crc32(&d[..n]), devagar, "{n}");
+        }
         assert_eq!(sha256(b"abc")[..4], [0xba, 0x78, 0x16, 0xbf]);
     }
     /// Caso 14 de McGrew e Viega: confirma que é mesmo AES-256-GCM.

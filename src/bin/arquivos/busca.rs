@@ -1,9 +1,10 @@
 //! Busca na pasta e em tudo dentro dela, sem travar: os resultados chegam aos poucos e param quando você muda o texto.
 //! Primeiro os nomes; depois, se o Windows tiver a pasta no índice, também o que está escrito dentro dos arquivos.
-use super::{enderecos::*, fundo::*, itens::*, lista::simples, listar};
+use super::{enderecos::*, fundo::*, itens::*, listar};
 use std::{
     collections::{HashSet, VecDeque},
     path::{Path, PathBuf},
+    sync::{Condvar, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use windows::{
@@ -14,6 +15,7 @@ use windows::{
         UI::Shell::*,
     },
 };
+use winshell::procura::{contem, simples, termina};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Quando {
@@ -98,8 +100,7 @@ impl Procura {
         p
     }
     pub fn acha(&self, nome: &str) -> bool {
-        let n = simples(nome);
-        self.fim.as_ref().is_none_or(|f| n.ends_with(f.as_str())) && self.palavras.iter().all(|p| n.contains(p.as_str()))
+        self.fim.as_ref().is_none_or(|f| termina(nome, f)) && self.palavras.iter().all(|p| contem(nome, p))
     }
 }
 /// No máximo tantos resultados: mais que isso pede uma busca melhor, não uma lista maior.
@@ -107,40 +108,35 @@ pub const TETO: usize = 5000;
 
 pub fn buscar(texto: String, raizes: Vec<PathBuf>, filtros: Filtros, ocultos: bool, carga: u32, canal: Canal, parar: Parar) {
     trabalhar("busca", move || {
-        // Espera você terminar de digitar.
-        std::thread::sleep(Duration::from_millis(140));
+        // Quem digita rápido deixa buscas para trás: esta espera evita começar todas.
+        std::thread::sleep(ESPERA);
         if parar.parou() {
             return;
         }
-        let r = Relogio::novo();
-        let mut b = Busca {
+        let b = Busca {
             p: Procura::nova(&texto),
             f: filtros,
-            r,
+            r: Relogio::novo(),
             ocultos,
             carga,
             canal: &canal,
             parar: &parar,
-            lote: vec![],
-            desde: Instant::now(),
-            total: 0,
-            vistos: HashSet::new(),
+            saida: Mutex::new(Saida { lote: vec![], desde: Instant::now(), espera: 25, total: 0, vistos: HashSet::new() }),
         };
-        for d in &raizes {
-            b.andar(d);
-        }
-        b.mandar();
+        b.andar(&raizes);
+        b.mandar(&mut b.abrir());
         if texto.trim().chars().count() >= 3 {
             for d in &raizes {
                 b.conteudo(d, &texto);
             }
         }
-        b.mandar();
+        b.mandar(&mut b.abrir());
         if !parar.parou() {
             canal.mandar(Novidade::Fim(carga, None));
         }
     });
 }
+pub const ESPERA: Duration = Duration::from_millis(60);
 struct Busca<'a> {
     p: Procura,
     f: Filtros,
@@ -149,61 +145,116 @@ struct Busca<'a> {
     carga: u32,
     canal: &'a Canal,
     parar: &'a Parar,
+    saida: Mutex<Saida>,
+}
+/// O que já foi achado, dividido por quem procura.
+struct Saida {
     lote: Vec<Item>,
     desde: Instant,
+    /// O primeiro lote sai logo; os outros, mais espaçados.
+    espera: u64,
     total: usize,
     vistos: HashSet<String>,
 }
+/// As pastas que faltam. Acaba quando a fila está vazia e ninguém está lendo uma que ainda pode ter subpastas.
+#[derive(Default)]
+struct Fila {
+    pastas: VecDeque<PathBuf>,
+    lendo: usize,
+}
 impl Busca<'_> {
-    fn mandar(&mut self) {
-        self.desde = Instant::now();
-        if !self.lote.is_empty() && !self.parar.parou() {
-            self.canal.mandar(Novidade::Itens(self.carga, std::mem::take(&mut self.lote)));
+    fn abrir(&self) -> MutexGuard<'_, Saida> {
+        self.saida.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn mandar(&self, s: &mut Saida) {
+        (s.desde, s.espera) = (Instant::now(), 120);
+        if !s.lote.is_empty() && !self.parar.parou() {
+            self.canal.mandar(Novidade::Itens(self.carga, std::mem::take(&mut s.lote)));
         }
     }
-    fn achou(&mut self, mut i: Item, pasta: &Path) {
+    fn achou(&self, s: &mut Saida, mut i: Item, pasta: &Path) {
         let c = pasta.join(&i.nome).to_string_lossy().into_owned();
-        if !self.vistos.insert(c.to_lowercase()) {
+        if !s.vistos.insert(c.to_lowercase()) {
             return;
         }
         i.caminho = Some(c.into());
         i.extra = Some(Box::new(Extra { de: pasta.to_string_lossy().into_owned(), conteudo: i.ex().conteudo, ..Default::default() }));
-        self.total += 1;
-        self.lote.push(i);
+        s.total += 1;
+        s.lote.push(i);
     }
-    /// Por camadas: o que está perto aparece primeiro.
-    fn andar(&mut self, raiz: &Path) {
-        let mut fila = VecDeque::from([raiz.to_path_buf()]);
-        while let Some(d) = fila.pop_front() {
-            if self.parar.parou() || self.total >= TETO {
-                return;
+    /// Por camadas, em vários núcleos: o que está perto aparece primeiro.
+    fn andar(&self, raizes: &[PathBuf]) {
+        let fila = Mutex::new(Fila { pastas: raizes.iter().cloned().collect(), lendo: 0 });
+        let chegou = Condvar::new();
+        std::thread::scope(|s| {
+            for _ in 1..listar::maos() {
+                s.spawn(|| self.ler(&fila, &chegou));
             }
-            let mut achados = vec![];
-            let _ = listar::pasta(&d, self.parar, &mut |i| {
-                if !self.ocultos && i.oculto() {
-                    return true;
+            self.ler(&fila, &chegou);
+        });
+    }
+    fn ler(&self, fila: &Mutex<Fila>, chegou: &Condvar) {
+        let abrir = || fila.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut espaco, mut nome) = (listar::espaco(), String::new());
+        loop {
+            let d = {
+                let mut f = abrir();
+                loop {
+                    if let Some(d) = f.pastas.pop_front() {
+                        f.lendo += 1;
+                        break d;
+                    }
+                    if f.lendo == 0 {
+                        return;
+                    }
+                    f = chegou.wait(f).unwrap_or_else(|e| e.into_inner());
                 }
-                // Pontes para outras pastas dariam voltas sem fim.
-                if i.pasta && i.atrib & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 {
-                    fila.push_back(d.join(&i.nome));
+            };
+            let (mut achados, mut dentro) = (vec![], vec![]);
+            let _ = listar::cru(&d, &mut espaco, &mut |c| {
+                if self.ocultos || c.atrib & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0) == 0 {
+                    nome.clear();
+                    nome.extend(char::decode_utf16(c.nome.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)));
+                    // Pontes para outras pastas dariam voltas sem fim.
+                    if c.pasta() && c.atrib & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 {
+                        dentro.push(d.join(&nome));
+                    }
+                    // Só o que combina vira item de lista.
+                    if self.p.acha(&nome) {
+                        let mut i = c.item(nome.clone());
+                        if self.f.aceita(&i, &self.r) {
+                            i.chave = chave_natural(&i.nome);
+                            achados.push(i);
+                        }
+                    }
                 }
-                if self.p.acha(&i.nome) && self.f.aceita(&i, &self.r) {
-                    achados.push(i);
-                }
-                true
+                !self.parar.parou()
             });
-            for i in achados {
-                self.achou(i, &d);
+            let cheia = {
+                let mut s = self.abrir();
+                for i in achados {
+                    self.achou(&mut s, i, &d);
+                }
+                if s.desde.elapsed().as_millis() as u64 > s.espera && !s.lote.is_empty() {
+                    self.mandar(&mut s);
+                }
+                s.total >= TETO
+            };
+            let mut f = abrir();
+            f.lendo -= 1;
+            if cheia || self.parar.parou() {
+                f.pastas.clear();
+            } else {
+                f.pastas.extend(dentro);
             }
-            if self.desde.elapsed() > Duration::from_millis(120) {
-                self.mandar();
-            }
+            drop(f);
+            chegou.notify_all();
         }
     }
-    fn conteudo(&mut self, raiz: &Path, texto: &str) {
+    fn conteudo(&self, raiz: &Path, texto: &str) {
         let Some(v) = no_indice(raiz, texto, self.parar) else { return };
         for p in v {
-            if self.parar.parou() || self.total >= TETO {
+            if self.parar.parou() || self.abrir().total >= TETO {
                 return;
             }
             let (Some(pasta), Some(mut i)) = (p.parent().map(Path::to_path_buf), listar::um(&p)) else { continue };
@@ -211,7 +262,7 @@ impl Busca<'_> {
                 continue;
             }
             i.extra = Some(Box::new(Extra { conteudo: true, ..Default::default() }));
-            self.achou(i, &pasta);
+            self.achou(&mut self.abrir(), i, &pasta);
         }
     }
 }

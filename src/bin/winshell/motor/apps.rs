@@ -47,32 +47,7 @@ fn entrada(nome: String, id: &str, alvo: &str) -> Entrada {
 }
 
 // Busca ------------------------------------------------------------------------------------------------------------------
-/// `q` já sem acento e em minúsculas.
-pub fn pontos(nome: &str, q: &str) -> u32 {
-    let n = simples(nome);
-    if n == q {
-        return 100;
-    }
-    if n.starts_with(q) {
-        return 80;
-    }
-    let palavras: Vec<&str> = n.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()).collect();
-    if palavras.iter().any(|p| p.starts_with(q)) {
-        return 60;
-    }
-    let iniciais: String = palavras.iter().filter_map(|p| p.chars().next()).collect();
-    if q.len() > 1 && iniciais.starts_with(q) {
-        return 50;
-    }
-    if n.contains(q) {
-        return 40;
-    }
-    if q.split_whitespace().all(|t| n.contains(t)) {
-        20
-    } else {
-        0
-    }
-}
+pub use winshell::procura::pontos;
 /// Sem acento e sem maiúsculas. Entre nomes que combinam igual, vence o que você mais abre.
 pub fn buscar<'a>(l: &'a [Entrada], q: &str, usos: &HashMap<String, u32>) -> Vec<(u32, &'a Entrada)> {
     let q = simples(q.trim());
@@ -214,6 +189,23 @@ pub fn de_texto(s: &str) -> Vec<Entrada> {
         })
         .collect()
 }
+/// A lista de aplicativos da última vez, em `%LOCALAPPDATA%\winshell`. Só nomes e endereços de programas, e só neste PC.
+fn lista_guardada() -> Option<std::path::PathBuf> {
+    let n = if cfg!(debug_assertions) { "aplicativos-teste.txt" } else { "aplicativos.txt" };
+    Some(std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("winshell").join(n))
+}
+pub fn guardados() -> Vec<Entrada> {
+    lista_guardada().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| de_texto(&t)).unwrap_or_default()
+}
+pub fn guardar(l: &[Entrada]) {
+    let Some(p) = lista_guardada() else { return };
+    let _ = p.parent().map(std::fs::create_dir_all);
+    // Grava ao lado e troca: uma queda no meio não deixa metade da lista.
+    let novo = p.with_extension("novo");
+    if std::fs::write(&novo, para_texto(l)).and_then(|_| std::fs::rename(&novo, &p)).is_err() {
+        let _ = std::fs::remove_file(&novo);
+    }
+}
 pub fn usos_para_texto(m: &HashMap<String, u32>) -> String {
     let mut v: Vec<_> = m.iter().collect();
     v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
@@ -289,5 +281,7 @@ mod medidas {
             ["p", "pr", "pro", "proj", "proje"].iter().map(|q| buscar(&l, q, &usos).len()).sum::<usize>()
         });
         cronometrar("Launcher: read the installed apps", instalados);
+        let t = para_texto(&l);
+        cronometrar("Launcher: show the apps saved from last time", || de_texto(&t).len());
     }
 }
