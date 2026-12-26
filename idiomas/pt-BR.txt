@@ -1,0 +1,6084 @@
+// winshell: Português (Brasil). Uma linha em inglês, a tradução na linha seguinte. {nome} e {} são trocados por valores; na tradução, {0} e {1}
+// escolhem a ordem. O que vem depois de | no inglês só diz o contexto e não aparece. \n é nova linha, \t tabulação.
+
+  Any program in your account can change this file
+  Qualquer programa da sua conta pode alterar este arquivo
+
+  Couldn't read the signature
+  Não consegui ler a assinatura
+
+  Couldn't read who can change this file
+  Não consegui ler quem pode alterar este arquivo
+
+  Invalid signature ({c})
+  Assinatura inválida ({c})
+
+  It's on another computer; it wasn't opened
+  Fica em outro computador; não foi aberto
+
+  Not found
+  Não encontrado
+
+  Not signed
+  Sem assinatura
+
+  Only an administrator can change this file
+  Só um administrador pode alterar este arquivo
+
+  Only an administrator can see this file
+  Só um administrador pode ver este arquivo
+
+  Signed by {nome}
+  Assinado por {nome}
+
+ (read-only)
+ (somente leitura)
+
+ and {} more
+ e mais {}
+
+ Changes you haven't saved yet aren't included.
+ As mudanças que ainda não foram salvas não entram.
+
+ in {}
+ em {}
+
+ It won't restart on its own from {a}:00 to {b}:00.
+ Não reinicia sozinho das {a} h às {b} h.
+
+ Metered connection: Windows holds back large downloads.
+ Conexão limitada: o Windows segura downloads grandes.
+
+ {} couldn't be read.
+ {} não deixaram ler.
+
+ · Battery {b}%{}
+ · Bateria {b}%{}
+
+ · hard drive
+ · HD
+
+ · installed on {}
+ · instalado em {}
+
+ · removable
+ · removível
+
+ · set by hand
+ · acertada à mão
+
+ · set by the internet
+ · acertada pela internet
+
+ · Sound off
+ · Som desligado
+
+ · Volume {}
+ · Volume {}
+
+# Sample winshell plugin. Copy this file to make your own.\r\n# The command writes one line: the text shown on the bar.\r\n# Waybar JSON works too: {\"text\": \"...\", \"tooltip\": \"...\", \"class\": \"good|warning|critical\"}\r\nname = Free space on C\r\ncommand = powershell -NoProfile -Command \"'{0:0} GB free' -f ((Get-PSDrive C).Free / 1GB)\"\r\n# How many seconds between runs. \"always\" keeps the command open and shows every line it writes.\r\ninterval = 300\r\n# What each click does (optional): click, right_click, middle_click, scroll_up, scroll_down\r\nclick = explorer C:\\\r\n
+# Plugin de exemplo do winshell. Copie este arquivo para criar os seus.\r\n# O comando escreve uma linha: o texto que aparece na barra.\r\n# Também aceita o JSON da waybar: {\"text\": \"...\", \"tooltip\": \"...\", \"class\": \"good|warning|critical\"}\r\nnome = Espaço livre no C\r\ncomando = powershell -NoProfile -Command \"'{0:0} GB livres' -f ((Get-PSDrive C).Free / 1GB)\"\r\n# De quantos em quantos segundos rodar. \"sempre\" deixa o comando aberto e mostra cada linha que ele escreve.\r\nintervalo = 300\r\n# O que cada clique faz (opcional): clique, clique_direito, clique_meio, roda_cima, roda_baixo\r\nclique = explorer C:\\\r\n
+
+&Copy
+&Copiar
+
+&Copy\tCtrl+C
+&Copiar\tCtrl+C
+
+&Edit
+&Editar
+
+&File
+&Arquivo
+
+&Find...\tCtrl+F
+&Localizar...\tCtrl+F
+
+&Font...
+&Fonte...
+
+&Go to...\tCtrl+G
+&Ir para...\tCtrl+G
+
+&New\tCtrl+N
+&Novo\tCtrl+N
+
+&Normal zoom\tCtrl+0
+&Zoom normal\tCtrl+0
+
+&Open...\tCtrl+O
+&Abrir...\tCtrl+O
+
+&Paste
+C&olar
+
+&Paste\tCtrl+V
+C&olar\tCtrl+V
+
+&Print...\tCtrl+P
+&Imprimir...\tCtrl+P
+
+&Redo\tCtrl+Y
+&Refazer\tCtrl+Y
+
+&Replace...\tCtrl+H
+&Substituir...\tCtrl+H
+
+&Save\tCtrl+S
+&Salvar\tCtrl+S
+
+&Status bar
+&Barra de status
+
+&Undo
+&Desfazer
+
+&Undo\tCtrl+Z
+&Desfazer\tCtrl+Z
+
+&View
+E&xibir
+
+&Word wrap
+&Quebra automática de linha
+
+(no name)
+(sem nome)
+
+, 1 notification
+, 1 aviso
+
+, charging
+, carregando
+
+, empty
+, vazia
+
+, hard drive
+, HD
+
+, opens settings
+, abre os ajustes
+
+, plugged in
+, na tomada
+
+, {n} notifications
+, {n} avisos
+
+. In the rest of Windows, {}
+. No resto do Windows, {}
+
+. On battery, {}
+. Na bateria, {}
+
+. Plan: {}
+. Plano: {}
+
+1 connection
+1 conexão
+
+1 item
+1 item
+
+1 item went to the Recycle Bin
+1 item foi para a Lixeira
+
+1 minute
+1 minuto
+
+1 minute ago
+há 1 minuto
+
+1 photo
+1 foto
+
+1 result
+1 resultado
+
+1 to 100 MB
+De 1 a 100 MB
+
+1 track
+1 faixa
+
+100 MB to 1 GB
+De 100 MB a 1 GB
+
+: radio permission is turned off in Windows
+: a permissão de rádios está desligada no Windows
+
+: the device is no longer on this PC
+: o aparelho não está mais no PC
+
+: Windows didn't allow it
+: o Windows não deixou
+
+\nand {} more
+\ne mais {}
+
+A bar at the top, a launcher on the Windows key and tiling windows. Windows stays underneath: removing winshell brings everything back.
+Uma barra no topo, um lançador na tecla Windows e janelas que se arrumam sozinhas. O Windows continua por baixo: ao remover o winshell, tudo volta.
+
+a folder doesn't fit inside itself
+uma pasta não cabe dentro dela mesma
+
+A name can't contain \\ / : * ? \" < > |
+Um nome não pode ter \\ / : * ? \" < > |
+
+A name can't end with a period.
+Um nome não pode terminar com ponto.
+
+A task in {nome}
+Uma tarefa em {nome}
+
+A to Z
+De A a Z
+
+About this computer
+Sobre este computador
+
+About this PC
+Sobre este PC
+
+Above normal
+Acima do normal
+
+Accent color
+Cor de destaque
+
+Account
+Conta
+
+Account and language
+Conta e idioma
+
+Account setting
+Configuração da conta
+
+Activation
+Ativação
+
+Actual size
+Tamanho real
+
+Adapters
+Adaptadores
+
+Add
+Adicionar
+
+Add to favorites
+Favoritar
+
+Add Win, Ctrl or Alt, or the key would stop working in your programs.
+Junte Win, Ctrl ou Alt, senão a tecla deixaria de funcionar nos programas.
+
+Adding up the folders. It may take a few minutes on full disks.
+Somando as pastas. Pode levar alguns minutos em discos cheios.
+
+Address copied
+Endereço copiado
+
+Addresses copied
+Endereços copiados
+
+Administrator
+Administrador
+
+administrator
+administrador
+
+Advanced network
+Rede avançada
+
+After that, change each one with the keys or by pulling its edge
+Depois, cada uma muda com as teclas ou puxando a borda
+
+Airplane mode
+Modo avião
+
+Album
+Álbum
+
+Album · {}
+Álbum · {}
+
+All
+Tudo
+
+All files
+Todos os arquivos
+
+all the time
+o tempo todo
+
+Allow in Windows
+Permitir no Windows
+
+Allowed
+Permitida
+
+Allowed|m
+Permitido
+
+Almost there
+Quase lá
+
+Always floating: dialogs, windows with a fixed size or always on top, and programs opened as administrator.
+Ficam sempre soltas: diálogos, janelas de tamanho fixo ou sempre por cima, e programas abertos como administrador.
+
+Always on top
+Sempre por cima
+
+and 1 more service
+e mais 1 serviço
+
+and {mais} more
+e mais {mais}
+
+and {} more
+e mais {}
+
+and {} more services
+e mais {} serviços
+
+Another file with this name is already there.
+Já existe outro arquivo com este nome no lugar.
+
+Another graphics card
+Outra placa de vídeo
+
+Another open program already uses {}.
+Outro programa aberto já usa {}.
+
+Another program
+Outro programa
+
+Another program changed this file after you opened it.\n\nDo you want to save over it?
+Outro programa mudou este arquivo depois que você o abriu.\n\nDeseja gravar por cima?
+
+Another program changed this file. Open it again before saving over it.
+Outro programa mudou este arquivo. Abra de novo antes de salvar por cima.
+
+another program is using it
+outro programa está usando
+
+Another program is using the clipboard
+Outro programa está usando a área de transferência
+
+Another program is using the file
+Outro programa está usando o arquivo
+
+Antivirus
+Antivírus
+
+Antivirus needs attention
+Antivírus pede atenção
+
+Any date
+Qualquer data
+
+Any size
+Qualquer tamanho
+
+Any type
+Qualquer tipo
+
+Anything that opens them gets the winshell ones. The originals stay on the PC.
+Tudo que abriria os dois abre os do winshell. Os originais continuam no PC.
+
+Anything that reads your copies on its own shows up here.
+Quem ler sozinho o que você copia aparece aqui.
+
+App
+Aplicativo
+
+App notifications
+Avisos dos aplicativos
+
+App theme
+Tema dos aplicativos
+
+App, file, setting or math
+Aplicativo, arquivo, ajuste ou conta
+
+Appearance
+Aparência
+
+Applies to every account: Windows asks for an administrator to change it
+Vale para todas as contas: o Windows pede o administrador para mudar
+
+Applies to programs that follow Windows. winshell stays dark.
+Vale para os programas que seguem o Windows. O winshell continua escuro.
+
+Applies to what you open from the file manager, the bar and the launcher. In other programs Windows decides, and it only accepts the change on its own screen: each type's menu takes you there.
+Vale para o que você abre pelo explorador, pela barra e pelo menu Iniciar. Nos outros programas quem decide é o Windows, que só aceita a troca na tela dele: o menu de cada tipo leva até lá.
+
+Apply
+Aplicar
+
+Apps
+Aplicativos
+
+Apps in your account
+Aplicativos da sua conta
+
+Apr
+abr.
+
+April
+abril
+
+April|title
+Abril
+
+Archive
+Compactado
+
+Archives
+Compactados
+
+Arrange the bar
+Organizar a barra
+
+Arrived on
+Chegou em
+
+Arrows move along the bar and Enter opens
+Setas andam pela barra e Enter abre
+
+Arrows to move between windows, carry them, stack them and switch workspaces
+Setas para andar entre as janelas, levar, empilhar e trocar de área
+
+Artist
+Artista
+
+As administrator
+Como administrador
+
+Ask it to close
+Pedir para fechar
+
+Asking the monitor…
+Perguntando ao monitor…
+
+Asks each time
+Pergunta na hora
+
+At sign-in
+Ao entrar
+
+At startup
+Ao ligar
+
+At the account's first sign-in
+No primeiro logon da conta
+
+At the end of the stack, goes to the next workspace
+Na ponta da pilha, passa para a área ao lado
+
+At the last sign-in
+Na última entrada
+
+Aug
+ago.
+
+August
+agosto
+
+August|title
+Agosto
+
+Auto-hide the bar
+Barra que se esconde
+
+Automatic
+Automático
+
+AutoPlay
+Reprodução automática
+
+Back
+Voltar
+
+Back in place
+De volta no lugar
+
+Back to the original
+Voltar ao começo
+
+Back to today
+Voltar para hoje
+
+Back to what you copied
+Voltar ao que você copiou
+
+Back to {}
+Voltar para {}
+
+Bar
+Barra
+
+Bar back to the original
+Barra como no começo
+
+Bar height
+Altura da barra
+
+Bar options
+Opções da barra
+
+Bar plugins
+Plugins da barra
+
+Battery
+Bateria
+
+Battery saver
+Economia de bateria
+
+Below normal
+Abaixo do normal
+
+Besides programs
+Além dos programas
+
+Blocked
+Barrado
+
+Blocked for everyone
+Bloqueada para todos
+
+Blocked|f
+Bloqueada
+
+Blocked|m
+Bloqueado
+
+Blue
+Azul
+
+Bluetooth and devices
+Bluetooth e dispositivos
+
+Blurs what's behind the windows. Colors stay the same.
+Desfoca o que está atrás das janelas. As cores continuam as mesmas.
+
+Bottom left corner
+Canto de baixo à esquerda
+
+Bottom right corner
+Canto de baixo à direita
+
+Bottom side
+Lado de baixo
+
+Brightness
+Brilho
+
+Bring to front
+Trazer para a frente
+
+Bringing the Windows bar back
+Trazendo a barra do Windows de volta
+
+Browse
+Passar
+
+Build {}{}{}
+Compilação {}{}{}
+
+By date
+Por data
+
+By extension
+Por extensão
+
+By extension, on the Windows screen
+Por extensão, na tela do Windows
+
+Cable
+Cabo
+
+Calendar and notifications
+Calendário e avisos
+
+Camera
+Câmera
+
+Camera permissions
+Permissões de câmera
+
+Camera use
+Uso da câmera
+
+Cameras
+Câmeras
+
+Can read on its own
+Pode ler sozinho
+
+Can't contain \\ / : * ? \" < > |
+Não pode ter \\ / : * ? \" < > |
+
+Cancel
+Cancelar
+
+Canceled
+Cancelado
+
+Capacity
+Capacidade
+
+Captions
+Legendas
+
+Capture part of the screen
+Recortar um pedaço da tela
+
+Captures
+Capturas
+
+captures part of the screen
+recorta um pedaço da tela
+
+Carry the window
+Levar a janela
+
+Center
+Meio
+
+Center it
+Pôr no meio
+
+Center|fit
+Centralizar
+
+Change in Windows
+Mudar no Windows
+
+Change it for all of Windows…
+Trocar no Windows inteiro…
+
+Change services
+Mudar serviços
+
+Change the keys
+Trocar as teclas
+
+Change the width
+Mudar a largura
+
+Change winshell
+Mudar o winshell
+
+Changes right away, without opening another screen
+Troca na hora, sem abrir outra tela
+
+Changes the order in the stack or, at its end, takes the column to the next workspace
+Muda a ordem na pilha ou, na ponta, leva a coluna para a área ao lado
+
+Change…
+Mudar…
+
+Changing…
+Mudando…
+
+Charging
+Carregando
+
+Charts
+Gráficos
+
+Check the spelling or search from a folder above.
+Confira as letras ou busque em uma pasta acima.
+
+Checking on Windows…
+Olhando o estado do Windows…
+
+Checking the connections…
+Olhando as conexões…
+
+Checking the files
+Conferindo os arquivos
+
+Checking what opens what…
+Vendo quem abre o quê…
+
+Choose
+Escolher
+
+Choose a folder
+Escolha uma pasta
+
+Choose another program
+Escolher outro programa
+
+Choose another program…
+Escolher outro programa…
+
+Choose another wallpaper
+Escolher outro papel de parede
+
+Choose image
+Escolher imagem
+
+Choose the folder
+Escolher a pasta
+
+Choose the folder…
+Escolher a pasta…
+
+Choose the keys
+Escolher as teclas
+
+Choose the wallpaper
+Escolher o papel de parede
+
+Choose up to 15 files to open at once
+Escolha até 15 arquivos para abrir de uma vez
+
+Choose what to open
+Escolher o que abrir
+
+Choose what winshell takes care of on this PC.
+Escolha do que o winshell cuida neste PC.
+
+Choose which stay on the bar
+Escolher os que ficam na barra
+
+chooses how to use a second monitor
+escolhe como usar o segundo monitor
+
+Clean up in Windows
+Limpar no Windows
+
+Clear
+Limpar
+
+Clear last viewed
+Limpar últimas vistas
+
+Clear search
+Limpar busca
+
+Click a color to copy it
+Clique em uma cor para copiar
+
+Click to open the quick panel; scroll to change the volume
+Clique abre o painel rápido; a roda do mouse muda o volume
+
+Click to type a path (Ctrl+L)
+Clique para digitar um caminho (Ctrl+L)
+
+Clipboard
+Área de transferência
+
+Clipboard history isn't open
+O histórico de cópias não está aberto
+
+Clipboard history on the bar
+Histórico de cópias na barra
+
+Clipboard history. Click to open; Win + V works too
+O histórico da área de transferência. Clique abre; Win + V também
+
+Clock
+Relógio
+
+Clock on the bar
+Relógio da barra
+
+Close
+Fechar
+
+Close (Space)
+Fechar (Espaço)
+
+Close all {n} windows
+Fechar as {n} janelas
+
+Close anyway
+Fechar mesmo assim
+
+Close details
+Fechar detalhes
+
+Close some programs and try again.
+Feche alguns programas e tente de novo.
+
+Close the other program and try again.
+Feche o outro programa e tente de novo.
+
+Close the others
+Fechar as outras
+
+Close the search (Esc)
+Fechar a busca (Esc)
+
+Close the window
+Fechar a janela
+
+Close this tab (Ctrl+W)
+Fechar esta aba (Ctrl+W)
+
+Close window
+Fechar janela
+
+Close without saving
+Fechar sem salvar
+
+Close without saving?
+Fechar sem salvar?
+
+Close {nome}
+Fechar {nome}
+
+Close {}
+Fechar {}
+
+Closing now stops it halfway. What's already finished stays as it is.
+Fechar agora interrompe no meio. O que já terminou fica como está.
+
+Closing {s} opens another program
+Fechar {s} abre outro programa
+
+Cloud only
+Só na nuvem
+
+Code
+Código
+
+Code, like A97BFF
+Código, como A97BFF
+
+Color #{}
+Cor #{}
+
+Color filters
+Filtros de cor
+
+Color space
+Espaço de cor
+
+Colors in the image
+Cores da imagem
+
+COM component
+Componente COM
+
+Comes back when the mouse touches the top of the screen
+Volta quando o mouse encosta no topo da tela
+
+Comes from
+Vem de
+
+Command
+Comando
+
+Command copied
+Comando copiado
+
+Command: {}
+Comando: {}
+
+Committed
+Pedida ao todo
+
+Company network.
+Rede da empresa.
+
+Compress
+Compactar
+
+Compressing {}
+Compactando {}
+
+Computer
+Computador
+
+Computers
+Computadores
+
+Connect
+Conectar
+
+Connect a cable or choose a Wi-Fi network. 
+Ligue um cabo ou escolha uma rede Wi-Fi. 
+
+Connect a speaker, headphones or a monitor with sound
+Ligue uma caixa, um fone ou um monitor com som
+
+Connected
+Conectado
+
+Connected to
+Conectado a
+
+Connected to {}, signal at {}%
+Conectado a {}, sinal de {}%
+
+Connected: {}
+Conectado: {}
+
+Connected|f
+Conectada
+
+Connecting to {n}…
+Conectando a {n}…
+
+Connecting…
+Conectando…
+
+Connections
+Conexões
+
+Context menu and icons
+Menu de contexto e ícones
+
+Continue
+Continuar
+
+Contrast
+Contraste
+
+Contrast themes
+Temas de contraste
+
+Coordinates copied
+Coordenadas copiadas
+
+Copied
+Copiado
+
+copied
+copiado
+
+Copy
+Copiar
+
+copy
+cópia
+
+Copy color {h}
+Copiar a cor {h}
+
+Copy command
+Copiar comando
+
+Copy file
+Copiar arquivo
+
+Copy here
+Copiar para cá
+
+Copy image
+Copiar imagem
+
+Copy path
+Copiar caminho
+
+Copy PC information
+Copiar informações do PC
+
+Copy result
+Copiar resultado
+
+Copy saved: {}
+Cópia salva: {}
+
+Copy the path
+Copiar o caminho
+
+Copy the short name
+Copiar o nome curto
+
+Copy to
+Copiar para
+
+Copy to another folder…
+Copiar para outra pasta…
+
+Copy {}
+Copiar {}
+
+Copying the programs
+Copiando os programas
+
+Copying {}
+Copiando {}
+
+Coral
+Coral
+
+core
+núcleo
+
+cores
+núcleos
+
+Corners
+Cantos
+
+Couldn't ask for administrator permission
+Não deu para pedir a permissão de administrador
+
+Couldn't change the fit
+Não deu para mudar o encaixe
+
+Couldn't change the task
+Não deu para mudar a tarefa
+
+Couldn't change the volume
+Não deu para mudar o volume
+
+Couldn't change the wallpaper
+Não deu para trocar o papel de parede
+
+Couldn't check
+Não deu para conferir
+
+Couldn't copy this image
+Não deu para copiar esta imagem
+
+Couldn't copy: {}
+Não consegui copiar: {}
+
+Couldn't create the plugins folder.
+Não deu para criar a pasta dos plugins.
+
+Couldn't create the shortcut: {}
+Não criei o atalho: {}
+
+Couldn't delete it: {e}
+Não deu para apagar: {e}
+
+Couldn't disconnect
+Não deu para desconectar
+
+Couldn't eject {nome}: {}
+Não ejetou {nome}: {}
+
+Couldn't find \"{}\".
+Não encontrei \"{}\".
+
+Couldn't find a printer to use.
+Não encontrei uma impressora para usar.
+
+Couldn't find the file {}.\n\nDo you want to create a new one?
+Não encontrei o arquivo {}.\n\nDeseja criar um novo?
+
+Couldn't find {texto}
+Não encontrei {texto}
+
+Couldn't go back automatically. Open the Windows display screen.
+Não deu para voltar sozinho. Abra a tela de vídeo do Windows.
+
+Couldn't join {n}. The password may have changed.
+Não deu para entrar em {n}. A senha pode ter mudado.
+
+Couldn't join {perfil}
+Não deu para entrar em {perfil}
+
+Couldn't open another window
+Não consegui abrir outra janela
+
+Couldn't open it
+Não deu para abrir
+
+Couldn't open the folder.
+Não deu para abrir a pasta.
+
+Couldn't open the microphone
+Não deu para abrir o microfone
+
+Couldn't open {}.\n\n{e}
+Não consegui abrir {}.\n\n{e}
+
+Couldn't play: {}
+Não consegui tocar: {}
+
+couldn't read
+não consegui ler
+
+Couldn't read the folders on this disk.
+Não deu para ler as pastas deste disco.
+
+Couldn't save {}.\n\n{e}\n\nDo you want to save somewhere else?
+Não consegui salvar {}.\n\n{e}\n\nDeseja salvar em outro lugar?
+
+Couldn't tell which account is using the PC
+Não deu para saber qual conta está usando o PC
+
+Couldn't turn {} {nome}{porque}.
+Não deu para {} o {nome}{porque}.
+
+Counting
+Contando
+
+Create shortcut
+Criar atalho
+
+Created
+Criado
+
+Creating
+Criando
+
+Creating shortcuts
+Criando os atalhos
+
+Crop
+Cortar
+
+Crop and straighten
+Cortar e nivelar
+
+Crop area
+Corte
+
+Ctrl + Alt + Del belongs to Windows.
+Ctrl + Alt + Del é do Windows.
+
+Ctrl+arrows
+Ctrl+setas
+
+Ctrl+wheel
+Ctrl+roda
+
+Cu&t
+Recor&tar
+
+Cu&t\tCtrl+X
+Recor&tar\tCtrl+X
+
+Current connection
+Conexão atual
+
+Current window
+Janela atual
+
+Custom color
+Cor própria
+
+custom color
+cor própria
+
+Cut
+Recortar
+
+Cycle through preset widths
+Passar pelas larguras prontas
+
+Damaged image
+Imagem danificada
+
+Dark
+Escuro
+
+Data usage
+Uso de dados
+
+Date
+Data
+
+Date and time
+Data e hora
+
+day
+dia
+
+days
+dias
+
+De&lete
+E&xcluir
+
+De&lete\tDel
+E&xcluir\tDel
+
+Dec
+dez.
+
+December
+dezembro
+
+December|title
+Dezembro
+
+Default apps
+Aplicativos padrão
+
+Default apps|short
+Apps padrão
+
+Default browser
+Navegador padrão
+
+Delete
+Excluir
+
+Delete (Shift+Delete)
+Apagar (Shift+Delete)
+
+Delete for good
+Excluir de vez
+
+Delete it
+Apagar mesmo
+
+Delete {} for good?
+Excluir {} de vez?
+
+Deleted
+Excluído
+
+deleted
+excluído
+
+Deleted on
+Excluído em
+
+Deleting {}
+Excluindo {}
+
+Deleting {} here is forever: it can't be undone.
+Excluir {} aqui é para sempre: não dá para desfazer.
+
+Delivery Optimization
+Otimização de Entrega
+
+Desktop
+Área de trabalho
+
+Details
+Detalhes
+
+Details for {}
+Detalhes de {}
+
+Developers
+Desenvolvedores
+
+Device
+Aparelho
+
+Devices
+Aparelhos
+
+Diagnostics and feedback
+Diagnóstico e comentários
+
+Diagnostics, ads and history
+Diagnóstico, anúncios e histórico
+
+Different from the Windows default
+Diferente do padrão do Windows
+
+Digital output
+Saída digital
+
+Dimensions
+Dimensões
+
+Disabled
+Desativado
+
+Disabled: it can't be started
+Desativado: não dá para iniciar
+
+Discard the changes
+Descartar as mudanças
+
+Disconnect
+Desconectar
+
+Disconnected
+Desconectado
+
+Disconnected|f
+Desconectada
+
+Disk
+Disco
+
+Disk encryption
+Criptografia do disco
+
+Disk image
+Imagem de disco
+
+Disk images
+Imagens de disco
+
+Disk {i}
+Disco {i}
+
+Disk {n}
+Disco {n}
+
+Disk {}
+Disco {}
+
+Disk {} {} free of {}{}
+Disco {} {} livres de {}{}
+
+Disks
+Discos
+
+Dismiss notification from {}
+Tirar o aviso de {}
+
+Display
+Tela
+
+Display: {} × {} at {} Hz, scale {}%
+Tela: {} × {} a {} Hz, escala {}%
+
+Do not disturb
+Não perturbe
+
+Do you want to save the changes to {}?
+Deseja salvar as alterações em {}?
+
+Document
+Documento
+
+Documents
+Documentos
+
+Does it look good?
+Ficou bom assim?
+
+Done
+Pronto
+
+Done (test only)
+Feito (só no teste)
+
+Done|edit
+Concluir
+
+Double-click
+Duplo clique
+
+Downloading
+Baixando
+
+Downloading {} · uploading {}
+Baixando {} · enviando {}
+
+Drag files here, paste or create a folder.
+Arraste arquivos para cá, cole ou crie uma pasta.
+
+Drag to arrange, or use Shift and the arrows
+Arraste para arrumar, ou Shift e as setas
+
+Drag to round
+Arraste para arredondar
+
+Drop to open
+Solte para abrir
+
+Duplicate
+Duplicar
+
+E
+L
+
+E&xit\tCtrl+W
+Sai&r\tCtrl+W
+
+Each .ini file is a plugin. There's a sample in it; a new file only runs after you turn it on here
+Cada arquivo .ini é um plugin. Nela há um exemplo; um arquivo novo só roda depois de ligado aqui
+
+Each monitor has its own. Choosing one applies to all of them.
+Cada monitor tem a sua. Escolher uma vale para todos.
+
+Edit
+Editar
+
+Edit the path
+Editar o caminho
+
+Edited
+Editada
+
+edited
+editada
+
+Efficiency mode
+Modo eficiência
+
+Eject
+Ejetar
+
+Ejecting {nome}…
+Ejetando {nome}…
+
+Email
+E-mail
+
+Email accounts
+Contas de e-mail
+
+Email links
+Links de e-mail
+
+Emoji and symbols
+Emojis e símbolos
+
+Empty
+Vazia
+
+Empty the Recycle Bin
+Esvaziar a Lixeira
+
+Empty the Recycle Bin?
+Esvaziar a Lixeira?
+
+Emptying the Recycle Bin
+Esvaziando a Lixeira
+
+Empty|files
+Vazios
+
+Empty|verb
+Esvaziar
+
+Enabled
+Ativado
+
+Encoding:
+Codificação:
+
+End
+Encerrar
+
+End with everything it opened
+Encerrar com tudo que ele abriu
+
+End {}?
+Encerrar {}?
+
+Enter  paste     Ctrl+Enter  text only
+Enter  colar     Ctrl+Enter  só o texto
+
+Error {}
+Erro {}
+
+Esc closes
+Esc fecha
+
+Esc goes back
+Esc volta
+
+Every 3 seconds
+A cada 3 segundos
+
+Every second
+Todo segundo
+
+every {s} s
+a cada {s} s
+
+Everything open in
+Tudo aberto em
+
+Everything that starts with the PC
+Tudo que inicia com o PC
+
+Exit full screen
+Sair da tela cheia
+
+Exposure
+Exposição
+
+Extend
+Estender
+
+Extend, repeat the picture or use just one
+Estender, repetir a imagem ou usar só um
+
+Extract here
+Extrair aqui
+
+Extracted to {}
+Extraído para {}
+
+Extracting
+Extraindo
+
+F&ormat
+&Formatar
+
+Favorites
+Favoritas
+
+Favorites only
+Só as favoritas
+
+Feb
+fev.
+
+February
+fevereiro
+
+February|title
+Fevereiro
+
+feet
+pés
+
+File
+Arquivo
+
+File copied
+Arquivo copiado
+
+File location
+Local do arquivo
+
+File name extensions
+Extensões dos nomes
+
+File not found
+Arquivo não encontrado
+
+File on the network
+Arquivo na rede
+
+File types
+Tipos de arquivo
+
+Files
+Arquivos
+
+Files add up to
+Arquivos somam
+
+Files at hand
+Arquivos à mão
+
+Fill
+Preencher
+
+Fill the screen
+Ocupar a tela
+
+Find &next\tF3
+Localizar &próxima\tF3
+
+Find my device
+Encontrar meu dispositivo
+
+Find pre&vious\tShift+F3
+Localizar &anterior\tShift+F3
+
+Firewall needs attention
+Firewall pede atenção
+
+First and last
+Primeira e última
+
+Fit
+Encaixe
+
+Fit to window
+Ajustar à janela
+
+Fit|whole
+Caber inteira
+
+fixed
+fixo
+
+Flip
+Espelhar
+
+Flip vertically
+Espelhar na vertical
+
+Floating
+Soltas
+
+Focus
+Foco
+
+Folder
+Pasta
+
+folder
+pasta
+
+Folder path copied
+Caminho da pasta copiado
+
+Folder: {pasta}
+Pasta: {pasta}
+
+Folders
+Pastas
+
+folders
+pastas
+
+Folders above
+Pastas acima
+
+Folders and drives you double-click open in winshell Files
+Pastas e discos abrem no Arquivos do winshell
+
+Font
+Fonte
+
+Fonts
+Fontes
+
+For \"{n}\". Esc cancels.
+Para \"{n}\". Esc desiste.
+
+For developers
+Para desenvolvedores
+
+For screens that rotate
+Para telas que giram
+
+Format
+Formato
+
+Forward
+Avançar
+
+Frame of the GIF
+Quadro do GIF
+
+Frames
+Quadros
+
+Free
+Livre
+
+Free up space
+Liberar espaço
+
+free-space.ini
+espaco-livre.ini
+
+Free|crop
+Livre
+
+Fri
+sex.
+
+Friday
+Sexta-feira
+
+Friday|day
+sexta
+
+From straight to very round
+De reto a bem arredondado
+
+From Windows
+Do Windows
+
+from Windows
+do Windows
+
+From {v} to {nova}. Your settings stay. Open windows keep working until you close them.
+Da {v} para a {nova}. Seus ajustes ficam. As janelas abertas seguem funcionando até você fechar.
+
+Full
+Inteira
+
+Full screen
+Tela cheia
+
+Further left
+Mais para a esquerda
+
+Further right
+Mais para a direita
+
+gallons
+galões
+
+Game bar
+Barra de jogos
+
+Game mode
+Modo de jogo
+
+Games
+Jogos
+
+given by the router
+dado pelo roteador
+
+Glass
+Vidro
+
+Go back
+Voltar
+
+Go back one step
+Voltar um passo
+
+Go straight to a workspace
+Ir direto a uma área
+
+Go to
+Ir para
+
+Go to line
+Ir para a linha
+
+Go to your folder
+Ir para a sua pasta
+
+Got it
+Entendi
+
+Graphics
+Vídeo
+
+Graphics card
+Placa de vídeo
+
+Graphics card memory
+Memória da placa
+
+Graphics cards
+Placas de vídeo
+
+Graphics settings
+Gráficos
+
+Graphics: {}{}
+Vídeo: {}{}
+
+Green
+Verde
+
+Grid
+Grade
+
+Group
+Agrupar
+
+Group by date
+Grupos por data
+
+Group by size
+Grupos por tamanho
+
+Group by type
+Grupos por tipo
+
+guarda-clip is still open
+O guarda-clip ainda está aberto
+
+Half
+Metade
+
+Handled by Windows
+Pelo Windows
+
+Headphones
+Fones
+
+Headphones, controllers, keyboards and phones, on the Windows screen
+Fones, controles, teclados e celulares, na tela do Windows
+
+Height
+Altura
+
+Hidden files
+Arquivos ocultos
+
+Hidden files are out of sight
+Arquivos ocultos escondidos
+
+Hidden icons
+Ícones ocultos
+
+Hide
+Esconder
+
+Hide &Windows items
+Ocultar itens do &Windows
+
+Hide the bar
+Esconder a barra
+
+Hide the bar automatically
+Esconder a barra sozinha
+
+Hide the processes
+Esconder os processos
+
+High
+Alta
+
+Highest {}
+Máxima {}
+
+Highest {}, fan at {g} rpm
+Máxima {}, ventoinha a {g} rpm
+
+Hold to keep going
+Segure para continuar
+
+Hold to see the original colors
+Segure para ver as cores originais
+
+Home
+Início
+
+Home screen
+Tela inicial
+
+hot
+quente
+
+Hotspot
+Ponto de acesso
+
+hour
+hora
+
+hours
+horas
+
+How loud your voice comes through
+O quanto a sua voz chega alta
+
+How many dots make up the picture. Goes back on its own if you don't confirm.
+Quantos pontos formam a imagem. Volta sozinha se você não confirmar.
+
+How many times per second the screen is redrawn
+Quantas vezes a tela se redesenha por segundo
+
+How much is in use
+Quanto está em uso
+
+How the image fills the screen
+Como a imagem ocupa a tela
+
+Icon
+Ícone
+
+Icons and thumbnails
+Ícones e miniaturas
+
+Icons of programs running in the background
+Ícones dos programas que rodam no fundo
+
+Idle
+Ocioso
+
+If an image arrives here, it shows up on its own.
+Se uma imagem chegar aqui, ela aparece sozinha.
+
+If you don't answer, the screen goes back to how it was in {}.
+Se você não responder, a tela volta ao que era em {}.
+
+Image
+Imagem
+
+Image copied
+Imagem copiada
+
+Image too big
+Imagem grande demais
+
+Image {} × {}
+Imagem {} × {}
+
+Images
+Imagens
+
+Images (winshell)
+Imagens (winshell)
+
+in
+pol
+
+In a stack. Hold to keep going
+Em uma pilha. Segure para continuar
+
+In almost every program
+Em quase todo programa
+
+In File Explorer
+No Explorador de Arquivos
+
+In folder order
+Na ordem da pasta
+
+In random order
+Em ordem sorteada
+
+in the background
+em segundo plano
+
+in the text
+no texto
+
+In use
+Em uso
+
+In use by: {}
+Usando agora: {}
+
+In use by: {} and {} more
+Usando agora: {} e mais {}
+
+In use now: {}
+Em uso agora: {}
+
+In your accent color
+Com a sua cor de destaque
+
+in {}
+em {}
+
+in {} min
+em {} min
+
+Incomplete file
+Arquivo incompleto
+
+Information
+Informações
+
+Information copied
+Informações copiadas
+
+Inside
+Por dentro
+
+Install
+Instalar
+
+Installed
+Instalados
+
+Installed apps
+Aplicativos instalados
+
+Internet links and pages
+Links da internet e páginas
+
+Invalid signature
+Assinatura inválida
+
+It also takes care of the desktop and the Windows folders. Open folders close, and Windows reopens the rest.
+Ele também cuida da área de trabalho e das pastas do Windows. As pastas abertas fecham, e o Windows abre o resto de novo.
+
+It can't end with a period.
+Não pode terminar com ponto.
+
+It didn't work
+Não deu certo
+
+It didn't work with {nome}: {m}
+Não deu certo com {nome}: {m}
+
+It didn't work: {m}
+Não deu certo: {m}
+
+It draws the screen. It will blink and come back, but some programs may close.
+É quem desenha a tela. Ela pisca e volta, mas alguns programas podem fechar.
+
+it has a password; open it with the program that created it
+tem senha; abra com o programa que o criou
+
+It has zero bytes. The copy may have stopped at the start.
+Ele tem zero bytes. A cópia pode ter parado no começo.
+
+it isn't a .zip file
+não é um arquivo .zip
+
+It may have been moved, renamed or deleted, or the disk was removed.
+Ela pode ter sido movida, renomeada ou apagada, ou o disco foi retirado.
+
+it needs {} free on the disk
+precisa de {} livres no disco
+
+it no longer exists
+não existe mais
+
+It owns the history until it's closed. When you switch, it closes and everything you've copied shows up here.
+O histórico é dele até ele ser encerrado. Ao passar, ele fecha e tudo o que você já copiou aparece aqui.
+
+it points outside the folder; nothing was extracted
+aponta para fora da pasta; nada foi extraído
+
+It runs this command in your account, with access to your files. Only turn it on if you trust who made it.\n\n{}
+Ele roda este comando com a sua conta, com acesso aos seus arquivos. Só ligue se confia em quem fez.\n\n{}
+
+it uses a kind of compression we can't open yet
+usa um tipo de compressão que ainda não abrimos
+
+It won't go to the Recycle Bin and can't be undone.
+Não vai para a Lixeira e não dá para desfazer.
+
+It's only in the cloud. Open it to download.
+Só está na nuvem. Abra para baixar.
+
+It's the bar and the launcher. Without it, Windows shows its own bar, and scrolling windows go back to their places.
+É a barra e o menu Iniciar. Sem ele, o Windows mostra a barra dele, e as janelas roláveis voltam para o lugar.
+
+it's too big for that disk
+é grande demais para esse disco
+
+Items
+Itens
+
+its size changed during the copy
+mudou de tamanho durante a cópia
+
+Its size is more than this computer can show.
+As medidas passam do que este computador consegue mostrar.
+
+Jan
+jan.
+
+January
+janeiro
+
+January|title
+Janeiro
+
+JPG, PNG, WebP and GIF
+JPG, PNG, WebP e GIF
+
+Jul
+jul.
+
+July
+julho
+
+July|title
+Julho
+
+Jun
+jun.
+
+June
+junho
+
+June|title
+Junho
+
+Just a color, no image
+Só uma cor, sem imagem
+
+Just copy (Ctrl+C)
+Só copiar (Ctrl+C)
+
+Just now
+Agora
+
+Just rotating doesn't lose quality.
+Só girar não perde qualidade.
+
+Keep
+Manter
+
+Keep both
+Manter os dois
+
+Keep the bar always visible
+Deixar a barra sempre à vista
+
+Key {k}
+Tecla {k}
+
+Keyboard
+Teclado
+
+Keyboard and accessibility
+Teclado e acessibilidade
+
+Keyboard shortcuts
+Atalhos de teclado
+
+Known
+Conhecida
+
+Landscape
+Deitada
+
+Landscape, flipped
+Deitada, invertida
+
+Language
+Idioma
+
+Language and region
+Idioma e região
+
+Language and time
+Idioma e hora
+
+Laptop screen
+Tela do notebook
+
+Large
+Muito
+
+Largest first
+Maiores primeiro
+
+Last 10 minutes
+Últimos 10 minutos
+
+Last 5 minutes
+Últimos 5 minutos
+
+Last 7 days
+Últimos 7 dias
+
+Last minute
+Último minuto
+
+Last month
+Último mês
+
+Last used: {}, {}
+Último uso: {}, {}
+
+Last viewed
+Últimas vistas
+
+Last week
+Semana passada
+
+Last year
+Último ano
+
+Launcher
+Lançador
+
+Leave slideshow
+Sair da apresentação
+
+Leave without a shortcut
+Ficar sem atalho
+
+Left
+Esquerda
+
+Left side
+Lado esquerdo
+
+Length
+Duração
+
+Lens
+Lente
+
+less than a minute
+menos de 1 minuto
+
+letter
+letra
+
+letters
+letras
+
+Library loaded into other programs
+Biblioteca carregada em outros programas
+
+Library loaded into programs
+Biblioteca carregada em programas
+
+Lift out of the strip, or put back
+Soltar da faixa, ou prender
+
+Light
+Claro
+
+Light and color
+Luz e cor
+
+Light and colors
+Luz e cores
+
+Light|photo
+Luz
+
+line
+linha
+
+Line number:
+Número da linha:
+
+lines
+linhas
+
+Links
+Links
+
+List
+Lista
+
+Ln {l}, Col {c}     {n} characters     {z}%     {}     {}
+Ln {l}, Col {c}     {n} caracteres     {z}%     {}     {}
+
+Local account, on this PC only
+Conta só deste PC
+
+Local disk
+Disco local
+
+Location
+Localização
+
+Location permissions
+Permissões de localização
+
+Location|photo
+Local
+
+Lock
+Bloquear
+
+Lock screen
+Tela de bloqueio
+
+Lock screen, themes, fonts and cursors
+Tela de bloqueio, temas, fontes e cursores
+
+Lock the PC
+Trancar o PC
+
+Lock the ratio
+Prender a proporção
+
+Lock, restart, shut down…
+Bloquear, reiniciar, desligar…
+
+locks screen rotation on tablets
+trava a rotação da tela em tablets
+
+Looking at the registry, folders, tasks and services…
+Olhando o registro, as pastas, as tarefas e os serviços…
+
+Looking at this PC's parts…
+Olhando as peças deste PC…
+
+Looking for monitors…
+Procurando os monitores…
+
+Low
+Baixa
+
+Magnifier
+Lupa
+
+Main
+Principal
+
+Main monitor
+Monitor principal
+
+Main one only
+Só o principal
+
+Main volume
+Volume geral
+
+Make it the main one
+Tornar principal
+
+Many programs use that one. Add another key: Shift, Alt or Win.
+Muitos programas usam essa. Junte mais uma: Shift, Alt ou Win.
+
+Mar
+mar.
+
+March
+março
+
+March|title
+Março
+
+Mark
+Marcar
+
+Mark a photo with F and it shows up here.
+Marque uma foto com F e ela aparece aqui.
+
+Mark a photo with F and it shows up in this filter.
+Marque uma foto com F e ela aparece neste filtro.
+
+Math
+Conta
+
+Maximize
+Maximizar
+
+May
+maio
+
+May|short
+mai.
+
+May|title
+Maio
+
+Measure again
+Medir de novo
+
+Measured so far
+Medidos até agora
+
+Measuring…
+Medindo…
+
+Medium
+Médio
+
+Medium|height
+Média
+
+Memory
+Memória
+
+Memory: {} GB{}
+Memória: {} GB{}
+
+Meters on the bar
+Medidores da barra
+
+Microphone
+Microfone
+
+Microphone permissions
+Permissões de microfone
+
+Microphone use
+Uso do microfone
+
+Microphone volume
+Volume do microfone
+
+Microsoft account
+Conta Microsoft
+
+miles
+milhas
+
+Minimize
+Minimizar
+
+minimizes everything
+minimiza tudo
+
+minute
+minuto
+
+minutes
+minutos
+
+Mixed line endings
+Fins de linha misturados
+
+Mobile devices
+Dispositivos móveis
+
+Mobile network
+Rede móvel
+
+Modified
+Modificado
+
+module
+módulo
+
+modules
+módulos
+
+Mon
+seg.
+
+Monday
+Segunda-feira
+
+Monday|day
+segunda
+
+Monitor
+Monitor
+
+Monitor {}
+Monitor {}
+
+Monitors and resolution
+Monitores e resolução
+
+Monitor|tab
+Monitor
+
+Mono sound
+Som mono
+
+More
+Mais
+
+More about the network
+Mais da rede
+
+More actions
+Mais ações
+
+More contrast and color in movies and games made for it
+Mais contraste e cor em filmes e jogos feitos para isso
+
+More from Windows
+Mais do Windows
+
+More privacy
+Mais privacidade
+
+More programs
+Mais programas
+
+More Windows options
+Mais opções do Windows
+
+Motion
+Movimento
+
+Mouse
+Mouse
+
+Mouse pointer
+Ponteiro do mouse
+
+Move
+Mover
+
+Move around
+Andar
+
+Move down
+Levar para baixo
+
+Move here
+Mover para cá
+
+Move left
+Levar para a esquerda
+
+Move right
+Levar para a direita
+
+Move the column to the workspace above
+Levar a coluna para a área de cima
+
+Move the column to the workspace below
+Levar a coluna para a área de baixo
+
+Move the keyboard to the bar
+Teclado na barra
+
+Move the zoomed photo
+Mover a foto ampliada
+
+Move to
+Mover para
+
+Move to the Recycle Bin
+Mover para a Lixeira
+
+Move up
+Levar para cima
+
+moved
+movido
+
+Moves administrator windows when winshell asks. Runs only while one is open.
+Move janelas de administrador a pedido do winshell. Roda só enquanto houver uma aberta.
+
+Moving {}
+Movendo {}
+
+MP3, FLAC and M4A
+MP3, FLAC e M4A
+
+MP4, MKV and MOV
+MP4, MKV e MOV
+
+Multiple monitors
+Vários monitores
+
+Multitasking
+Multitarefa
+
+Music
+Músicas
+
+Music|file
+Música
+
+Mute
+Silenciar
+
+Mute the microphone
+Silenciar o microfone
+
+Muted
+Mudo
+
+Muted: nobody hears you
+Mudo: ninguém ouve você
+
+Mute|key
+Mudo
+
+Name
+Nome
+
+Name copied
+Nome copiado
+
+Name of the copy
+Nome da cópia
+
+Name of the photo
+Nome da foto
+
+Name of this PC
+Nome deste PC
+
+Name shared by all of them
+Nome comum a todos
+
+Name, date and size in columns
+Nome, data e tamanho em colunas
+
+Narrator
+Narrador
+
+Narrower
+Mais estreita
+
+nearby network
+rede por perto
+
+Nearby networks
+Redes por perto
+
+nearby networks
+redes por perto
+
+Nearby sharing
+Compartilhar por proximidade
+
+Needs a password: Windows handles that on its own screen
+Pede senha: o Windows cuida disso na tela dele
+
+Needs attention
+Pede atenção
+
+Network
+Rede
+
+Network drive
+Disco de rede
+
+Network, sound and battery
+Rede, som e bateria
+
+never
+nunca
+
+New &window\tCtrl+Shift+N
+Nova &janela\tCtrl+Shift+N
+
+New folder
+Nova pasta
+
+New shortcut
+Novo atalho
+
+New tab (Ctrl+T)
+Nova aba (Ctrl+T)
+
+New text file
+Novo arquivo de texto
+
+New text.txt
+Novo texto.txt
+
+New workspace
+Nova área de trabalho
+
+Newest first
+Mais novos primeiro
+
+Next
+Próxima
+
+Next (→)
+Próximo (→)
+
+Next frame
+Próximo quadro
+
+Next month
+Próximo mês
+
+Next page
+Próxima página
+
+Next track
+Próxima
+
+Next, or pause the GIF
+Próxima, ou pausar o GIF
+
+Night light
+Luz noturna
+
+No access
+Sem acesso
+
+no administrator rights
+sem poderes de administrador
+
+No album
+Sem álbum
+
+No answer
+Sem resposta
+
+No app is using it now
+Nenhum aplicativo está usando agora
+
+No apps found
+Nenhum aplicativo encontrado
+
+No computers in sight
+Nenhum computador à vista
+
+No connection
+Sem conexão
+
+No disc
+Sem disco
+
+No favorites here
+Nenhuma favorita aqui
+
+No favorites yet
+Nenhuma favorita ainda
+
+No groups
+Sem grupos
+
+No images in this folder
+Nenhuma imagem nesta pasta
+
+No installed program uses the scheduler to open
+Nenhum programa instalado usa o agendador para abrir
+
+No internet
+Sem internet
+
+no longer opens with the PC
+não abre mais com o PC
+
+No microphone connected
+Nenhum microfone ligado
+
+No microphone connected.
+Nenhum microfone ligado.
+
+No monitor answered. Check the cable and press F5.
+Nenhum monitor respondeu. Confira o cabo e aperte F5.
+
+No monitor in sight
+Nenhum monitor à vista
+
+No network
+Sem rede
+
+No networks nearby.
+Nenhuma rede por perto.
+
+No notifications
+Nenhum aviso
+
+No open windows
+Nenhuma janela aberta
+
+No part of this PC reported its temperature.
+Nenhuma peça deste PC informou a temperatura.
+
+No permission
+Sem permissão
+
+no permission
+sem permissão
+
+No permission to create here
+Sem permissão para criar aqui
+
+No permission to open it
+Sem permissão para abrir
+
+No program is playing sound
+Nenhum programa está usando o som
+
+No program on this computer can print this type of image.
+Nenhum programa deste computador sabe imprimir este tipo de imagem.
+
+No program opens on its own when you sign in.
+Nenhum programa abre sozinho quando você entra na conta.
+
+No program opens on its own.
+Nenhum programa abre sozinho.
+
+No programs are open.
+Nenhum programa está aberto.
+
+No reading
+Sem leitura
+
+no response
+não respondeu
+
+No setting with that name.
+Nenhum ajuste com esse nome.
+
+No shortcut
+Sem atalho
+
+No sound output
+Sem saída de som
+
+No sound output connected
+Nenhuma saída de som ligada
+
+No Wi-Fi adapter connected.
+Nenhum adaptador de Wi-Fi ligado.
+
+Nobody signed this file
+Ninguém assinou este arquivo
+
+Nobody tried to read
+Ninguém tentou ler
+
+Nobody yet
+Ninguém ainda
+
+None
+Nenhum
+
+Normal
+Normal
+
+Not enough memory
+Faltou memória
+
+Not measured at the last sign-in
+Sem medição na última entrada
+
+Not responding
+Não respondeu
+
+not responding
+não responde
+
+Not responding. Wait a little or end it.
+Não responde. Espere um pouco ou encerre.
+
+Not saved
+Não salva
+
+Not signed
+Sem assinatura
+
+Notepad
+Bloco de notas
+
+Notes
+Notas
+
+Notes (winshell)
+Notas (winshell)
+
+Nothing changed in this photo
+Nada mudou nesta foto
+
+Nothing changed: Windows needs your permission to continue.
+Nada mudou: o Windows precisa da sua permissão para continuar.
+
+Nothing copied yet
+Nada copiado ainda
+
+Nothing found
+Nada encontrado
+
+Nothing found for “{t}”
+Nada encontrado para “{t}”
+
+Nothing here
+Nada por aqui
+
+Nothing in sight
+Nada à vista
+
+Nothing of this kind
+Nada deste tipo
+
+Nothing on this side.
+Nada deste lado.
+
+Nothing selected
+Nada selecionado
+
+Nothing to undo
+Nada para desfazer
+
+Nothing was changed
+Nada foi mudado
+
+Nothing with that name
+Nada com esse nome
+
+Nothing with that text
+Nada com esse texto
+
+Nothing with “{f}”
+Nada com “{f}”
+
+Nothing with “{}”
+Nada com “{}”
+
+Notifications
+Avisos
+
+Notifications|windows
+Notificações
+
+Nov
+nov.
+
+November
+novembro
+
+November|title
+Novembro
+
+Num {}
+Num {}
+
+Number
+Número
+
+Oct
+out.
+
+October
+outubro
+
+October|title
+Outubro
+
+Of this device's screen
+Da tela deste aparelho
+
+Of winshell only. Programs already open switch right away
+Só do winshell. O que já está aberto troca na hora
+
+Off
+Desligado
+
+off
+desligar
+
+Off or having trouble
+Desligado ou com problema
+
+Off the bar
+Fora da barra
+
+off the bar
+fora da barra
+
+Off. Merges both sides into one.
+Desligado. Junta os dois lados em um só.
+
+Off: anyone who takes the disk out of the PC can read it
+Desligada: quem tirar o disco do PC consegue ler
+
+Off|bar
+Fora
+
+Off|f
+Desligada
+
+Oldest first
+Mais antigos primeiro
+
+On
+Ligado
+
+on
+ligar
+
+On a schedule
+Em horário marcado
+
+On an event
+Por evento
+
+On battery
+Na bateria
+
+On for
+Ligado há
+
+On lock or unlock
+Ao bloquear ou desbloquear
+
+On the Windows screen, carefully: programs may stop working
+Na tela do Windows, com cuidado: programas podem parar de funcionar
+
+On this PC
+Neste PC
+
+On your keyboard, {} types \"{l}\".
+No seu teclado, {} escreve \"{l}\".
+
+On, no network chosen
+Ligado, sem rede escolhida
+
+On, nothing connected
+Ligado, sem nada conectado
+
+On-screen keyboard
+Teclado virtual
+
+On: both sides play the same thing
+Ligado: os dois lados tocam a mesma coisa
+
+On: Wi-Fi and Bluetooth are off
+Ligado: Wi-Fi e Bluetooth estão desligados
+
+once
+1 vez
+
+Once lifted, it returns to its old size and stays where you put it
+Solta, ela volta ao tamanho que tinha e fica onde você puser
+
+Once, at sign-in
+Uma vez, ao entrar
+
+One mark per workspace. Click to switch, scroll to step through, the last one adds another
+Uma marca por área. Clique troca, a roda do mouse passa, a última cria outra
+
+One photo has changes you haven't saved yet.
+Uma foto tem mudanças que ainda não foram salvas.
+
+One program is open and will be closed. Save your work first.
+Um programa está aberto e será fechado. Salve o que estiver fazendo antes.
+
+One third
+Um terço
+
+One third, half, two thirds
+Um terço, metade, dois terços
+
+Only one monitor in sight. If you connected another, choose how to use them both.
+Só um monitor à vista. Se você ligou outro, escolha como usar os dois.
+
+Only spaces
+Só espaços
+
+Only the frame or page on screen is saved.
+Só o quadro ou a página que está na tela é salvo.
+
+Only the ones from Windows
+Só os do Windows
+
+On|f
+Ligada
+
+on|many
+ligados
+
+on|one
+ligado
+
+Open
+Abrir
+
+Open a folder to create something in it
+Abra uma pasta para criar algo nela
+
+Open a folder to paste into it
+Abra uma pasta para colar nela
+
+Open a program…
+Abrir um programa…
+
+Open after {}, took {}
+Aberto aos {}, levou {}
+
+Open again
+Abrir de novo
+
+Open an image to start
+Abra uma imagem para começar
+
+Open another
+Abrir outra
+
+Open another folder…
+Abrir outra pasta…
+
+Open another…
+Abrir outra…
+
+Open as administrator
+Abrir como administrador
+
+Open files
+Abrir os arquivos
+
+Open folder
+Abrir pasta
+
+Open folders in winshell
+Abrir pastas no winshell
+
+Open for
+Aberto há
+
+Open images
+Abrir imagens
+
+Open images…
+Abrir imagens…
+
+Open in Explorer
+Abrir no Explorer
+
+Open in new tab
+Abrir em nova aba
+
+Open in new window
+Abrir em nova janela
+
+Open in Windows Explorer
+Abrir no Explorer do Windows
+
+Open in winshell
+Abrir no winshell
+
+Open its folder
+Abrir a pasta dele
+
+Open link
+Abrir o link
+
+Open Settings
+Abrir os Ajustes
+
+Open terminal here
+Abrir terminal aqui
+
+Open the calendar and notifications
+Abrir o calendário e os avisos
+
+Open the notepad
+Abrir o bloco de notas
+
+Open the quick panel
+Abrir o painel rápido
+
+Open the task manager
+Abrir o gerenciador de tarefas
+
+Open the tray
+Abrir a bandeja
+
+Open this folder
+Abrir esta pasta
+
+Open Windows notifications
+Abrir os avisos do Windows
+
+Open Windows Settings
+Abrir as Configurações do Windows
+
+Open with
+Abrir com
+
+Open with the code
+Abrir com o código
+
+Open with the PC
+Abrem com o PC
+
+Open with…
+Abrir com…
+
+Open {t}
+Abrir {t}
+
+Open {} with the PC
+Abrir {} com o PC
+
+Open · {}
+Aberta · {}
+
+Open: anyone nearby can see what goes through it
+Aberta: qualquer um por perto pode ver o que passa
+
+Opened by
+Quem abriu
+
+Opening
+Abrindo
+
+Opening {s} opens another program instead
+Abrir {s} abre outro programa no lugar
+
+Opening…
+Abrindo…
+
+Opens a program, a file or a folder with the keys you choose
+Abre um programa, um arquivo ou uma pasta com as teclas que você escolher
+
+opens accessibility settings
+abre a acessibilidade
+
+opens clipboard history
+abre o histórico do que você copiou
+
+opens Copilot
+abre o Copilot
+
+opens notifications
+abre os avisos
+
+Opens only once, then leaves the list
+Abre uma vez só e sai da lista
+
+opens quick settings
+abre as configurações rápidas
+
+opens screen casting
+abre a transmissão de tela
+
+opens search
+abre a pesquisa
+
+opens the admin menu
+abre o menu de administração
+
+opens the Feedback Hub
+abre o Hub de Comentários
+
+opens the Game Bar
+abre a Barra de Jogos
+
+opens the Run box
+abre o Executar
+
+opens widgets
+abre os widgets
+
+opens window snapping
+abre os encaixes de janela
+
+opens Windows Settings
+abre as Configurações do Windows
+
+opens with the PC again
+volta a abrir com o PC
+
+Open…
+Abrir…
+
+Optical drive
+Disco óptico
+
+Optional features
+Recursos opcionais
+
+Options
+Opções
+
+Or drag a file here, or paste with Ctrl+V.
+Ou arraste um arquivo para cá, ou cole com Ctrl+V.
+
+Orange
+Laranja
+
+order holds still while the mouse moves here
+ordem parada enquanto o mouse se move aqui
+
+Orientation
+Orientação
+
+Original
+Original
+
+Original folder
+Pasta original
+
+Other apps
+Outros aplicativos
+
+Other file types
+Outros tipos de arquivo
+
+Other files
+Outros arquivos
+
+Other one only
+Só o outro
+
+Other people
+Outras pessoas
+
+Other running services need this one. Stop those first.
+Outros serviços que estão rodando precisam deste. Pare os outros primeiro.
+
+Other users
+Outros usuários
+
+Others
+Outros
+
+Out of
+De um total de
+
+Outline on the window in use
+Contorno na janela em uso
+
+Output per app
+Saída por aplicativo
+
+Over 1 GB
+Mais de 1 GB
+
+Over 100 MB
+Mais de 100 MB
+
+Overall
+Geral
+
+Overrides a Windows component for your account only
+Encobre um componente do Windows só na sua conta
+
+Page of the file
+Página do arquivo
+
+Page {} of {n}
+Página {} de {n}
+
+Pages
+Páginas
+
+Pair a device
+Parear um aparelho
+
+Paired
+Pareado
+
+Paste
+Colar
+
+Paste an image or file
+Colar imagem ou arquivo
+
+Paste shortcut
+Colar atalho
+
+Pasted
+Colada
+
+Pasted image
+Imagem colada
+
+Pasted image – Images
+Imagem colada – Imagens
+
+Pasting works in any program. These read on their own, without you pasting; the ones turned off are blocked.
+Colar funciona em qualquer programa. Estes leem sozinhos, sem você colar; os desligados são barrados.
+
+Path copied
+Caminho copiado
+
+Paths copied
+Caminhos copiados
+
+Pause
+Pausar
+
+Paused
+Pausado
+
+paused
+pausado
+
+Paused until {}.
+Pausadas até {}.
+
+Paused: it uses no processor, but stays in memory.
+Pausado: não gasta processador, mas continua na memória.
+
+Paused|updates
+Pausadas
+
+Pausing {nome} would freeze Windows, so it wasn't paused.
+Pausar {nome} travaria o Windows, então não pausei.
+
+PDF documents
+Documentos PDF
+
+Pen
+Caneta
+
+Permission
+Permissão
+
+Photo
+Foto
+
+Photos
+Fotos
+
+Photos and videos
+Fotos e vídeos
+
+Pick up where you left off
+Continuar de onde parou
+
+Pictures
+Imagens
+
+Pin here
+Fixar aqui
+
+Pin to bar
+Fixar na barra
+
+Pin to sidebar
+Fixar na lateral
+
+PIN, fingerprint, face and password
+PIN, digital, rosto e senha
+
+Pinned
+Fixadas
+
+Pinned and open programs, as icons
+Os fixados e os abertos, em ícones
+
+Place: {}
+Local: {}
+
+Play
+Tocar
+
+Play through
+Sair por
+
+Playing through {nome}
+Sai por {nome}
+
+Plugged in
+Na tomada
+
+Plugged in, 
+Na tomada, 
+
+Plugin {c}.ini. Runs {}: {}
+Plugin {c}.ini. Roda {}: {}
+
+Plugins
+Plugins
+
+Plugins folder
+Pasta dos plugins
+
+Portrait
+Em pé
+
+Portrait, flipped
+Em pé, invertida
+
+Position
+Lugar
+
+Power
+Energia
+
+Power and sleep
+Energia e suspensão
+
+Power, in Windows
+Energia, no Windows
+
+PowerShell profile
+Perfil do PowerShell
+
+Presentation
+Apresentação
+
+Presentations
+Apresentações
+
+Press the keys
+Aperte as teclas
+
+Press the keys…
+Aperte as teclas…
+
+Preview
+Prévia
+
+Preview panel (Alt+P)
+Painel de prévia (Alt+P)
+
+Preview width
+Largura da prévia
+
+Previous
+Anterior
+
+Previous (←)
+Anterior (←)
+
+Previous and next
+Anterior e próxima
+
+Previous frame
+Quadro anterior
+
+Previous month
+Mês anterior
+
+Previous page
+Página anterior
+
+Previous track
+Anterior
+
+Print
+Imprimir
+
+Printers and scanners
+Impressoras e scanners
+
+Printing was interrupted.
+A impressão foi interrompida.
+
+Print…
+Imprimir…
+
+Priority
+Prioridade
+
+Privacy
+Privacidade
+
+Private network: devices at home can see this PC.
+Rede particular: os aparelhos da casa podem ver este PC.
+
+Process
+Processo
+
+Processes
+Processos
+
+Processor
+Processador
+
+Processor: {} ({} cores, {} threads)
+Processador: {} ({} núcleos, {} processos lógicos)
+
+program
+programa
+
+Program data
+Dados dos programas
+
+Program options
+Opções do programa
+
+Program or file
+Programa ou arquivo
+
+Program redirect
+Desvio de programa
+
+Programs
+Programas
+
+programs
+programas
+
+Programs (x86)
+Programas (x86)
+
+Programs on the bar
+Programas na barra
+
+Programs that don't identify themselves were blocked {}.
+Programas que não se identificam foram barrados {}.
+
+Programs that open files
+Programas que abrem arquivos
+
+Programs that open with the PC
+Programas que abrem com o PC
+
+Programs · {} blocked
+Programas · {} barradas
+
+Projecting to this PC
+Projetar neste PC
+
+Properties
+Propriedades
+
+Protected
+Protegido
+
+Proxy
+Proxy
+
+Public network: this PC is hidden from the others.
+Rede pública: este PC fica escondido dos outros.
+
+Publisher
+Editor
+
+Put at top of list
+Pôr no começo da lista
+
+Putting everything back as it was
+Devolvendo tudo como estava
+
+Quality
+Qualidade
+
+Quick look
+Visão rápida
+
+Quick look only shows images
+A visão rápida mostra só imagens
+
+Quick panel
+Painel rápido
+
+Quit winshell
+Sair do winshell
+
+Ratio locked: unlock it
+Proporção presa: soltar
+
+Ratio {nome}
+Proporção {nome}
+
+Read as &administrator
+Ler como &administrador
+
+Reading
+Lendo
+
+Reading again
+Lendo de novo
+
+Reading is stopped. Continue
+A leitura está parada. Continuar
+
+Reading the processes…
+Lendo os processos…
+
+Reading the services…
+Lendo os serviços…
+
+Reading the sound devices…
+Lendo os aparelhos de som…
+
+Reading the Windows theme…
+Lendo o tema do Windows…
+
+Reading what opens with the PC…
+Lendo o que abre com o PC…
+
+Reading...
+Lendo...
+
+Reads temperatures for winshell Tasks. Runs only while the Monitor screen is open.
+Lê temperaturas para o Tarefas do winshell. Roda só com a tela Monitor aberta.
+
+Ready
+Pronto
+
+Recent
+Recentes
+
+Recovery
+Recuperação
+
+Recovery code
+Código de recuperação
+
+Recycle Bin
+Lixeira
+
+Redo
+Refazer
+
+Refresh
+Atualizar
+
+Refresh rate
+Atualização
+
+Registry (once)
+Registro (uma vez)
+
+Registry (Run)
+Registro (Run)
+
+Reinstall
+Reinstalar
+
+Remote desktop
+Área de trabalho remota
+
+Remove
+Remover
+
+Remove from favorites
+Tirar das favoritas
+
+Remove from the list
+Remover da lista
+
+Remove from top of list
+Tirar do começo da lista
+
+Remove winshell?
+Remover o winshell?
+
+Remove, repair or move to another disk
+Remover, consertar ou mover para outro disco
+
+Removing
+Removendo
+
+Removing the programs
+Tirando os programas
+
+Rename
+Renomear
+
+Rename in Windows
+Renomear no Windows
+
+Rename several
+Renomear vários
+
+Rename {}
+Renomear {}
+
+Renamed
+Renomeado
+
+renamed
+renomeado
+
+Rename…
+Renomear…
+
+Renaming
+Renomeando
+
+Reopen the last closed one
+Reabrir a última fechada
+
+Replace
+Substituir
+
+Replace original
+Trocar original
+
+Replace sends what's here to the Recycle Bin. Keep both renames what's arriving.
+Substituir manda o que está aqui para a Lixeira. Manter os dois muda o nome do que chega.
+
+Replace Task Manager and Notepad
+Trocar o Gerenciador de Tarefas e o Bloco de Notas
+
+Replace the original file?
+Trocar o arquivo original?
+
+Replaces your account's entire registry at sign-in
+Substitui todo o registro da sua conta no logon
+
+Resize
+Mudar tamanho
+
+Resolution
+Resolução
+
+responding
+responde
+
+Restart
+Reiniciar
+
+Restart needed
+Falta reiniciar
+
+Restart the computer?
+Reiniciar o computador?
+
+Restart the PC to finish an update.{quieto}
+Reinicie o PC para terminar uma atualização.{quieto}
+
+Restarting {titulo}…
+Reiniciando {titulo}…
+
+Restore
+Restaurar
+
+Restore it to open it
+Restaure para poder abrir
+
+restored
+restaurado
+
+Restoring {}
+Restaurando {}
+
+Results
+Resultados
+
+Right
+Direita
+
+Right side
+Lado direito
+
+Rotate
+Girar
+
+Rotate left
+Girar para a esquerda
+
+Rotate right
+Girar para a direita
+
+Round the corners
+Arredondar os cantos
+
+Router
+Roteador
+
+Router and DNS
+Roteador e DNS
+
+Router: {}\nDNS: {}
+Roteador: {}\nDNS: {}
+
+RS, PY, TS, C and others
+RS, PY, TS, C e outros
+
+Running
+Rodando
+
+Runs as administrator, but any program in your account can change {n}
+Roda como administrador, mas qualquer programa da sua conta pode alterar {n}
+
+Runs something hidden on a system event
+Executa algo escondido por evento do sistema
+
+Same as the maximize button
+O mesmo que o botão de maximizar
+
+Same as Windows
+Como no Windows
+
+Same as Windows ({})
+O do Windows ({})
+
+Same picture on both
+Mesma imagem nos dois
+
+Sat
+sáb.
+
+Saturation
+Saturação
+
+Saturday
+Sábado
+
+Saturday|day
+sábado
+
+Save &as...\tCtrl+Shift+S
+Salvar &como...\tCtrl+Shift+S
+
+Save a copy
+Salvar cópia
+
+Save a copy…
+Salvar cópia…
+
+Save or discard your edit to play the animation
+Salve ou descarte a edição para tocar a animação
+
+Save over original
+Salvar por cima
+
+Save over original…
+Salvar por cima…
+
+Save what I copy
+Guardar o que eu copio
+
+Saved in {d}
+Salva em {d}
+
+Saved over the original
+Salva por cima do original
+
+Saving is off. Turn it on in Programs.
+Guardar está desligado. Ligue em Programas.
+
+Saving…
+Salvando…
+
+Scale
+Escala
+
+Scheduled task
+Tarefa agendada
+
+Screen refresh rate
+Atualização da tela
+
+Scroll bar
+Rolagem
+
+Scrolling
+Roláveis
+
+Scrolling windows
+Janelas roláveis
+
+Search
+Procurar
+
+Search (Ctrl+F)
+Buscar (Ctrl+F)
+
+Search and install from the Windows screen.{quieto}
+Procure e instale pela tela do Windows.{quieto}
+
+Search and open
+Buscar e abrir
+
+Search and open anything
+Buscar e abrir qualquer coisa
+
+Search and paste again. Ctrl + Shift + V pastes text only in any program
+Busca e cola de novo. Ctrl + Shift + V cola só o texto em qualquer programa
+
+Search in {}
+Buscar em {}
+
+Search looks at the name, the folder, the service and the process number.
+A busca olha o nome, a pasta, o serviço e o número do processo.
+
+Search looks at the service name and the process number.
+A busca olha o nome do serviço e o número do processo.
+
+Search program or number
+Procurar programa ou número
+
+Search what you copied
+Buscar no que você copiou
+
+Search your files
+Buscar nos seus arquivos
+
+Searching
+Buscando
+
+Searching for networks…
+Procurando redes…
+
+Searching the network
+Procurando na rede
+
+Searching…
+Procurando…
+
+second
+segundo
+
+seconds
+segundos
+
+seconds after signing in
+segundos depois de entrar na conta
+
+Security
+Segurança
+
+See changes
+Ver mudanças
+
+See details
+Ver detalhes
+
+See in Microsoft Store
+Ver na Microsoft Store
+
+See in Processes
+Ver em Processos
+
+See the connection
+Ver a conexão
+
+See the process
+Ver o processo
+
+See the router and DNS
+Ver o roteador e o DNS
+
+See the window
+Ver a janela
+
+See this PC's address
+Ver o endereço deste PC
+
+See what takes space
+Ver o que ocupa
+
+See what you copied
+Ver o que você copiou
+
+See which
+Ver quais
+
+See who opened it
+Ver quem abriu
+
+Select &all
+Selecionar t&udo
+
+Select &all\tCtrl+A
+Selecionar t&udo\tCtrl+A
+
+Select an item to see its details.
+Selecione um item para ver os detalhes.
+
+Select an item to see its details.\r\n\r\nCouldn't read:\r\n{}
+Selecione um item para ver os detalhes.\r\n\r\nNão consegui ler:\r\n{}
+
+Selection, main buttons and switches
+Seleção, botões principais e chaves
+
+Send each program to a different device
+Mandar cada programa para um aparelho diferente
+
+Send the picture to a TV or projector
+Mandar a imagem para uma TV ou projetor
+
+Send the window to the other monitor
+Mandar a janela para o outro monitor
+
+Sep
+set.
+
+September
+setembro
+
+September|title
+Setembro
+
+Service
+Serviço
+
+service
+serviço
+
+service runs
+serviço roda
+
+Services
+Serviços
+
+Services are changed on the Windows screen
+Serviços se mudam na tela do Windows
+
+Services from other programs
+Serviços de outros programas
+
+services run
+serviços rodam
+
+Set as wallpaper…
+Definir como papel de parede…
+
+Set by a rule on this PC
+Imposto por uma regra do PC
+
+Setting
+Ajuste
+
+Setting up the two helpers
+Preparando os dois ajudantes
+
+Settings
+Ajustes
+
+Settings, colors and shortcuts
+Ajustes, cores e atalhos
+
+Share internet
+Compartilhar internet
+
+Short name
+Nome curto
+
+Shortcut
+Atalho
+
+Shortcut for files
+Atalho dos arquivos
+
+Shortcut for what you copied
+Atalho do que você copiou
+
+Shortcuts
+Atalhos
+
+Shorter
+Mais baixa
+
+Show
+Mostrar
+
+Show &Windows items
+Mostrar itens do &Windows
+
+Show all
+Mostrar todas
+
+Show code
+Mostrar código
+
+Show desktop
+Mostrar área de trabalho
+
+Show extensions
+Mostrar extensões
+
+Show hidden files
+Mostrar arquivos ocultos
+
+Show in folder
+Mostrar na pasta
+
+Show less
+Mostrar menos
+
+Show the desktop
+Mostrar a área de trabalho
+
+Show the processes
+Mostrar os processos
+
+Showing hidden files
+Mostrando arquivos ocultos
+
+Shown on the bar
+Ficam na barra
+
+shows open windows
+mostra as janelas abertas
+
+shows the desktop
+mostra a área de trabalho
+
+Shows whether your voice gets through. Nothing is recorded.
+Mostra se a sua voz chega. Nada é gravado.
+
+Shuffle
+Aleatório
+
+Shut down
+Desligar
+
+Shut down the computer?
+Desligar o computador?
+
+Sign in to Windows
+Entrar no Windows
+
+Sign out
+Sair da conta
+
+Sign out?
+Sair da conta?
+
+Sign-in options
+Opções de entrada
+
+Sign-in to the network needed
+Falta entrar na rede
+
+Signed by
+Assinado por
+
+Silence
+Silêncio
+
+Size
+Tamanho
+
+Size of letters, buttons and icons
+Tamanho de letras, botões e ícones
+
+Skip
+Pular
+
+Sleep
+Suspender
+
+Slideshow
+Apresentação
+
+Small
+Pouco
+
+Smallest first
+Menores primeiro
+
+Snap the window
+Encaixar a janela
+
+snaps the window to a side
+encaixa a janela na tela
+
+Some characters don't exist in {}.\n\nDo you want to save as UTF-8 so nothing is lost?
+Há caracteres que não existem em {}.\n\nDeseja salvar em UTF-8 para não perder nada?
+
+Something here already has that name
+Já existe um com esse nome
+
+Something is still in progress
+Ainda há algo em andamento
+
+something there already has that name
+já existe um com esse nome
+
+Sort and group
+Ordenar e agrupar
+
+Sort by
+Ordenar por
+
+Sort by name
+Ordenar por nome
+
+Sort by process number
+Ordenar pelo número do processo
+
+Sort by {}
+Ordenar por {}
+
+Sound
+Som
+
+Sound device
+Aparelho de som
+
+Sound devices
+Dispositivos de som
+
+Sound off
+Som desligado
+
+Sound output
+Saída de som
+
+Sound, brightness, network and music
+Som, brilho, rede e música
+
+Source
+Origem
+
+Space
+Espaço
+
+Space between them
+Espaço entre elas
+
+Space between windows
+Distância entre as janelas
+
+Span the monitors
+Estender pelos monitores
+
+Speak: the bar goes up when your voice gets through. Nothing is recorded.
+Fale: a barra sobe quando a sua voz chega. Nada é gravado.
+
+Speakers
+Caixas de som
+
+Speech
+Fala
+
+Speech and privacy
+Fala e privacidade
+
+Speed
+Velocidade
+
+Spreadsheet
+Planilha
+
+Spreadsheets
+Planilhas
+
+Springs, shapes that change and icons that draw themselves
+Molas, formas que mudam e ícones que se desenham
+
+Stack to the left, or take off the stack
+Empilhar à esquerda, ou tirar da pilha
+
+Standard account
+Conta comum
+
+Start
+Iniciar
+
+Start with Windows
+Iniciar com o Windows
+
+Started after {}
+Começou aos {}
+
+started {} after sign-in
+começou {} depois de entrar
+
+Starting winshell
+Abrindo o winshell
+
+Starting {titulo}…
+Iniciando {titulo}…
+
+Starts
+Começa
+
+starts voice typing
+liga o ditado por voz
+
+Startup
+Inicialização
+
+Startup folder
+Pasta Inicializar
+
+Startup folder was moved
+Pasta Inicializar mudou de lugar
+
+Startup items
+Itens que iniciam
+
+Startup programs
+Programas na inicialização
+
+Startup, in Windows
+Inicialização, no Windows
+
+Status
+Situação
+
+Stay here
+Continuar aqui
+
+stick
+pente
+
+sticks
+pentes
+
+Stop
+Parar
+
+Stop {}?
+Parar {}?
+
+Stopped
+Parado
+
+Stopping {titulo}…
+Parando {titulo}…
+
+Stopping…
+Parando…
+
+Storage
+Armazenamento
+
+Storage Sense
+Sensor de Armazenamento
+
+Store app
+Aplicativo da Loja
+
+Store app: change it on the Windows screen
+Aplicativo da Loja: muda na tela do Windows
+
+Straighten
+Nivelar
+
+Stretch
+Esticar
+
+Sun
+dom.
+
+Sunday
+Domingo
+
+Sunday|day
+domingo
+
+Suspended until restart
+Suspensa até reiniciar
+
+Switch between landscape and portrait
+Trocar entre deitada e em pé
+
+Switch between the two
+Alternar os dois
+
+Switch to winshell
+Passar para o winshell
+
+Switch windows
+Trocar de janela
+
+Switch workspaces with the keyboard
+Trocar de área com o teclado
+
+System
+Sistema
+
+System file
+Arquivo do sistema
+
+System files
+Arquivos do sistema
+
+Tab shows the others.
+Tab mostra os outros.
+
+Take the column straight there
+Levar a coluna direto
+
+Taken
+Tirada
+
+Takes every copy to another device
+Leva cada cópia para outro aparelho
+
+Takes on disk
+Ocupa no disco
+
+Tall
+Alta
+
+Taller
+Mais alta
+
+Tap another monitor in the drawing to change its settings
+Toque em outro monitor no desenho para mudar os ajustes dele
+
+task
+tarefa
+
+Task folder {nome}
+Pasta de tarefas {nome}
+
+Task manager
+Gerenciador de tarefas
+
+Task Manager and Notepad
+Gerenciador de Tarefas e Bloco de Notas
+
+Task Scheduler
+Agendador de Tarefas
+
+Tasks
+Tarefas
+
+tasks
+tarefas
+
+Tasks at sign-in
+Tarefas ao entrar
+
+Tasks in {nome}
+Tarefas em {nome}
+
+Tasks only an administrator can see
+Tarefas que só um administrador pode ver
+
+Telling Windows about winshell
+Apresentando o winshell ao Windows
+
+Temperature
+Temperatura
+
+Temperatures
+Temperaturas
+
+Temporary files, recycle bin and update leftovers. You choose what goes.
+Arquivos temporários, lixeira e o que sobrou de atualizações. Você escolhe o que sai.
+
+Test
+Testar
+
+Test mode: nothing was changed.
+Modo de teste: nada foi mudado.
+
+Test the microphone
+Testar o microfone
+
+Text
+Textos
+
+Text document
+Documento de texto
+
+Text documents (*.txt)
+Documentos de texto (*.txt)
+
+Text only
+Só o texto
+
+Text size
+Tamanho do texto
+
+That file no longer exists.
+Esse arquivo não existe mais.
+
+That item is no longer on the list.
+Esse item não está mais na lista.
+
+That monitor is no longer connected.
+Esse monitor não está mais ligado.
+
+That name is reserved by Windows.
+Esse nome é reservado pelo Windows.
+
+That one closes windows in almost every program.
+Essa fecha janelas em quase todo programa.
+
+That sound is no longer open.
+Esse som não está mais aberto.
+
+The bar and the launcher open when you sign in
+A barra e o lançador abrem quando você entra
+
+The button that opens search for everything
+O botão que abre a busca de tudo
+
+the connection dropped
+a conexão caiu
+
+The content couldn't be read. The copy or download may have stopped halfway.
+O conteúdo não pôde ser lido. A cópia ou o download pode ter parado no meio.
+
+The desktop background becomes “{nome}”.
+O fundo da área de trabalho passa a ser “{nome}”.
+
+the destination disk is full
+o disco de destino está cheio
+
+The disk is full
+O disco está cheio
+
+The disk is full.
+O disco está cheio.
+
+The disk is write-protected.
+O disco está protegido contra gravação.
+
+The end of the file is missing: part of the image no longer exists.
+O fim do arquivo está faltando: parte da imagem não existe mais.
+
+The file
+O arquivo
+
+The file changed or was lost on disk. Your other items are fine.
+O arquivo mudou ou se perdeu no disco. Os outros itens não foram afetados.
+
+the file changed; nothing was deleted
+o arquivo mudou; nada foi apagado
+
+The file didn't come back from the Recycle Bin.
+O arquivo não voltou da Lixeira.
+
+The file is damaged
+O arquivo está danificado
+
+the file is damaged
+o arquivo está estragado
+
+The file is empty
+O arquivo está vazio
+
+The file is no longer here.
+O arquivo não está mais aqui.
+
+The file no longer exists
+O arquivo não existe mais
+
+The file no longer exists: it's safe to turn this off
+O arquivo não existe mais: pode desligar sem medo
+
+The file {c}.ini is no longer in the folder
+O arquivo {c}.ini não está mais na pasta
+
+The first {} results
+Os primeiros {} resultados
+
+the folder
+a pasta
+
+The folder no longer exists.
+A pasta não existe mais.
+
+The folders above add up to {}. Outside them there's {}, such as system files and backups.
+As pastas acima somam {}. Fora delas há {}, como arquivos do sistema e cópias de segurança.
+
+The full list, including what belongs to Windows
+A lista inteira, com o que é do Windows também
+
+The history didn't open
+O histórico não abriu
+
+The history is encrypted and only opens in your account on this PC. This code opens it if the Windows account is ever rebuilt. Keep it somewhere outside this computer.
+O histórico fica cifrado e só abre na sua conta deste PC. Este código o abre se a conta do Windows for refeita. Guarde fora do computador.
+
+The history key no longer works
+A chave do histórico não abre
+
+The icons next to the clock
+Os ícones ao lado do relógio
+
+The last copy wasn't saved: {e}
+A última cópia não foi guardada: {e}
+
+The last one is always empty
+A última está sempre vazia
+
+The layout winshell came with
+A montagem que veio com o winshell
+
+The main key is missing.
+Falta a tecla principal.
+
+The monitor didn't accept that option. Nothing changed.
+O monitor não aceitou essa opção. Nada mudou.
+
+The monitor didn't accept the brightness change.
+O monitor não aceitou mudar o brilho.
+
+The monitor didn't accept the HDR change.
+O monitor não aceitou mudar o HDR.
+
+The monitor obeys through the cable
+O monitor obedece pelo cabo
+
+The name is over 255 characters.
+O nome passou de 255 letras.
+
+The name is too long.
+O nome está comprido demais.
+
+The name is written in a way Registry Editor doesn't show
+O nome foi escrito de um jeito que o Editor do Registro não mostra
+
+The name of what's in front. Click to see every open window
+Nome do que está na frente. Clique mostra todas as janelas abertas
+
+The network computer didn't respond
+O computador da rede não respondeu
+
+The one from winshell
+O do winshell
+
+The one in use. The program may still ask if you want to save
+A que está em uso. O programa ainda pode perguntar se quer salvar
+
+The ones under the clock on the bar
+Os do relógio da barra
+
+The original place no longer exists.
+O lugar original não existe mais.
+
+The part that changes Windows stopped halfway (code {c}).
+A parte que muda o Windows parou no meio (código {c}).
+
+the path would be too long
+o caminho ficaria longo demais
+
+The processor didn't answer. It needs the PawnIO driver, or MSI Afterburner open.
+O processador não respondeu. Ele precisa do driver PawnIO, ou do MSI Afterburner aberto.
+
+The Recycle Bin is empty
+A Lixeira está vazia
+
+The saved file came out incomplete. Nothing was replaced.
+O arquivo gravado saiu incompleto. Nada foi trocado.
+
+The saved file couldn't be read back. Nothing was replaced.
+O arquivo gravado não pôde ser lido de volta. Nada foi trocado.
+
+the screen and the PC always stay on
+a tela e o PC ficam sempre ligados
+
+the screen turns off {}, the PC sleeps {}
+a tela apaga {}, o PC suspende {}
+
+The service didn't respond in time.
+O serviço não respondeu a tempo.
+
+The service is changing…
+O serviço está mudando…
+
+The signature doesn't match: the file may have been changed
+A assinatura não confere: o arquivo pode ter sido mudado
+
+The signature of {n} isn't valid
+A assinatura de {n} não é válida
+
+The text has an invalid character. Save as UTF-16 LE to keep everything.
+O texto tem um caractere inválido. Salve em UTF-16 LE para manter tudo.
+
+The version that was open didn't close. Sign out and back in to finish.
+A versão que estava aberta não fechou. Saia da conta e entre de novo para terminar.
+
+The Windows bar, folders, Task Manager and Notepad go back to how they were. Your settings and what you copied stay in your user folder, in case you come back.
+A barra, as pastas, o Gerenciador de Tarefas e o Bloco de Notas do Windows voltam a ser como eram. Seus ajustes e o que você copiou continuam na sua pasta de usuário, caso você volte.
+
+The Windows disk is encrypted
+O disco do Windows está criptografado
+
+The Windows key alone opens winshell's launcher. When off, it opens the Windows one
+A tecla Windows sozinha abre o lançador do winshell. Desligado, abre o do Windows
+
+The winshell image viewer
+O visualizador de imagens do winshell
+
+The winshell text editor
+O editor de texto do winshell
+
+Themes
+Temas
+
+There are {} hidden files here.
+Há {} arquivos ocultos aqui.
+
+There's 1 hidden file here.
+Há 1 arquivo oculto aqui.
+
+There's already a file with this name.
+Já existe um arquivo com este nome.
+
+There's already a “{n}” here
+Já existe “{n}” aqui
+
+There's no image or file to paste
+Não há imagem nem arquivo para colar
+
+They work as long as you don't use the same keys above
+Valem enquanto você não usar as mesmas teclas acima
+
+They're all on the bar
+Todos estão na barra
+
+Thin
+Fina
+
+This account's Startup folder isn't in the default place
+A pasta Inicializar da conta não está no lugar padrão
+
+This choice only lasts until you exit: {e}
+A escolha vale só até sair: {e}
+
+This code doesn't open the history
+Este código não abre o histórico
+
+This disk isn't connected
+Este disco não está conectado
+
+This file has characters that would be lost when saving. It was opened as read-only.
+Este arquivo tem caracteres que se perderiam ao salvar. Abri somente para leitura.
+
+This file is over 256 MB. It's too big for the notepad.
+Este arquivo passa de 256 MB. É grande demais para o bloco de notas.
+
+This file isn't an image Windows can read
+Este arquivo não é uma imagem que o Windows leia
+
+This file mixes line ending types. When saved, they all become {}.
+Este arquivo mistura tipos de fim de linha. Ao salvar, todos ficam {}.
+
+This file was opened as read-only.
+Este arquivo foi aberto somente para leitura.
+
+This folder
+Esta pasta
+
+This folder doesn't exist
+Esta pasta não existe
+
+This folder is empty
+Esta pasta está vazia
+
+This folder: {}
+Esta pasta: {}
+
+This format only allows saving a copy
+Este formato só permite salvar uma cópia
+
+This happens when the Windows account is rebuilt. Type the code you saved above. Nothing was deleted.
+Isso acontece quando a conta do Windows é refeita. Digite acima o código que você guardou. Nada foi apagado.
+
+This image
+Esta imagem
+
+This image couldn't be opened.
+Esta imagem não pôde ser aberta.
+
+This image is no longer here
+Esta imagem não está mais aqui
+
+This image is too big to copy. Copy the file.
+Esta imagem é grande demais para copiar. Copie o arquivo.
+
+This installer is damaged. Download it again.
+Este instalador está danificado. Baixe de novo.
+
+This is the main monitor: the bar and notifications live here
+É o monitor principal: a barra e os avisos ficam nele
+
+This item is damaged and can't be pasted.
+Este item foi danificado e não pode ser colado.
+
+This item's name has characters that can't be passed along safely.
+O nome deste item tem caracteres que não dá para repassar com segurança.
+
+This list
+Esta lista
+
+This monitor can't be controlled through the cable. Use its own buttons.
+Este monitor não aceita controle pelo cabo. Use os botões dele.
+
+This monitor doesn't support it
+Este monitor não oferece
+
+This network asks for a sign-in page: open the browser. 
+Esta rede pede uma página de entrada: abra o navegador. 
+
+This PC
+Este computador
+
+This PC has an older version of Windows, where winshell was never tested. Nothing was changed.
+Este PC tem um Windows mais antigo, em que o winshell nunca foi testado. Nada foi mudado.
+
+This PC has no Bluetooth
+Este PC não tem Bluetooth
+
+This PC has no Wi-Fi
+Este PC não tem Wi-Fi
+
+This PC's address
+Endereço deste PC
+
+This PC, {ip}
+Este PC, {ip}
+
+This PC|network
+Este PC
+
+This place has no Recycle Bin
+Este lugar não tem Lixeira
+
+This plugin took more than 15 seconds and was stopped.
+Este plugin levou mais de 15 segundos e foi encerrado.
+
+This plugin's command didn't open. Check the \"comando\" line in its file.
+O comando deste plugin não abriu. Confira a linha \"comando\" do arquivo dele.
+
+This program
+Este programa
+
+This service can't be stopped.
+Este serviço não aceita ser parado.
+
+This service is disabled.
+Este serviço está desativado.
+
+This service no longer exists.
+Este serviço não existe mais.
+
+This task's name has characters that can't be passed along safely.
+O nome desta tarefa tem caracteres que não dá para repassar com segurança.
+
+This version is installed. You can put the files back or change the choices.
+Esta versão está instalada. Dá para repor os arquivos ou mudar as escolhas.
+
+This week
+Esta semana
+
+This will disconnect: {}. If your mouse or keyboard is among them, have another one at hand.
+Vai desconectar: {}. Se o seu mouse ou teclado estiver entre eles, tenha outro por perto.
+
+thread
+processo ao mesmo tempo
+
+threads
+processos ao mesmo tempo
+
+Three keys to get started. The rest is in Settings, Shortcuts.
+Três teclas para começar. O resto está em Ajustes, Atalhos.
+
+Thu
+qui.
+
+Thursday
+Quinta-feira
+
+Thursday|day
+quinta
+
+Tile
+Lado a lado
+
+Tiling
+Janelas
+
+time
+vez
+
+Time and &date\tF5
+&Hora/data\tF5
+
+Time per photo
+Tempo de cada foto
+
+Time per photo: {tempo}
+Tempo de cada foto: {tempo}
+
+Time, date and notifications. Click to open the calendar
+Hora, dia e avisos. Clique abre o calendário
+
+times
+vezes
+
+Title
+Título
+
+To paste into a request for help. No serial numbers or account data.
+Para colar em um pedido de ajuda. Sem número de série nem dados da conta.
+
+Today
+Hoje
+
+Today, {}:{}
+Hoje, {}:{}
+
+too big to store
+grande demais para guardar
+
+Too dark for the background
+Escura demais para o fundo
+
+too hot
+quente demais
+
+too many files this month
+arquivos demais neste mês
+
+Top left corner
+Canto de cima à esquerda
+
+Top of the chart
+Topo do gráfico
+
+Top right corner
+Canto de cima à direita
+
+Top side
+Lado de cima
+
+Touchpad
+Touchpad
+
+Traffic
+Tráfego
+
+Traffic now
+Tráfego agora
+
+Tray
+Bandeja
+
+Tried to read {vezes} and was blocked
+Tentou ler {vezes} e foi barrado
+
+Troubleshoot
+Solução de problemas
+
+Try again
+Tentar de novo
+
+Try another word, or just the beginning of it.
+Tente outra palavra ou só o começo dela.
+
+Try closing and opening again.
+Tente fechar e abrir de novo.
+
+Try removing a filter.
+Tente tirar algum filtro.
+
+Tue
+ter.
+
+Tuesday
+Terça-feira
+
+Tuesday|day
+terça
+
+Turn off
+Desligar
+
+Turn off Bluetooth?
+Desligar o Bluetooth?
+
+Turn on
+Ligar
+
+Turn on \"{}\"?
+Ligar \"{}\"?
+
+Turn scrolling windows on or off
+Ligar ou desligar as janelas roláveis
+
+Turn sound off
+Desligar o som
+
+Turn sound on
+Ligar o som
+
+Turns off Wi-Fi and Bluetooth at once
+Desliga Wi-Fi e Bluetooth de uma vez
+
+Twice a second
+Duas vezes por segundo
+
+Two thirds
+Dois terços
+
+TXT, MD, JSON and LOG
+TXT, MD, JSON e LOG
+
+Type
+Tipo
+
+Type a name
+Escreva um nome
+
+Type a name.
+Escreva um nome.
+
+Type a path, like C:\\ or %APPDATA%
+Digite um caminho, como C:\\ ou %APPDATA%
+
+Type the address in the path, like \\\\name\\folder.
+Digite o endereço no caminho, como \\\\nome\\pasta.
+
+Typing
+Digitação
+
+Under 1 MB
+Menos de 1 MB
+
+Undo
+Desfazer
+
+Undoing
+Desfazendo
+
+Undone
+Desfeito
+
+Unmute
+Ligar o som de
+
+Unmute the microphone
+Ligar o microfone
+
+Unnamed icon
+Ícone sem nome
+
+Unpin
+Desafixar
+
+Unpin from bar
+Tirar da barra
+
+Untitled
+Sem título
+
+Up for
+Ligado há
+
+Up one level
+Subir um nível
+
+Up to 1 MB
+Até 1 MB
+
+Update
+Atualizar
+
+Update history
+Histórico de atualizações
+
+Update winshell
+Atualizar o winshell
+
+Updates
+Atualizações
+
+Uploading
+Enviando
+
+Uptime
+Tempo ligado
+
+Usage of each core
+Uso de cada núcleo
+
+Usage of each of the {n} cores
+Uso de cada um dos {n} núcleos
+
+Usage {}
+Uso {}
+
+USB drive
+Pendrive
+
+Use
+Usar
+
+Use 6 characters from 0 to F
+Use 6 letras de 0 a F
+
+Use as wallpaper?
+Usar como papel de parede?
+
+Used
+Ocupado
+
+using {} now
+usa {} agora
+
+UTF-16 LE without BOM
+UTF-16 LE sem BOM
+
+UTF-8 with BOM
+UTF-8 com BOM
+
+Version
+Versão
+
+Video
+Vídeo
+
+Videos
+Vídeos
+
+View
+Ver
+
+View at actual size
+Ver em tamanho real
+
+View in sequence
+Ver em sequência
+
+View: {nome}
+Visão: {nome}
+
+View|menu
+Exibir
+
+Violet
+Violeta
+
+Virtual
+Virtual
+
+Volume +
+Volume +
+
+Volume of {nome}
+Volume de {nome}
+
+Volume per app
+Volume por aplicativo
+
+Volume per program
+Volume por programa
+
+Volume −
+Volume −
+
+VPN
+VPN
+
+VPN, proxy, data usage and turning adapters on or off
+VPN, proxy, uso de dados e ligar ou desligar adaptadores
+
+W
+O
+
+Waiting for the network
+Esperando a rede
+
+Waiting for your answer to Windows
+Esperando a sua resposta ao Windows
+
+Wallpaper
+Papel de parede
+
+Wallpaper changed
+Papel de parede trocado
+
+Wallpaper fit
+Encaixe do papel de parede
+
+Warmer colors for the evening. Windows only lets you turn it on from its own screen.
+Tons mais quentes para a noite. O Windows só deixa ligar na tela dele.
+
+Warmth
+Calor
+
+Warning
+Atenção
+
+Was in
+Estava em
+
+Was {}
+Era {}
+
+Weather
+Clima
+
+Websites
+Sites
+
+Websites in {}
+Sites no {}
+
+Wed
+qua.
+
+Wednesday
+Quarta-feira
+
+Wednesday|day
+quarta
+
+weeks
+semanas
+
+What do you want to change?
+O que você quer mudar?
+
+What opens code
+O que abre código
+
+What opens email
+O que abre e-mail
+
+What opens music
+O que abre músicas
+
+What opens PDFs
+O que abre PDF
+
+What opens photos
+O que abre fotos
+
+What opens text
+O que abre textos
+
+What opens videos
+O que abre vídeos
+
+What starts with Windows
+O que começa com o Windows
+
+What takes space
+O que ocupa
+
+What was left out
+O que ficou de fora
+
+What you copied
+O que você copiou
+
+What you copy shows up here and stays after a restart.
+O que você copiar aparece aqui e continua depois de reiniciar.
+
+What's running on the PC
+O que está rodando no PC
+
+Whatever depends on this service stops working until it's back. It may start again when the PC turns on.
+O que depende deste serviço deixa de funcionar até ele voltar. Ele pode começar de novo quando o PC ligar.
+
+Wheel
+Roda
+
+When
+Quando
+
+When a program asks for it
+Quando um programa pede
+
+When a program plays something, its volume shows up here.
+Quando um programa tocar algo, o volume dele aparece aqui.
+
+When created
+Ao ser criada
+
+When needed
+Quando precisa
+
+When off, each window goes back to where it was
+Desligadas, cada janela volta para onde estava
+
+When off, what's already saved stays here. Anything a program marks as private, like passwords from a password manager, is never saved.
+Desligado, o que já foi guardado continua aqui. O que o programa marca como privado, como as senhas de um gerenciador, nunca é guardado.
+
+When PowerShell 7 opens
+Ao abrir o PowerShell 7
+
+When programs open
+Ao abrir programas
+
+When the PC is idle
+Com o PC ocioso
+
+When the program closes
+Quando o programa fecha
+
+When the program is opened
+Quando o programa é aberto
+
+When this type is opened
+Ao abrir esse tipo
+
+When Windows PowerShell opens
+Ao abrir o Windows PowerShell
+
+When Windows signals it
+Por aviso do Windows
+
+Where it is
+Onde fica
+
+Which window?
+Qual janela?
+
+Who can notify you, with or without sound
+Quem pode avisar, com som ou sem
+
+Who opened
+Quem abriu
+
+Who opened what
+Quem abriu quem
+
+Who reads what you copy
+Quem lê o que você copia
+
+Who's connected
+Quem está conectado
+
+Who's using the disk
+Quem usa o disco
+
+Who's using the graphics card
+Quem usa a placa de vídeo
+
+Who's using the memory
+Quem usa a memória
+
+Who's using the processor
+Quem usa o processador
+
+Why it can't be changed here
+Por que não muda aqui
+
+Wi-Fi
+Wi-Fi
+
+Wider
+Mais larga
+
+Width
+Largura
+
+Width of new windows
+Largura das janelas novas
+
+Win + 1 to 9
+Win + 1 a 9
+
+Win + 1 to 9 opens or shows each one, in bar order. Add Shift to open another window
+Win + 1 a 9 abre ou mostra cada um, na ordem da barra. Com Shift, abre mais uma janela
+
+Win + arrows
+Win + setas
+
+Win + Ctrl + 1 to 9 opens or shows each one, in bar order. Add Shift to open another window
+Win + Ctrl + 1 a 9 abre ou mostra cada um, na ordem da barra. Com Shift, abre mais uma janela
+
+Win + L locks the PC, and Windows won't give it up.
+Win + L tranca o PC, e o Windows não abre mão dela.
+
+Win + Shift + 1 to 9
+Win + Shift + 1 a 9
+
+Win + Shift + arrows
+Win + Shift + setas
+
+Win + {}: workspace {}. Add Shift to take the column along
+Win + {}: área {}. Com Shift, leva a coluna
+
+Win alone: launcher
+Win sozinha: lançador
+
+Win goes; add Shift to carry the window along; add Ctrl to change the size
+Win vai; com Shift, leva a janela junto; com Ctrl, muda o tamanho
+
+Win plus a number already belongs to winshell.
+Win com um número já é do winshell.
+
+Win with a number
+Win com número
+
+Window
+Janela
+
+Window or workspace above
+Janela ou área acima
+
+Window or workspace below
+Janela ou área abaixo
+
+Window to the left
+Janela da esquerda
+
+Window to the right
+Janela da direita
+
+Window {} of the miniature
+Janela {} da miniatura
+
+Windows
+Windows
+
+Windows applied it, but couldn't save it for next time.
+O Windows aplicou, mas não conseguiu gravar para a próxima vez.
+
+Windows Backup
+Backup do Windows
+
+Windows changes the image from time to time. Choose one for the slideshow.
+O Windows troca a imagem de tempos em tempos. Escolher uma para o rodízio.
+
+Windows colors
+Cores do Windows
+
+Windows couldn't compress the copy
+o Windows não comprimiu a cópia
+
+Windows couldn't do it.
+O Windows não conseguiu.
+
+Windows couldn't open that screen.
+O Windows não conseguiu abrir essa tela.
+
+Windows couldn't open this program.
+O Windows não conseguiu abrir este programa.
+
+Windows couldn't protect the key
+o Windows não protegeu a chave
+
+Windows couldn't save in this format.
+O Windows não conseguiu gravar neste formato.
+
+Windows couldn't save it.
+O Windows não conseguiu gravar.
+
+Windows couldn't use the monitors that way.
+O Windows não conseguiu usar os monitores desse jeito.
+
+Windows didn't accept that position
+O Windows não aceitou essa posição
+
+Windows didn't allow changing it from here. Use the Windows sound screen.
+O Windows não deixou trocar daqui. Use a tela de som do Windows.
+
+Windows didn't allow reading the processes
+O Windows não deixou ler os processos
+
+Windows didn't allow reading: {}.
+O Windows não deixou ler: {}.
+
+Windows didn't allow saving
+O Windows não deixou gravar
+
+Windows didn't confirm the device change.
+O Windows não confirmou a troca do aparelho.
+
+Windows didn't give permission.
+O Windows não deu permissão.
+
+Windows didn't keep the times of the last sign-in
+O Windows não guardou os tempos da última entrada
+
+Windows didn't list the monitors.
+O Windows não informou os monitores.
+
+Windows didn't open the clipboard.
+O Windows não abriu a área de transferência.
+
+Windows didn't save the change.
+O Windows não guardou a mudança.
+
+Windows didn't save the theme.
+O Windows não guardou o tema.
+
+Windows didn't say
+O Windows não informou
+
+Windows didn't say how the monitors are arranged.
+O Windows não informou a posição dos monitores.
+
+Windows didn't say where the system folder is.
+O Windows não informou a pasta do sistema.
+
+Windows didn't show any disk.
+O Windows não mostrou nenhum disco.
+
+Windows didn't show any monitor
+O Windows não mostrou nenhum monitor
+
+Windows didn't show any network adapter.
+O Windows não mostrou nenhuma placa de rede.
+
+Windows doesn't allow saving in this folder. Choose another.
+O Windows não deixa gravar nesta pasta. Escolha outra.
+
+Windows doesn't know where this came from
+O Windows não sabe de onde isto veio
+
+Windows doesn't let apps use the microphone. Check Windows, Microphone use.
+O Windows não deixa os aplicativos usarem o microfone. Veja em Windows, Uso do microfone.
+
+Windows doesn't let your account read this file.
+O Windows não deixa a sua conta ler este arquivo.
+
+Windows doesn't say
+O Windows não informa
+
+Windows entry point
+Entrada no Windows
+
+Windows Explorer can ask for administrator access.
+O Explorer do Windows pode pedir acesso de administrador.
+
+Windows has no reader for {}
+Falta o leitor de {} no Windows
+
+Windows Insider Program
+Programa Windows Insider
+
+Windows is back to how it was. If something was open, its file goes away the next time the PC starts.
+O Windows voltou a ser como era. Se algo estava aberto, o arquivo some na próxima vez que o PC ligar.
+
+Windows key opens the menu
+Tecla Windows abre o menu
+
+Windows only lets you turn it on from its own screen, or with Win + N
+O Windows só deixa ligar na tela dele, ou com Win + N
+
+Windows only shows networks to programs that can see your location
+O Windows só mostra as redes a programas que podem ver a localização
+
+Windows permissions
+Permissões do Windows
+
+Windows protects this service and won't let anyone change it.
+O Windows protege este serviço e não deixa mexer nele.
+
+Windows protects {nome} and won't let anyone touch it, not even as administrator.
+O Windows protege {nome} e não deixa mexer, nem como administrador.
+
+Windows refused the change.
+O Windows recusou a mudança.
+
+Windows refused: {}
+O Windows recusou: {}
+
+Windows registry
+Registro do Windows
+
+Windows reserves this name.
+O Windows reserva este nome.
+
+Windows search
+Pesquisa do Windows
+
+Windows Security
+Segurança do Windows
+
+Windows sees no internet on this network. 
+O Windows não vê internet nesta rede. 
+
+Windows setting
+Ajuste do Windows
+
+Windows Settings
+Configurações do Windows
+
+Windows sit side by side on a strip that scrolls. Opening one never shrinks the others
+As janelas ficam lado a lado em uma faixa que rola. Abrir uma nunca encolhe as outras
+
+Windows sound
+Som do Windows
+
+Windows sound didn't respond
+O som do Windows não respondeu
+
+Windows sounds
+Sons do Windows
+
+Windows Start menu
+Menu Iniciar do Windows
+
+Windows taskbar
+Barra de tarefas do Windows
+
+Windows Update
+Windows Update
+
+Windows updates
+Atualizações do Windows
+
+Windows uses Tab and Esc to switch windows.
+O Windows usa Tab e Esc para trocar de janela.
+
+Windows version
+Versão do Windows
+
+Windows|open
+Janelas
+
+winshell is already here
+O winshell já está aqui
+
+winshell needs Windows 11
+O winshell precisa do Windows 11
+
+winshell Setup
+Instalador do winshell
+
+winshell was removed
+O winshell foi removido
+
+winshell's file manager
+O explorador do winshell
+
+Wired
+Com fio
+
+Wired network
+Rede com fio
+
+Wireless display
+Tela sem fio
+
+With Windows
+Com o Windows
+
+Without administrator permission, nothing changed.
+Sem a permissão de administrador, nada mudou.
+
+Without full resolution: {}
+Sem a resolução cheia: {}
+
+WMI event
+Evento WMI
+
+WMI subscriptions in {espaco}
+Assinaturas WMI em {espaco}
+
+Work or school
+Trabalho ou escola
+
+Working on it
+Trabalhando agora
+
+Workspace above
+Área de cima
+
+Workspace below
+Área de baixo
+
+Workspace {nome}
+Área {nome}
+
+Workspace {nome}. Middle-click closes it; its windows move to the one beside it
+Área {nome}. O botão do meio fecha; as janelas passam para a do lado
+
+Workspace {nome}{}{}
+Área {nome}{}{}
+
+Workspaces
+Áreas de trabalho
+
+Workspaces on the bar
+Áreas de trabalho na barra
+
+Workspaces|short
+Áreas
+
+Writing
+Gravando
+
+XLSX and CSV
+XLSX e CSV
+
+yards
+jardas
+
+Yellow
+Amarelo
+
+Yes
+Sim
+
+Yesterday
+Ontem
+
+yesterday
+ontem
+
+Yesterday, {}:{}
+Ontem, {}:{}
+
+You already have 40 shortcuts. Remove one to add another.
+Já são 40 atalhos seus. Remova um para pôr outro.
+
+You can open it with another program.
+Você pode abrir com outro programa.
+
+You can remove {nome}
+Pode tirar {nome}
+
+You don't have permission to see this folder
+Você não tem permissão para ver esta pasta
+
+Your account
+Sua conta
+
+Your account changes which program opens {t}
+Sua conta troca o programa que abre {t}
+
+Your desktop, with color
+Seu Windows, com cor
+
+Your files
+Seus arquivos
+
+Your other folders
+Outras pastas suas
+
+Your settings stay. Open windows keep working until you close them.
+Seus ajustes ficam. As janelas abertas seguem funcionando até você fechar.
+
+Your shortcuts
+Seus atalhos
+
+Z to A
+De Z a A
+
+ZIP, 7Z and RAR
+ZIP, 7Z e RAR
+
+Zoom &in\tCtrl++
+&Ampliar\tCtrl++
+
+Zoom &out\tCtrl+-
+&Reduzir\tCtrl+-
+
+Zoom at the mouse pointer
+Zoom no ponto do mouse
+
+Zoom in and out
+Aproximar e afastar
+
+{1} {0}, {2}
+{} de {} de {}
+
+{ativos} start  ·  {} disabled  ·  {atencao} need attention
+{ativos} iniciam  ·  {} desativados  ·  {atencao} pedem atenção
+
+{a}-{m}-{d}
+{d}/{m}/{a}
+
+{com} + {}: program {} on the bar
+{com} + {}: programa {} da barra
+
+{e} opens in {a}
+{e} abre no {a}
+
+{i} seconds
+{i} segundos
+
+{k} items already exist here
+{k} itens já existem aqui
+
+{k} items were left out
+{k} itens ficaram de fora
+
+{mes} {dia}
+{dia} {mes}
+
+{mes} {dia}, {ano}
+{dia} {mes} {ano}
+
+{mes} {dia}, {ano}, {hora}
+{dia} de {mes} de {ano}, {hora}
+
+{nome} can read on its own
+{nome} pode ler sozinho
+
+{nome} had already ended.
+{nome} já tinha terminado.
+
+{nome} is essential to Windows. Touching it would crash the PC.
+{nome} é essencial para o Windows. Mexer nele derrubaria o PC.
+
+{nome} is in efficiency mode
+{nome} está no modo eficiência
+
+{nome} is paused
+{nome} está pausado
+
+{nome} is running again
+{nome} voltou a rodar
+
+{nome} is still in use. Close whatever is using its files and try again.
+{nome} ainda está em uso. Feche o que usa arquivos dele e tente de novo.
+
+{nome} left efficiency mode
+{nome} saiu do modo eficiência
+
+{nome} now open in {quem}
+{nome} agora abrem no {quem}
+
+{nome} was ended
+{nome} foi encerrado
+
+{nome}. Drag to move it
+{nome}. Arraste para mudar de lugar
+
+{nome}: no shortcut
+{nome}: sem atalho
+
+{nome}: off or out of date
+{nome}: desligado ou desatualizado
+
+{nome}: on and up to date
+{nome}: ligado e em dia
+
+{nome}: priority {}
+{nome}: prioridade {}
+
+{nome}: Windows asks each time
+{nome}: o Windows pergunta na hora
+
+{n} already opens another program, so it was left alone.
+{n} já abre outro programa, então ficou como estava.
+
+{n} is on another computer on the network
+{n} fica em outro computador da rede
+
+{n} min ago
+Há {n} min
+
+{n} monitors · {} Hz
+{n} monitores · {} Hz
+
+{n} no longer exists
+{n} não existe mais
+
+{n} of {n}
+{n} de {n}
+
+{n} photos have changes you haven't saved yet.
+{n} fotos têm mudanças que ainda não foram salvas.
+
+{n} windows are open and will be closed. Save your work first.
+{n} janelas estão abertas e serão fechadas. Salve o que estiver fazendo antes.
+
+{n} · muted
+{n} · mudo
+
+{n}, from winshell
+{n}, do winshell
+
+{n}, {m} {d}
+{n}, {d} de {m}
+
+{n}: {v}. Copy
+{n}: {v}. Copiar
+
+{q} replacements.
+{q} substituições.
+
+{q} went to the Recycle Bin
+{q} foram para a Lixeira
+
+{rodando} running, {} stopped
+{rodando} rodando, {} parados
+
+{semana}, {mes} {dia}
+{semana}, {dia} de {mes}
+
+{sobram} more programs
+Mais {sobram} programas
+
+{sub}{}In Windows, {} {w}; now it's yours
+{sub}{}No Windows, {} {w}; agora é sua
+
+{s} loads an extra library
+{s} carrega uma biblioteca extra
+
+{texto} {n} processes close at once. Anything not saved in them is lost.
+{texto} Fecham {n} processos de uma vez. O que não foi salvo neles se perde.
+
+{titulo} is running
+{titulo} está rodando
+
+{titulo} stopped
+{titulo} parou
+
+{t} · using {} now
+{t} · usa {} agora
+
+{x}% busy
+{x}% ocupado
+
+{} (main: {})
+{} (principal: {})
+
+{} ago
+há {}
+
+{} ago|start
+Há {}
+
+{} already belongs to \"{d}\".
+{} já é de \"{d}\".
+
+{} and {}
+{} e {}
+
+{} connections
+{} conexões
+
+{} copied
+{} copiados
+
+{} copied|color
+{} copiada
+
+{} didn't open: {}
+{} não abriu: {}
+
+{} doesn't keep transparency: the background turns white.
+{} não guarda transparência: o fundo fica branco.
+
+{} files open in {quem}
+{} abrem no {quem}
+
+{} free
+{} livres
+
+{} free of {}
+{} livres de {}
+
+{} free of {}{}
+{} livres de {}{}
+
+{} GB of its own
+{} GB próprios
+
+{} in the background, even before you sign in
+{} em segundo plano, antes mesmo de você entrar
+
+{} in the scheduler from installed programs
+{} do agendador de programas instalados
+
+{} in use
+{} em uso
+
+{} is ready
+{} está pronto
+
+{} items
+{} itens
+
+{} left
+Dura mais {}
+
+{} more. Pasting includes everything.
+Mais {}. Ao colar, vai tudo.
+
+{} now
+{} agora
+
+{} of the history is damaged on disk. The rest opens normally.
+{} do histórico estão danificados no disco. O resto abre normalmente.
+
+{} of {n}
+{} de {n}
+
+{} of {}
+{} de {}
+
+{} of {} GB
+{} de {} GB
+
+{} photos
+{} fotos
+
+{} photos need a free extension from Microsoft. After installing it, come back and try again.
+Fotos {} precisam de uma extensão gratuita da Microsoft. Depois de instalar, volte aqui e tente de novo.
+
+{} processes
+{} processos
+
+{} results
+{} resultados
+
+{} selected
+{} selecionados
+
+{} threads, {} open handles
+{} threads, {} itens abertos
+
+{} times
+{} vezes
+
+{} to open
+{} para abrir
+
+{} tracks
+{} faixas
+
+{} was removed from the shortcuts
+{} saiu dos atalhos
+
+{} will be deleted forever, freeing {}.
+{} serão excluídos para sempre e liberam {}.
+
+{} will be deleted forever.
+{} serão excluídos para sempre.
+
+{} {ano}
+{} de {ano}
+
+{} {}
+{} de {}
+
+{} {} (build {})
+{} {} (compilação {})
+
+{} {} in {}
+{} {} em {}
+
+{} · {} of {}
+{} · {} de {}
+
+{} – Images
+{} – Imagens
+
+{}, as administrator
+{}, como administrador
+
+{}, no internet
+{}, sem internet
+
+{}, not measured
+{}, sem medição
+
+{}, {} ago
+{}, há {}
+
+{}: see who's using it
+{}: ver quem usa
+
+{}: {} free of {}
+{}: {} livres de {}
+
+“{nome}” becomes the edited version. The original can't be recovered.
+“{nome}” passa a ser a versão editada. O original não poderá ser recuperado.
+
+“{}” was deleted
+“{}” foi apagada
+
+“{}” went to the Recycle Bin
+“{}” foi para a Lixeira
+

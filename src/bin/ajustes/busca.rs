@@ -1,0 +1,419 @@
+//! Busca de ajustes: acha pelo nome, pelo jeito comum de chamar e com um erro de digitação. O que o winshell não cobre
+//! leva à página certa das Configurações do Windows.
+use crate::Pagina::{self, *};
+
+/// (página, linha, nome, outros jeitos de chamar)
+const NOSSOS: &[(Pagina, &str, &str, &str)] = &[
+    (Aparencia, "vidro", marca!("Glass"), "transparencia transparente desfoque acrilico mica blur efeito atras das janelas transparency transparent blur acrylic effect behind windows"),
+    (Aparencia, "destaque", marca!("Accent color"), "cores personalizada tema amarelo azul verde coral violeta laranja accent colors custom theme yellow blue green violet orange"),
+    (Aparencia, "cantos", marca!("Corners"), "arredondado arredondamento borda redondo reto quadrado rounded border round straight square"),
+    (Aparencia, "movimento", marca!("Motion"), "animacao animacoes efeitos molas reduzir movimento animation animations effects springs reduce motion"),
+    (Aparencia, "idioma", marca!("Language"), "lingua portugues ingles traducao traduzir language english portuguese translation translate"),
+    (Aparencia, "tema", marca!("App theme"), "modo escuro claro dark light preto branco noturno mode dark night"),
+    (Aparencia, "papel", marca!("Wallpaper"), "fundo de tela imagem area de trabalho wallpaper plano desktop background image picture"),
+    (Aparencia, "ajuste", marca!("Wallpaper fit"), "preencher esticar centralizar lado a lado estender ajustar imagem de fundo fill stretch center tile span fit background image"),
+    (Barra, "", marca!("Bar"), "barra de tarefas topo waybar painel modulos organizar taskbar top panel modules arrange"),
+    (Barra, "altura", marca!("Bar height"), "tamanho da barra fina alta grossa bar size thin tall thick"),
+    (Barra, "esconde", marca!("Auto-hide the bar"), "ocultar automaticamente esconder barra de tarefas autohide hide automatically"),
+    (Barra, "plugins", marca!("Bar plugins"), "extensao script waybar modulo proprio personalizado extension module custom"),
+    (Barra, "modulo-programas", marca!("Programs on the bar"), "icones aplicativos abertos fixados mostrar icons apps open pinned show"),
+    (Barra, "modulo-areas", marca!("Workspaces on the bar"), "workspaces areas virtuais desktops virtual desktops workspace"),
+    (Janelas, "", marca!("Scrolling windows"), "niri faixa colunas tiling lado a lado organizar rolar scroll strip columns side by side arrange scroll"),
+    (Janelas, "largura", marca!("Width of new windows"), "tamanho coluna metade terco size column half third"),
+    (Janelas, "vao", marca!("Space between windows"), "gap vao borda margem gap border margin"),
+    (Janelas, "contorno", marca!("Outline on the window in use"), "borda foco cor destaque border focus accent color"),
+    (Janelas, "atalho-areaabaixo", marca!("Switch workspaces with the keyboard"), "workspace trocar area teclas switch keys"),
+    (Barra, "modulo-relogio", marca!("Clock on the bar"), "hora data calendario time date calendar"),
+    (Barra, "modulo-copias", marca!("Clipboard history on the bar"), "area de transferencia clipboard copiar colar historico copy paste history"),
+    (Atalhos, "atalho-copias", marca!("Shortcut for what you copied"), "area de transferencia clipboard historico win v colar paste history"),
+    (Barra, "modulo-processador", marca!("Meters on the bar"), "uso cpu porcentagem na barra usage percentage"),
+    (Som, "geral", marca!("Main volume"), "som alto baixo audio aumentar diminuir mudo silenciar sound loud quiet mute up down"),
+    (Som, "geral", marca!("Volume per app"), "mixer mesa de som programa navegador jogo musica silenciar aplicativo program browser game music mute app"),
+    (Som, "saida", marca!("Play through"), "saida de som fone fones headset caixa de som alto falante speaker dispositivo de audio padrao hdmi sound output headphones speakers audio device default"),
+    (Som, "entrada", marca!("Microphone"), "entrada de som gravar voz mic dispositivo de gravacao padrao sound input record voice recording device default"),
+    (Som, "mic", marca!("Microphone volume"), "ganho sensibilidade mudo do microfone entrada gain sensitivity mute input"),
+    (Som, "teste", marca!("Test the microphone"), "medidor nivel funciona me ouvem voz meter level works hear me voice"),
+    (Som, "mono", marca!("Mono sound"), "audio um lado so acessibilidade ouvido juntar one side only accessibility hearing merge"),
+    (Tela, "resolucao", marca!("Resolution"), "tamanho da tela pixels 1080p 4k full hd monitor screen size"),
+    (Tela, "hz", marca!("Screen refresh rate"), "hz hertz taxa de atualizacao fps frequencia 60 120 144 monitor frequency"),
+    (Tela, "escala", marca!("Scale"), "tamanho do texto letras zoom dpi aumentar tudo maior menor text size letters bigger smaller enlarge everything"),
+    (Tela, "brilho", marca!("Brightness"), "luz da tela claridade escurecer clarear monitor screen light dim brighten"),
+    (Tela, "noite", marca!("Night light"), "luz azul filtro noite tons quentes amarelada night light dormir blue light filter warm colors yellowish sleep"),
+    (Tela, "hdr", "HDR", "cores alcance dinamico video hdr colors dynamic range"),
+    (Tela, "orientacao", marca!("Orientation"), "girar rotacao retrato paisagem em pe virar tela deitada de cabeca para baixo rotate rotation portrait landscape flip upside down"),
+    (Tela, "principal", marca!("Main monitor"), "segundo monitor primario duas telas posicao organizar second primary two screens position arrange"),
+    (Tela, "varios", marca!("Multiple monitors"), "duplicar estender projetar segunda tela tv projetor espelhar duplicate extend project second screen projector mirror"),
+    (Rede, "conexao", marca!("Current connection"), "internet online offline sem internet publica particular privada tipo de rede no internet public private network type"),
+    (Rede, "adaptador", marca!("Wired network"), "ethernet cabo placa de rede adaptador velocidade cable network card adapter speed"),
+    (Rede, "endereco", marca!("This PC's address"), "ip ipv4 ipv6 mac meu ip my ip address"),
+    (Rede, "roteador", marca!("Router and DNS"), "gateway modem servidor de nomes dns name server router"),
+    (Rede, "trafego", marca!("Traffic"), "velocidade da internet download upload consumo dados agora internet speed usage data now"),
+    (Rede, "wifi", "Wi-Fi", "wifi sem fio wireless senha da rede redes conectar network password networks connect"),
+    (Rede, "bluetooth", "Bluetooth", "fone controle teclado mouse sem fio parear emparelhar aparelhos celular headphones controller keyboard mouse pair devices phone"),
+    (Rede, "aviao", marca!("Airplane mode"), "desligar radios airplane voo turn off radios flight"),
+    (Partida, "", marca!("Programs that open with the PC"), "inicializacao iniciar automaticamente abrem sozinhos startup boot ligar demora lento msconfig entrar start automatically open by themselves boot slow sign in"),
+    (Partida, "tarefas", marca!("Tasks at sign-in"), "agendador de tarefas agendadas scheduler task scheduler scheduled"),
+    (Partida, "servicos", marca!("Services from other programs"), "services servico segundo plano service background"),
+    (Pc, "aparelho", marca!("Name of this PC"), "renomear computador dispositivo hostname modelo placa mae rename device model motherboard"),
+    (Pc, "processador", marca!("Processor"), "cpu nucleos intel amd ryzen core cores"),
+    (Pc, "memoria", marca!("Memory"), "ram quanto tenho uso how much usage"),
+    (Pc, "video", marca!("Graphics card"), "gpu grafica nvidia amd intel radeon geforce vram graphics"),
+    (Pc, "discos", marca!("Disks"), "armazenamento espaco livre hd ssd cheio limpeza limpar arquivos temporarios liberar lixeira storage free space full clean temporary files free up recycle bin"),
+    (Pc, "versao", marca!("Windows version"), "build edicao sobre winver sistema operacional edition about operating system"),
+    (Pc, "ligado", marca!("Uptime"), "uptime ha quanto tempo reiniciado how long restarted"),
+    (Pc, "energia", marca!("Power and sleep"), "bateria suspender hibernar dormir apagar tela economia tampa plano de energia carga battery sleep hibernate turn off screen saver lid power plan charge"),
+    (Pc, "copiar", marca!("Copy PC information"), "especificacoes configuracao suporte resumo specs specifications configuration support summary"),
+    (Aplicativos, "tipos", marca!("Default apps"), "abrir com padrao programa que abre arquivo associacao extensao open with default program that opens file association"),
+    (Aplicativos, "site", marca!("Default browser"), "browser firefox chrome edge links http internet web"),
+    (Aplicativos, "foto", marca!("What opens photos"), "imagem jpg png visualizador image viewer picture"),
+    (Aplicativos, "video", marca!("What opens videos"), "mp4 mkv filme player movie"),
+    (Aplicativos, "musica", marca!("What opens music"), "mp3 flac player audio song"),
+    (Aplicativos, "pdf", marca!("What opens PDFs"), "leitor documento acrobat reader document"),
+    (Aplicativos, "email", marca!("What opens email"), "correio mailto outlook gmail mail"),
+    (Aplicativos, "avisos", marca!("App notifications"), "notificacoes notificacao alertas banner notification alerts"),
+    (Aplicativos, "perturbe", marca!("Do not disturb"), "silencio foco concentracao silenciar notificacoes assistente quiet silence focus concentration mute"),
+    (Atalhos, "", marca!("Keyboard shortcuts"), "shortcuts hotkeys teclas combinacao tecla rapida atalho personalizar keys combination custom hotkey"),
+    (Atalhos, "menu", marca!("Windows key opens the menu"), "iniciar start win tecla sozinha key alone"),
+    (Atalhos, "numeros", marca!("Win with a number"), "programas da barra win 1 2 3 atalho programs on the bar"),
+    (Atalhos, "atalho-arquivos", marca!("Shortcut for files"), "win e explorador explorer teclas keys file manager"),
+    (Atalhos, "novo", marca!("New shortcut"), "criar adicionar teclas para abrir programa pasta create add keys to open program folder"),
+    (Aplicativos, "codigo", marca!("What opens code"), "editor programacao vscode rs py programming"),
+    (Aplicativos, "texto", marca!("What opens text"), "txt md json bloco de notas editor notepad"),
+    (Windows, "atualizacoes", marca!("Windows updates"), "update windows update atualizar patch correcao reiniciar upgrade fix restart"),
+    (Windows, "conta", marca!("Your account"), "usuario perfil foto senha microsoft login nome user profile picture password name"),
+    (Windows, "entrada", marca!("Sign in to Windows"), "pin digital impressao rosto hello senha bloqueio fingerprint face password lock"),
+    (Windows, "privacidade", marca!("Privacy"), "permissoes diagnostico anuncios rastreamento permissions diagnostics ads tracking"),
+    (Windows, "camera", marca!("Camera use"), "webcam permissao privacidade permission privacy"),
+    (Windows, "microfone", marca!("Microphone use"), "permissao privacidade gravar permission privacy record"),
+    (Windows, "local", marca!("Location"), "gps onde estou permissao privacidade where am i permission privacy"),
+    (Windows, "antivirus", marca!("Antivirus"), "virus defender ameaca protecao malware seguranca threat protection security"),
+    (Windows, "firewall", "Firewall", "protecao de rede bloquear porta seguranca network protection block port security"),
+    (Windows, "cripto", marca!("Disk encryption"), "bitlocker chave de recuperacao seguranca recovery key security"),
+    (Windows, "idioma", marca!("Language and region"), "lingua portugues ingles formato moeda pais traduzir portuguese english format currency country translate"),
+    (Windows, "teclado", marca!("Keyboard"), "layout abnt2 us internacional digitacao acento international typing accent"),
+    (Windows, "hora", marca!("Date and time"), "relogio horario fuso acertar sincronizar calendario verao clock time zone set sync calendar daylight saving"),
+];
+
+/// Páginas das Configurações do Windows para o resto: (endereço, nome, outros jeitos de chamar).
+pub const DO_WINDOWS: &[(&str, &str, &str)] = &[
+    ("ms-settings:mousetouchpad", "Mouse", "ponteiro velocidade cursor botao roda rolagem pointer speed button wheel scrolling"),
+    ("ms-settings:devices-touchpad", "Touchpad", "gestos toque notebook gestures touch laptop"),
+    ("ms-settings:typing", marca!("Typing"), "corretor sugestoes teclado autocorrecao spelling suggestions keyboard autocorrect"),
+    ("ms-settings:printers", marca!("Printers and scanners"), "imprimir impressora scanner digitalizar print printer scan"),
+    ("ms-settings:usb", "USB", "pendrive porta conectar flash drive port connect"),
+    ("ms-settings:pen", marca!("Pen"), "stylus desenhar draw"),
+    ("ms-settings:autoplay", marca!("AutoPlay"), "autoplay pendrive cartao flash drive card"),
+    ("ms-settings:camera", marca!("Cameras"), "webcam video imagem da camera camera picture"),
+    ("ms-settings:network-vpn", "VPN", "rede privada tunel private network tunnel"),
+    ("ms-settings:network-proxy", "Proxy", "servidor proxy server"),
+    ("ms-settings:network-mobilehotspot", marca!("Hotspot"), "hotspot compartilhar internet roteador share internet router tethering"),
+    ("ms-settings:network-advancedsettings", marca!("Advanced network"), "redefinir rede adaptadores compartilhamento reset network adapters sharing"),
+    ("ms-settings:datausage", marca!("Data usage"), "consumo limite franquia usage limit allowance"),
+    ("ms-settings:personalization-colors", marca!("Windows colors"), "transparencia modo escuro claro cor transparency mode dark light color"),
+    ("ms-settings:lockscreen", marca!("Lock screen"), "bloqueio imagem lock image"),
+    ("ms-settings:themes", marca!("Themes"), "tema cursor sons icones da area de trabalho theme sounds desktop icons"),
+    ("ms-settings:fonts", marca!("Fonts"), "letra tipografia instalar fonte letter typography install font"),
+    ("ms-settings:taskbar", marca!("Windows taskbar"), "taskbar bandeja icones tray icons"),
+    ("ms-settings:personalization-start", marca!("Windows Start menu"), "start iniciar"),
+    ("ms-settings:appsfeatures", marca!("Installed apps"), "desinstalar remover programa instalar adicionar uninstall remove program install add"),
+    ("ms-settings:optionalfeatures", marca!("Optional features"), "recursos do windows adicionar windows features add"),
+    ("ms-settings:startupapps", marca!("Startup, in Windows"), "abrir com o pc open with pc"),
+    ("ms-settings:gaming-gamemode", marca!("Game mode"), "jogos desempenho fps games performance"),
+    ("ms-settings:gaming-gamebar", marca!("Game bar"), "xbox game bar gravar tela record screen"),
+    ("ms-settings:gaming-gamedvr", marca!("Captures"), "gravar tela video print jogo record screen game"),
+    ("ms-settings:display-advancedgraphics", marca!("Graphics settings"), "gpu por aplicativo aceleracao hardware per app acceleration"),
+    ("ms-settings:easeofaccess-display", marca!("Text size"), "letra maior acessibilidade bigger letters accessibility"),
+    ("ms-settings:easeofaccess-magnifier", marca!("Magnifier"), "zoom ampliar acessibilidade enlarge accessibility"),
+    ("ms-settings:easeofaccess-colorfilter", marca!("Color filters"), "daltonismo preto e branco cinza color blindness black and white gray"),
+    ("ms-settings:easeofaccess-highcontrast", marca!("Contrast themes"), "alto contraste acessibilidade high contrast accessibility"),
+    ("ms-settings:easeofaccess-narrator", marca!("Narrator"), "leitor de tela ler voz screen reader read voice"),
+    ("ms-settings:easeofaccess-closedcaptioning", marca!("Captions"), "legenda ao vivo surdo live captions deaf subtitles"),
+    ("ms-settings:easeofaccess-speechrecognition", marca!("Speech"), "ditado voz comandos dictation voice commands"),
+    ("ms-settings:easeofaccess-keyboard", marca!("Keyboard and accessibility"), "teclas de aderencia filtro teclado virtual sticky keys filter on screen keyboard"),
+    ("ms-settings:easeofaccess-mousepointer", marca!("Mouse pointer"), "cursor tamanho cor size color"),
+    ("ms-settings:clipboard", marca!("Clipboard"), "copiar colar historico win v copy paste history"),
+    ("ms-settings:multitasking", marca!("Multitasking"), "snap encaixar janelas alt tab snap windows"),
+    ("ms-settings:remotedesktop", marca!("Remote desktop"), "rdp acesso remoto remote access"),
+    ("ms-settings:project", marca!("Projecting to this PC"), "miracast espelhar celular mirror phone"),
+    ("ms-settings:crossdevice", marca!("Nearby sharing"), "enviar arquivos perto nearby send files near"),
+    ("ms-settings:recovery", marca!("Recovery"), "restaurar formatar redefinir pc bios uefi restore format reset"),
+    ("ms-settings:troubleshoot", marca!("Troubleshoot"), "consertar problema diagnostico fix problem diagnostics"),
+    ("ms-settings:activation", marca!("Activation"), "licenca chave do produto license product key"),
+    ("ms-settings:storagesense", marca!("Storage"), "sensor limpeza espaco sense cleanup space"),
+    ("ms-settings:storagepolicies", marca!("Storage Sense"), "apagar temporarios lixeira automatico delete temporary recycle bin automatic"),
+    ("ms-settings:backup", marca!("Windows Backup"), "copia onedrive sincronizar copy sync"),
+    ("ms-settings:emailandaccounts", marca!("Email accounts"), "contas usadas por aplicativos accounts used by apps"),
+    ("ms-settings:otherusers", marca!("Other people"), "familia adicionar usuario conta family add user account"),
+    ("ms-settings:workplace", marca!("Work or school"), "empresa dominio company domain"),
+    ("ms-settings:findmydevice", marca!("Find my device"), "perdido roubo localizar lost stolen locate"),
+    ("ms-settings:developers", marca!("For developers"), "modo desenvolvedor terminal sudo developer mode"),
+    ("ms-settings:windowsupdate-history", marca!("Update history"), "update desinstalar atualizacao uninstall update"),
+    ("ms-settings:delivery-optimization", marca!("Delivery Optimization"), "download atualizacoes outros pcs updates other pcs"),
+    ("ms-settings:windowsinsider", marca!("Windows Insider Program"), "beta canary dev"),
+    ("ms-settings:quiethours", marca!("Focus"), "sessao concentracao temporizador session concentration timer"),
+    ("ms-settings:search-permissions", marca!("Windows search"), "indexacao buscar historico indexing search history"),
+    ("ms-settings:about", marca!("About this PC"), "especificacoes dispositivo specs device"),
+    ("ms-settings:privacy-speech", marca!("Speech and privacy"), "voz online voice"),
+    ("ms-settings:privacy-general", marca!("Windows permissions"), "anuncios id ads"),
+    ("ms-settings:privacy-feedback", marca!("Diagnostics and feedback"), "telemetria dados enviados telemetry data sent"),
+    ("ms-settings:mobile-devices", marca!("Mobile devices"), "celular android iphone vincular phone link"),
+    ("ms-settings:powersleep", marca!("Power, in Windows"), "suspender apagar tela sleep turn off screen"),
+];
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Destino {
+    Linha(Pagina, String),
+    Windows(&'static str),
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Achado {
+    pub nome: String,
+    pub onde: String,
+    pub destino: Destino,
+}
+
+/// Minúsculas e sem acento, para "inicialização" e "INICIALIZACAO" serem iguais.
+pub fn simples(t: &str) -> String {
+    t.to_lowercase()
+        .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'ê' | 'è' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ô' | 'õ' | 'ò' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            '-' | '_' | '/' | '.' | ',' | ':' => ' ',
+            c => c,
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+/// Cabe com uma letra trocada, faltando ou sobrando, ou duas vizinhas invertidas.
+fn quase(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a.len().abs_diff(b.len()) > 1 {
+        return false;
+    }
+    let i = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let (ra, rb) = (&a[i..], &b[i..]);
+    if ra.is_empty() || rb.is_empty() {
+        return true;
+    }
+    ra[1..] == rb[1..] || ra[1..] == *rb || *ra == rb[1..] || ra.len() == rb.len() && ra.len() >= 2 && ra[0] == rb[1] && ra[1] == rb[0] && ra[2..] == rb[2..]
+}
+/// Palavras que não ajudam a escolher.
+const VAZIAS: &[&str] = &[
+    "o",
+    "a",
+    "os",
+    "as",
+    "de",
+    "do",
+    "da",
+    "dos",
+    "das",
+    "que",
+    "em",
+    "no",
+    "na",
+    "meu",
+    "minha",
+    "com",
+    "para",
+    "por",
+    "um",
+    "uma",
+    "e",
+    "se",
+    "mudar",
+    "trocar",
+    "como",
+    "configurar",
+    "ajustar",
+    "the",
+    "of",
+    "my",
+    "to",
+    "in",
+    "on",
+    "for",
+    "with",
+    "and",
+    "how",
+    "change",
+    "set",
+    "configure",
+];
+
+/// Pontos de um item para a busca já simplificada; `None` se alguma palavra não aparece em lugar nenhum.
+fn pontos(busca: &[&str], nome: &str, outros: &str) -> Option<i32> {
+    let (n, o) = (simples(nome), simples(outros));
+    let inteiro = busca.join(" ");
+    let mut total = if n == inteiro {
+        1000
+    } else if n.starts_with(&inteiro) {
+        400
+    } else if n.contains(&format!(" {inteiro}")) {
+        200
+    } else if busca.len() > 1 && o.contains(&inteiro) {
+        150
+    } else {
+        0
+    };
+    for p in busca {
+        let em = |t: &str, inicio: i32, meio: i32| {
+            t.split_whitespace()
+                .map(|w| {
+                    if w == *p {
+                        inicio + 20
+                    } else if w.starts_with(p) {
+                        inicio
+                    } else if p.len() >= 3 && w.contains(p) {
+                        meio
+                    } else {
+                        0
+                    }
+                })
+                .max()
+                .unwrap_or(0)
+        };
+        let mut m = em(&n, 100, 40).max(em(&o, 60, 15));
+        if m == 0 && p.chars().count() >= 4 && n.split_whitespace().chain(o.split_whitespace()).any(|w| quase(p, w)) {
+            m = 8;
+        }
+        if m == 0 {
+            return None;
+        }
+        total += m;
+    }
+    Some(total)
+}
+
+/// Procura nos ajustes do winshell, no que as páginas mostram agora (`extras`) e nas telas do Windows, nesta ordem.
+pub fn procurar(texto: &str, extras: &[Achado]) -> Vec<Achado> {
+    let t = simples(texto);
+    let todas: Vec<&str> = t.split_whitespace().collect();
+    if todas.is_empty() {
+        return vec![];
+    }
+    let uteis: Vec<&str> = todas.iter().copied().filter(|p| !VAZIAS.contains(p)).collect();
+    let b = if uteis.is_empty() { &todas } else { &uteis };
+    let ordenar = |mut v: Vec<(i32, Achado)>, max: usize| {
+        v.sort_by_key(|x| -x.0);
+        v.truncate(max);
+        v
+    };
+    let mut aqui: Vec<(i32, Achado)> = NOSSOS
+        .iter()
+        .filter_map(|(p, l, n, o)| {
+            let n = t!(*n);
+            Some((
+                pontos(b, n, &format!("{o} {}", p.nome()))?,
+                Achado { nome: n.to_string(), onde: p.nome().into(), destino: Destino::Linha(*p, l.to_string()) },
+            ))
+        })
+        .collect();
+    aqui.extend(extras.iter().filter_map(|a| Some((pontos(b, &a.nome, &a.onde)? - 5, a.clone()))));
+    let melhor = aqui.iter().map(|a| a.0).max().unwrap_or(0);
+    let mut aqui = ordenar(aqui, 9);
+    // Um nome exato vale mais que dez parecidos.
+    aqui.retain(|a| a.0 * 6 >= melhor);
+    let fora = DO_WINDOWS
+        .iter()
+        .filter_map(|(u, n, o)| Some((pontos(b, t!(*n), o)?, Achado { nome: t!(*n).to_string(), onde: t!("Windows Settings").into(), destino: Destino::Windows(u) })))
+        .collect();
+    let fora = ordenar(fora, if aqui.is_empty() { 8 } else { 4 });
+    let minimo = if aqui.is_empty() { 0 } else { 50 };
+    aqui.into_iter().chain(fora.into_iter().filter(|f| f.0 >= minimo)).map(|a| a.1).collect()
+}
+/// Página pedida na linha de comando ou pela barra: nome da página ou qualquer coisa que a busca ache.
+pub fn destino(texto: &str) -> Option<Destino> {
+    let t = texto.trim_start_matches(['-', '/']);
+    if let Some(p) = Pagina::de(t) {
+        return Some(Destino::Linha(p, String::new()));
+    }
+    procurar(t, &[]).into_iter().next().map(|a| a.destino)
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    fn primeiro(t: &str) -> (Pagina, String) {
+        match procurar(t, &[]).into_iter().next() {
+            Some(Achado { destino: Destino::Linha(p, l), .. }) => (p, l),
+            o => panic!("{t}: {o:?}"),
+        }
+    }
+    #[test]
+    fn jeitos_comuns() {
+        for (t, p, l) in [
+            ("volume", Som, "geral"),
+            ("wifi", Rede, "wifi"),
+            ("Wi-Fi", Rede, "wifi"),
+            ("fundo", Aparencia, "papel"),
+            ("programas que abrem sozinhos", Partida, ""),
+            ("inicialização", Partida, ""),
+            ("brilho", Tela, "brilho"),
+            ("hz", Tela, "hz"),
+            ("144", Tela, "hz"),
+            ("modo escuro", Aparencia, "tema"),
+            ("fone", Som, "saida"),
+            ("microfone", Som, "entrada"),
+            ("ip", Rede, "endereco"),
+            ("bluetoth", Rede, "bluetooth"),
+            ("resoluçao", Tela, "resolucao"),
+            ("espaço", Pc, "discos"),
+            ("navegador padrao", Aplicativos, "site"),
+            ("notificações", Aplicativos, "avisos"),
+            ("antivirus", Windows, "antivirus"),
+            ("mudar o papel de parede", Aparencia, "papel"),
+            ("memoria ram", Pc, "memoria"),
+            ("atalhos", Atalhos, ""),
+            ("shortcuts", Atalhos, ""),
+        ] {
+            assert_eq!(primeiro(t), (p, l.to_string()), "{t}");
+        }
+    }
+    #[test]
+    fn o_que_nao_e_nosso_vai_para_o_windows() {
+        for (t, u) in [("impressora", "ms-settings:printers"), ("vpn", "ms-settings:network-vpn"), ("desinstalar", "ms-settings:appsfeatures")] {
+            assert!(procurar(t, &[]).iter().any(|a| a.destino == Destino::Windows(u)), "{t}");
+        }
+    }
+    #[test]
+    fn nada_acha_nada() {
+        assert!(procurar("", &[]).is_empty());
+        assert!(procurar("   ", &[]).is_empty());
+        assert!(procurar("xyzzy qwert", &[]).is_empty());
+    }
+    #[test]
+    fn extras_entram() {
+        let e = [Achado { nome: "Discord".into(), onde: "Inicialização".into(), destino: Destino::Linha(Partida, "x".into()) }];
+        assert_eq!(procurar("discord", &e)[0].nome, "Discord");
+        assert!(procurar("disc", &e).iter().any(|a| a.nome == "Discord"));
+    }
+    #[test]
+    fn argumentos() {
+        assert_eq!(destino("som"), Some(Destino::Linha(Som, "".into())));
+        assert_eq!(destino("--Inicialização"), Some(Destino::Linha(Partida, "".into())));
+        assert_eq!(destino("bluetooth"), Some(Destino::Linha(Rede, "bluetooth".into())));
+        assert_eq!(destino("zzzzzzz"), None);
+    }
+    #[test]
+    fn erro_de_digitacao() {
+        assert!(quase("brlho", "brilho"));
+        assert!(quase("birlho", "brilho"));
+        assert!(quase("brilha", "brilho"));
+        assert!(!quase("bruxo", "brilho"));
+    }
+    #[test]
+    fn enderecos_do_windows_bem_formados() {
+        for (u, n, _) in DO_WINDOWS {
+            assert!(u.starts_with("ms-settings:") && !u.contains(' ') && !n.is_empty());
+        }
+    }
+}

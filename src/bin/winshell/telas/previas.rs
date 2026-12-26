@@ -1,0 +1,171 @@
+//! O que aparece sobre um programa da barra: a imagem viva de cada janela, ou só o nome quando não há nenhuma.
+use super::{icone_app, realce, Tam, CRESCE, VAO};
+use crate::{
+    acao::Acao,
+    estado::{Estado, Previa},
+    motor::janelas::Janela,
+};
+use winshell::ui::*;
+
+const CARTAO: f32 = 194.0;
+const FOLGA: f32 = 10.0;
+const LINHA: f32 = 40.0;
+const NO_MAXIMO: usize = 12;
+/// Altura da prévia com imagens.
+const MAIOR: f32 = 32.0 + 116.0 + 2.0 * FOLGA;
+/// Altura de que a janela da prévia precisa agora.
+pub fn altura(e: &Estado) -> f32 {
+    match modo(e) {
+        Some(Modo::Linhas(l)) => l.len() as f32 * LINHA + 12.0,
+        _ => MAIOR,
+    }
+}
+enum Modo {
+    Nome(String),
+    Cartoes(Vec<Janela>),
+    Linhas(Vec<Janela>),
+}
+fn modo(e: &Estado) -> Option<Modo> {
+    let p = &e.previa;
+    if !p.aberta || e.fechando {
+        return None;
+    }
+    if let Some(r) = &p.rotulo {
+        return Some(Modo::Nome(r.clone()));
+    }
+    let v = e.vaga(&p.chave)?;
+    if v.janelas.is_empty() {
+        return Some(Modo::Nome(v.app.nome.clone()));
+    }
+    let cabem = (((e.monitor.0 - 40.0 - FOLGA) / (CARTAO + FOLGA)) as usize).max(1);
+    Some(if v.janelas.len() <= cabem { Modo::Cartoes(v.janelas.clone()) } else { Modo::Linhas(v.janelas.iter().take(NO_MAXIMO).cloned().collect()) })
+}
+fn estilo() -> Estilo {
+    Estilo::novo(13.0).centro().linhas()
+}
+fn tamanho(q: &Quadro, m: &Modo) -> (f32, f32) {
+    match m {
+        Modo::Nome(n) => {
+            let l = n.lines().map(|x| q.d.largura(x, &estilo())).fold(0.0, f32::max).min(320.0);
+            (l + 28.0, q.d.altura(n, &estilo(), l + 2.0).min(110.0) + 16.0)
+        }
+        Modo::Cartoes(l) => (l.len() as f32 * (CARTAO + FOLGA) + FOLGA, MAIOR),
+        Modo::Linhas(l) => (320.0, l.len() as f32 * LINHA + 12.0),
+    }
+}
+
+/// Onde uma janela aparece ao vivo, e com quanta força.
+pub struct Vivo {
+    pub h: isize,
+    pub r: Ret,
+    pub alfa: f32,
+}
+/// Devolve o que foi pintado e o lugar das imagens vivas. `o` é onde a janela começa no monitor. `None`: nada à mostra.
+pub fn desenhar(q: &mut Quadro, e: &mut Estado, o: (f32, f32)) -> Option<(Ret, Vec<Vivo>)> {
+    let m = modo(e);
+    let k = q.mola_de(id("previa"), 0.0, m.is_some() as u8 as f32, CRESCE).clamp(0.0, 1.0);
+    let Some(m) = m else { return None };
+    let t = q.t;
+    let (l, a) = tamanho(q, &m);
+    let base = e.dock.a + VAO;
+    let alvo = ret(e.previa.x - l / 2.0, base, l, a).prender(&ret(VAO, 0.0, e.monitor.0 - 2.0 * VAO, e.monitor.1));
+    // Passa de um programa para o outro deslizando.
+    let r = ret(q.mola(id("previa x"), alvo.x, CRESCE), 0.0, q.mola(id("previa l"), alvo.l, CRESCE), q.mola(id("previa a"), alvo.a, CRESCE));
+    let r = ret(r.x - o.0, base - o.1 - VAO * (1.0 - k), r.l, r.a);
+    let raio = t.raio(if matches!(m, Modo::Nome(_)) { 10.0 } else { 16.0 });
+    let alfa = (k * 1.4).min(1.0);
+    let fundo = q.tocar(id("previa fundo"), ret(r.x, r.y - VAO, r.l, r.a + VAO), Papel::Area, "");
+    let dentro = q.rato().is_some_and(|p| fundo.ret.contem(p));
+    if dentro != e.previa.na_janela {
+        e.previa.na_janela = dentro;
+        e.previa.saiu = (!dentro).then_some(e.agora);
+        e.mudou = true;
+    }
+    if alfa > 0.5 {
+        q.vidro(r, raio);
+    }
+    q.d.camada(r.recuar(-1.0), 0.0, alfa);
+    q.d.caixa(r, raio, t.fundo);
+    q.recortar(r);
+    let mut vivos = vec![];
+    match m {
+        Modo::Nome(n) => q.d.texto(ret(r.x + 13.0, r.y + 7.0, r.l - 26.0, r.a - 8.0), &n, &estilo().no_topo(), t.texto),
+        Modo::Cartoes(l) => {
+            let app = e.vaga(&e.previa.chave).map(|v| v.app.clone());
+            for (i, j) in l.iter().enumerate() {
+                let x = q.mola(id(("cartao", j.h)), i as f32 * (CARTAO + FOLGA), FIRME);
+                let c = ret(r.x + FOLGA + x, r.y + FOLGA, CARTAO, MAIOR - 2.0 * FOLGA);
+                let s = q.tocar(id(("janela", j.h)), c.recuar(-3.0), Papel::Botao, &j.titulo);
+                let g = q.liga(id((s.id, "g")), s.sobre, FIRME);
+                q.d.caixa(c.recuar(-5.0), t.raio(13.0), t.ativo.alfa(t.ativo.a * g));
+                let mut topo = ret(c.x, c.y, c.l, 32.0);
+                let b = topo.dir(30.0);
+                q.d.texto(
+                    ret(topo.x + 4.0, topo.y, topo.l - 6.0, topo.a),
+                    &j.titulo,
+                    &if j.h == e.frente { Estilo::novo(13.5).forte() } else { Estilo::novo(13.5) },
+                    t.texto,
+                );
+                let x = q.tocar(id(("fechar", j.h)), b, Papel::Botao, &tf!("Close {}"; j.titulo));
+                let gx = q.liga(id((x.id, "g")), x.sobre, FIRME);
+                q.d.caixa(b.recuar(1.0), t.raio(8.0), CORAL.alfa(gx));
+                q.d.icone(ic::FECHAR, b, 15.0, t.texto.misturar(TINTA, gx));
+                let im = ret(c.x, c.y + 32.0, CARTAO, 116.0);
+                q.d.caixa(im, t.raio(10.0), if t.vidro { Cor::hex(0x24242c) } else { t.campo });
+                if j.h == e.frente {
+                    q.d.contorno(im, t.raio(10.0), t.destaque, 2.0);
+                }
+                if e.amostra {
+                    amostra(q, i, im);
+                } else if e.sem_previa.contains(&j.h) {
+                    if let Some(a) = &app {
+                        icone_app(q, e, a, im.centro(38.0, 38.0), Tam::Barra);
+                    }
+                } else {
+                    vivos.push(Vivo { h: j.h, r: im.recuar(5.0), alfa });
+                }
+                agir(e, j.h, s.clicou, x.clicou || s.do_meio);
+            }
+        }
+        Modo::Linhas(l) => {
+            for (i, j) in l.iter().enumerate() {
+                let c = ret(r.x + 6.0, r.y + 6.0 + i as f32 * LINHA, r.l - 12.0, LINHA);
+                let s = q.tocar(id(("janela", j.h)), c, Papel::Item, &j.titulo);
+                realce(q, &s, t.raio(8.0));
+                let mut d = c.recuar_xy(12.0, 0.0);
+                let b = d.dir(28.0).centro(28.0, 28.0).mover(6.0, 0.0);
+                let x = q.tocar(id(("fechar", j.h)), b, Papel::Botao, &tf!("Close {}"; j.titulo));
+                realce(q, &x, t.raio(8.0));
+                q.d.icone(ic::FECHAR, b, 14.0, t.fraco);
+                q.d.texto(d, &j.titulo, &if j.h == e.frente { Estilo::novo(14.0).forte() } else { Estilo::novo(14.0) }, t.texto);
+                agir(e, j.h, s.clicou, x.clicou || s.do_meio);
+            }
+        }
+    }
+    q.soltar();
+    q.d.fim_camada();
+    q.d.contorno(r.recuar(0.5), raio, t.borda.alfa(alfa), 1.0);
+    Some((r, vivos))
+}
+fn agir(e: &mut Estado, h: isize, traz: bool, fecha: bool) {
+    if fecha {
+        e.agir(Acao::Fechar(vec![h]));
+    } else if traz {
+        e.agir(Acao::Trazer(h));
+        e.previa = Previa::default();
+        e.mudou = true;
+    }
+}
+/// Janelas de mentira, só para as fotos dos testes.
+fn amostra(q: &mut Quadro, i: usize, r: Ret) {
+    let c = [(CORAL, AZUL), (VERDE, AMARELO), (VIOLETA, LARANJA)][i % 3];
+    q.d.camada(r, q.t.raio(10.0), 1.0);
+    q.d.ret(ret(r.x, r.y, r.l, 15.0), LARANJA);
+    for (n, l) in [36.0, 29.0, 35.0].iter().enumerate() {
+        q.d.caixa(ret(r.x + 10.0, r.y + 27.0 + n as f32 * 13.5, *l, 7.0), 2.0, Cor::hex(0x55555f));
+    }
+    q.d.caixa(ret(r.x + 60.0, r.y + 27.0, 56.0, 36.0), 3.0, c.0);
+    q.d.caixa(ret(r.x + 124.0, r.y + 27.0, 58.0, 36.0), 3.0, c.1);
+    q.d.caixa(ret(r.x + 60.0, r.y + 71.0, 122.0, 33.0), 3.0, LARANJA);
+    q.d.fim_camada();
+}

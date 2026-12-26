@@ -1,0 +1,44 @@
+# Architecture
+
+Like changing the shell on Linux while keeping the compositor: DWM and the kernel stay; the bar, launcher, file manager, settings and viewers become ours.
+
+| Layer | Where | Does |
+|---|---|---|
+| Visual base | `src/ui/` | Window, drawing, motion, widgets, menus, text fields, glass, screen readers. Guide in [design.md](design.md) |
+| Bar engine | `src/bin/winshell/motor/` | Windows, tray, keyboard, sound, network, power, app list, the native bar. Never draws |
+| Programs | `src/bin/<program>/` | One executable each, with its own screen structure |
+| System reading | `src/*.rs` | Registry, inventory, processes and text, shared by the programs |
+| Clipboard | `src/copias/`, `src/bin/copias/` | Vault, encryption and gatekeeper; then the program that uses them |
+| Installer | `src/bin/instalador/` | Installs, updates, changes choices and removes. `src/pacote.rs` is the archive at its end |
+
+The executables have Portuguese names, as does the code: `arquivos` files, `ajustes` settings, `imagens` images, `notas` notes, `tarefas` tasks, `inicio` startup, `copias` clipboard, `janelas` window helper, `sensores` sensor helper.
+
+`build.rs` puts the icon, name, version and manifest in each executable without extra tools. `cargo run --example icones` redraws the icons.
+
+## Choices
+
+- **Explorer runs underneath, unseen.** It still handles the desktop, notifications and startup programs. Replacing that too (`Winlogon\Shell`) is a future step.
+- **The native bar always comes back.** A second process waits for winshell to end, even by a crash, and restores it, along with any window left off screen.
+- **The tray is relayed.** Our `Shell_TrayWnd` receives the icons and forwards everything to Explorer, so nothing is lost on exit.
+- **One keyboard hook.** There's no other documented way to replace the Windows key menu. It only reacts to that key, its combinations and the paste ones, stores nothing and doesn't enter other programs.
+- **Clipboard history is its own program.** It keeps running when the bar restarts, and its memory is closed to other programs without administrator rights.
+- **Tiling is math, then movement.** `motor/rolar.rs` computes the layout without touching a window; `motor/mover.rs` moves them. When turned off, each window returns to where it was.
+- **Windows draw on the GPU, the bar on the CPU.** The video driver costs 40 to 60 MB per process. That's fine for a window that opens and closes, not for a bar that stays all day.
+- **One dependency.** `windows`, from Microsoft. `unsafe` is confined, and each file that uses it says why at the top.
+
+## Administrator
+
+Nothing with a window runs as administrator. A change that affects the whole PC asks Windows for permission for that change alone. The two exceptions are small and windowless:
+
+- `winshell-janelas` moves administrator windows, which a normal program can't. It can move, resize and outline windows, and nothing else: its messages carry no text, path or command.
+- `winshell-sensores` reads temperatures while the Monitor screen is open. It only talks; it takes no input.
+
+A scheduled task with no schedule starts each one when needed. They share one channel (`src/canal.rs`), which only accepts the expected program, from the same folder in `Program Files`, account and session.
+
+## What Windows doesn't let a program do
+
+Display scale, night light, Do Not Disturb, airplane mode, mono sound and choosing default apps have no public function. Settings shows the state and opens the Windows page. Switching the sound output uses a function Microsoft doesn't document (`IPolicyConfig`); if it disappears, the button opens the Windows page.
+
+## Not there yet
+
+More than one monitor, previews for PDF, text, audio and video in Files, our own desktop and notifications, and a warning when something new sets itself to start with the PC.

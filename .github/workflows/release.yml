@@ -1,0 +1,27 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag matches Cargo.toml
+        shell: pwsh
+        run: |
+          $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME, version $v" }
+      - run: cargo build --release --locked
+      - run: cargo run --release --locked --example empacotar
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = (Get-Content CHANGELOG.md -Raw) -split '(?m)^## ' | Where-Object { $_.StartsWith($env:GITHUB_REF_NAME.TrimStart('v')) }
+          ($notes -split "\n", 2)[1].Trim() | Set-Content notes.md
+          gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist\*).FullName --title "winshell $env:GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

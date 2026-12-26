@@ -1,0 +1,7 @@
+# O executável não depende de nenhuma DLL além das do Windows.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "control-flow-guard"]
+
+# Os testes conferem os textos em português. `$env:WINSHELL_LANG = "en"` mostra em inglês.
+[env]
+WINSHELL_LANG = "pt-BR"
