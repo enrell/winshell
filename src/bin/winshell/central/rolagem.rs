@@ -31,6 +31,11 @@ pub struct Faixa {
     voltando: Option<(isize, Instant)>,
 }
 pub type Devolvida = (isize, WINDOWPLACEMENT, Vec<Caixa>);
+/// Está onde a arrumação a pôs? O tamanho é o mesmo; o lugar pode vir empurrado pela altura de uma barra, para caber na área nova.
+fn ainda_arrumada(h: isize, arrumadas: &[Caixa]) -> bool {
+    let perto = |a: Caixa, b: Caixa| (a.l - b.l).abs() <= 3 && (a.a - b.a).abs() <= 3 && (a.x - b.x).abs() <= 3 && (a.y - b.y).abs() <= 80;
+    !mover::maximizada(h) && mover::a_mostra(h) && mover::lugar(h).is_some_and(|r| arrumadas.iter().any(|a| perto(r, *a)))
+}
 /// Cada jeito lembra a própria arrumação.
 fn chave_dos_lugares(m: Jeito) -> &'static str {
     if m == Jeito::Lado { "LugaresLado" } else { "Lugares" }
@@ -109,7 +114,8 @@ impl Central {
             self.arrumar();
             return self.contornar();
         }
-        self.devolvidas.borrow_mut().clear();
+        // Trocou de novo antes de elas chegarem ao lugar: o lugar de antes continua sendo o primeiro.
+        let antes = std::mem::take(&mut *self.devolvidas.borrow_mut()).into_iter().filter(|(h, _, a)| ainda_arrumada(*h, a)).map(|(h, p, _)| (h, p)).collect();
         let mut r = novo();
         let abertas = self.que_servem(&HashSet::new());
         if let Some(t) = Preferencias::abrir("Rolagem").and_then(|p| p.texto(chave_dos_lugares(cfg.modo))) {
@@ -120,7 +126,7 @@ impl Central {
             r,
             cfg,
             mover: Mover::novo(self.h.0 as isize),
-            antes: HashMap::new(),
+            antes,
             soltas: HashSet::new(),
             foco: 0,
             contornada: 0,
@@ -169,13 +175,11 @@ impl Central {
     /// Quando a área livre muda, como ao esconder o Dock, o Windows devolve algumas janelas ao último lugar que lembra para aquela área: o da
     /// arrumação. As que voltaram para lá são postas de novo onde você as tinha deixado; as outras não são tocadas.
     pub(super) fn conferir_devolvidas(&self) {
-        // O tamanho é o mesmo; o lugar pode vir empurrado pela altura de uma barra, para caber na área nova.
-        let perto = |a: Caixa, b: Caixa| (a.l - b.l).abs() <= 3 && (a.a - b.a).abs() <= 3 && (a.x - b.x).abs() <= 3 && (a.y - b.y).abs() <= 80;
         self.devolvidas.borrow_mut().retain(|(h, antes, arrumadas)| {
             if !mover::existe(*h) {
                 return false;
             }
-            if !mover::maximizada(*h) && mover::a_mostra(*h) && mover::lugar(*h).is_some_and(|r| arrumadas.iter().any(|a| perto(r, *a))) {
+            if ainda_arrumada(*h, arrumadas) {
                 mover::devolver(*h, antes);
             }
             true
