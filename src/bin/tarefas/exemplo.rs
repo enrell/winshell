@@ -52,12 +52,15 @@ pub fn amostra(n: u32) -> Amostra {
     p(4300, 2000, "travado.exe", "Old spreadsheet", r"Programs\Spreadsheet", 0.0, 90.0, 0.0, 0.0, true);
     p(4400, 2000, "backup.exe", "Backup", r"Programs\Backup", 0.0, 210.0, 0.0, 0.0, false);
     p(4500, 2000, "um-nome-de-programa-muito-comprido-que-nao-cabe.exe", "A program with a name far too long to fit in any column of this window", r"Programs\Long", 0.0, 44.0, 0.0, 0.0, false);
+    p(4600, 2000, "editor3d.exe", "3D editor", r"Programs\Editor3D", 0.0, 740.0, 0.0, 0.0, false);
     for i in 0..30 {
         p(5000 + i, 2000, &format!("helper{i}.exe"), "", r"Programs\Helpers", 0.0, 6.0 + i as f64, 0.0, 0.0, false);
     }
     for p in &mut v {
         p.travado = p.nome == "travado.exe";
         p.pausado = p.nome == "backup.exe";
+        p.preso = p.nome == "editor3d.exe";
+        p.gpu_memoria = if p.preso { 500 << 20 } else { 0 };
     }
     let gb = 1073741824.0;
     let geral = Geral {

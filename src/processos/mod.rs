@@ -41,6 +41,8 @@ pub struct Processo {
     pub janelas: Vec<isize>,
     pub travado: bool,
     pub pausado: bool,
+    /// Já foi encerrado, mas o Windows não o solta: quase sempre um driver que não respondeu.
+    pub preso: bool,
 }
 #[derive(Clone, Debug, Default)]
 pub struct Geral {
@@ -116,6 +118,8 @@ pub struct Grupo {
     pub travado: bool,
     /// Todos pausados.
     pub pausado: bool,
+    /// Todos presos: um que ainda roda conta mais que o que ficou para trás.
+    pub preso: bool,
     pub ids: Vec<Id>,
 }
 pub fn agrupar(l: &[Processo]) -> Vec<Grupo> {
@@ -131,6 +135,7 @@ pub fn agrupar(l: &[Processo]) -> Vec<Grupo> {
             caminho: p.caminho.clone(),
             tipo: Tipo::Windows,
             pausado: true,
+            preso: true,
             ..Default::default()
         });
         g.cpu += p.cpu;
@@ -143,6 +148,7 @@ pub fn agrupar(l: &[Processo]) -> Vec<Grupo> {
         g.janelas.extend(&p.janelas);
         g.travado |= p.travado;
         g.pausado &= p.pausado;
+        g.preso &= p.preso;
         g.ids.push(p.id);
     }
     m.into_values().collect()

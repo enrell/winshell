@@ -1,7 +1,7 @@
 //! Todos os processos de uma vez, e a conta do que cada um gastou desde a leitura anterior.
 //! `unsafe` aqui: as chamadas do Windows que enchem um bloco de memória e a leitura desse bloco.
 use super::{contadores::*, detalhe::por_processo, *};
-use std::{ffi::c_void, time::Instant};
+use std::{collections::HashSet, ffi::c_void, time::Instant};
 use windows::{
     core::*,
     Win32::{
@@ -217,6 +217,8 @@ pub struct Medidor {
     rede: (u64, u64),
     quando: Instant,
     arquivos: HashMap<Id, String>,
+    /// Os que estavam acabando na leitura anterior. Quem sai normalmente não aparece em duas.
+    acabando: HashSet<Id>,
     descricoes: HashMap<String, String>,
     contadores: Option<Contadores>,
     /// Velocidade de fábrica, em GHz.
@@ -232,6 +234,7 @@ impl Default for Medidor {
             rede: rede(),
             quando: Instant::now(),
             arquivos: HashMap::new(),
+            acabando: HashSet::new(),
             descricoes: HashMap::new(),
             contadores: Contadores::novo(),
             base: base.map(|m| m as f64 / 1000.0),
@@ -290,6 +293,7 @@ impl Medidor {
         let mut novos = HashMap::with_capacity(brutos.len());
         let mut processos = Vec::with_capacity(brutos.len());
         let mut arquivos = HashMap::with_capacity(brutos.len());
+        let mut acabando = HashSet::new();
         for b in brutos {
             novos.insert(b.id, (b.tempo, b.es));
             if b.id.pid == 0 {
@@ -301,6 +305,10 @@ impl Medidor {
                 if cam.is_empty() { String::new() } else { self.descricoes.entry(cam.to_lowercase()).or_insert_with(|| descricao(&cam)).clone() };
             arquivos.insert(b.id, cam.clone());
             let (travado, janelas) = j.remove(&b.id.pid).unwrap_or_default();
+            let acaba = acoes::acabando(b.id.pid);
+            if acaba {
+                acabando.insert(b.id);
+            }
             processos.push(Processo {
                 id: b.id,
                 pai: b.pai,
@@ -318,6 +326,7 @@ impl Medidor {
                 janelas,
                 travado,
                 pausado: b.pausado,
+                preso: acaba && self.acabando.contains(&b.id),
                 nome: b.nome,
                 caminho: cam,
             });
@@ -351,7 +360,7 @@ impl Medidor {
             gpu_memoria: c.gpu_memoria,
             ligado_ha: unsafe { GetTickCount64() } / 1000,
         };
-        (self.antes, self.arquivos, self.sistema, self.rede, self.quando, self.nucleos) = (novos, arquivos, agora, r, quando, n);
+        (self.antes, self.arquivos, self.acabando, self.sistema, self.rede, self.quando, self.nucleos) = (novos, arquivos, acabando, agora, r, quando, n);
         Amostra { processos, geral }
     }
 }

@@ -52,12 +52,18 @@ impl Tarefas {
         q.d.texto(ret(nome.x, topo.y + 25.0, nome.l, 20.0), &sub, &Estilo::novo(13.0), t.fraco);
         d.topo(14.0);
         // Estado que pede atenção, com a saída ao lado.
-        if l.travado || l.pausado {
-            let frase = if l.pausado { t!("Paused: it uses no processor, but stays in memory.") } else { t!("Not responding. Wait a little or end it.") };
+        if l.travado || l.pausado || l.preso {
+            let frase = if l.preso {
+                self.frase_do_preso(l)
+            } else if l.pausado {
+                t!("Paused: it uses no processor, but stays in memory.")
+            } else {
+                t!("Not responding. Wait a little or force it to close.")
+            };
             let e = Estilo::novo(14.0).linhas();
             let a = q.d.altura(frase, &e, d.l - 28.0) + 20.0;
             let b = d.topo(a);
-            let cor = if l.travado { CORAL } else { AMARELO };
+            let cor = if l.travado || l.preso { CORAL } else { AMARELO };
             q.d.caixa(b, t.raio(8.0), cor);
             q.d.texto(b.recuar_xy(14.0, 10.0), frase, &e, cor.tinta());
             d.topo(12.0);
@@ -68,8 +74,10 @@ impl Tarefas {
         b.dir(8.0);
         let (sozinho, vao) = (l.janelas.is_empty(), 8.0);
         let metade = if sozinho { b.l } else { (b.l - vao) / 2.0 };
-        if q.botao(id("encerrar"), b.esq(metade), t!("End"), Botao::Perigo) {
-            self.pedidos.push(Fazer::Encerrar(false));
+        // Em um programa travado, o botão já é o mais forte.
+        let forcar = l.travado || l.preso;
+        if q.botao(id("encerrar"), b.esq(metade), if forcar { t!("Force close") } else { t!("End") }, Botao::Perigo) {
+            self.pedidos.push(if forcar { Fazer::Forcar } else { Fazer::Encerrar(false) });
         }
         b.esq(vao);
         if !sozinho && q.botao(id("ir"), b, t!("See the window"), Botao::Comum) {

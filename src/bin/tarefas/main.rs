@@ -34,6 +34,9 @@ const RITMOS: [(u32, &str); 4] = [(500, marca!("Twice a second")), (1000, marca!
 pub enum Fazer {
     /// Com ou sem tudo que ele abriu.
     Encerrar(bool),
+    Forcar,
+    /// Os que ficaram presos e o nome deles.
+    ReiniciarVideo(Vec<Id>, String),
     Agir(Acao),
     /// Já confirmado: ação, processos, nome e o que oferecer para abrir de novo.
     Agora(Acao, Vec<Id>, String, Option<String>),
@@ -262,6 +265,7 @@ impl Tarefas {
                 }
                 Novidade::Figura(c, p) => self.figuras.chegou(c, p),
                 Novidade::Dizer(t, r) => self.dizer(q.agora, t, r),
+                Novidade::Preso(ids, nome) => self.ficou_preso(q.agora, ids, nome),
             }
         }
         if let Some((_, _, ate)) = &self.recado {
@@ -290,6 +294,7 @@ impl Tarefas {
     /// O menu do botão direito e do painel.
     fn itens(&self, l: &Linha) -> Vec<ItemMenu<Fazer>> {
         let mut v = vec![ItemMenu::novo(t!("End"), Fazer::Encerrar(false)).atalho("Del").icone(ic::FECHAR)];
+        v.push(ItemMenu::novo(t!("Force close"), Fazer::Forcar).atalho("Ctrl+Del"));
         if self.com_filhos(l).len() > l.ids.len() {
             v.push(ItemMenu::novo(t!("End with everything it opened"), Fazer::Encerrar(true)).atalho("Shift+Del"));
         }
@@ -362,11 +367,34 @@ impl Tarefas {
         }
         v
     }
-    fn encerrar(&mut self, com_tudo: bool) {
+    /// Quem ficou preso ainda tem memória de vídeo: o mais provável é o driver da placa.
+    fn no_video(&self, ids: &[Id]) -> bool {
+        self.am.as_ref().is_some_and(|a| a.processos.iter().any(|p| p.gpu_memoria > 0 && ids.contains(&p.id)))
+    }
+    fn frase_do_preso(&self, l: &Linha) -> &'static str {
+        if self.no_video(&l.ids) {
+            t!("It already ended, but the video driver won't let go of it. Restarting the video may free it.")
+        } else {
+            t!("It already ended, but it's stuck inside Windows, in a driver or disk that doesn't answer. Restarting the PC clears it.")
+        }
+    }
+    /// Encerrar não bastou: diz por quê e oferece o que ainda dá para tentar.
+    fn ficou_preso(&mut self, agora: f64, ids: Vec<Id>, nome: String) {
+        if !self.no_video(&ids) {
+            return self.dizer(agora, tf!("{nome} ended, but it's stuck inside Windows. Only restarting the PC clears it.", nome), None);
+        }
+        self.pergunta = Some(Pergunta {
+            titulo: tf!("{nome} is stuck in the video driver", nome),
+            texto: t!("It already ended, but the driver won't let go of it, and no program can force that. Restarting the video may free it: the screen blinks, and open games and 3D programs may close. If it doesn't work, only restarting the PC does.").into(),
+            botao: t!("Restart the video"),
+            sim: Fazer::ReiniciarVideo(ids, nome),
+        });
+    }
+    fn encerrar(&mut self, com_tudo: bool, forcar: bool) {
         let Some(l) = self.linha().cloned() else { return };
         let ids = if com_tudo { self.com_filhos(&l) } else { l.ids.clone() };
         let n = ids.len();
-        let sim = Fazer::Agora(Acao::Encerrar, ids, l.nome.clone(), Some(l.caminho.clone()).filter(|_| l.sessao != 0));
+        let sim = Fazer::Agora(if forcar { Acao::Forcar } else { Acao::Encerrar }, ids, l.nome.clone(), Some(l.caminho.clone()).filter(|_| l.sessao != 0));
         let aviso = match l.arquivo.to_ascii_lowercase().as_str() {
             "explorer.exe" => t!("It also takes care of the desktop and the Windows folders. Open folders close, and Windows reopens the rest."),
             "winshell.exe" => t!("It's the bar and the launcher. Without it, Windows shows its own bar, and scrolling windows go back to their places."),
@@ -378,12 +406,22 @@ impl Tarefas {
         if com_tudo && n > l.ids.len() {
             texto = tf!("{texto} {n} processes close at once. Anything not saved in them is lost.", texto, n).trim().into();
         }
-        self.pergunta = Some(Pergunta { titulo: tf!("End {}?"; l.nome), texto, botao: t!("End"), sim });
+        self.pergunta = Some(Pergunta { titulo: tf!("End {}?"; l.nome), texto, botao: if forcar { t!("Force close") } else { t!("End") }, sim });
     }
     fn fazer(&mut self, q: &mut Quadro, f: Fazer) {
         let real = self.motor.as_ref().is_some_and(|m| !m.so_leitura);
         match f {
-            Fazer::Encerrar(tudo) => self.encerrar(tudo),
+            Fazer::Encerrar(tudo) => self.encerrar(tudo, false),
+            // Já se sabe que ele não sai: vai direto ao que falta tentar.
+            Fazer::Forcar => match self.linha().filter(|l| l.preso).map(|l| (l.ids.clone(), l.nome.clone())) {
+                Some((ids, nome)) => self.ficou_preso(q.agora, ids, nome),
+                None => self.encerrar(false, true),
+            },
+            Fazer::ReiniciarVideo(ids, nome) => {
+                if let Some(m) = &self.motor {
+                    m.reiniciar_video(ids, nome);
+                }
+            }
             Fazer::Agir(a) => {
                 if let Some(l) = self.linha().cloned() {
                     self.pedidos.push(Fazer::Agora(a, l.ids, l.nome, None));
@@ -510,6 +548,9 @@ impl Tarefas {
         if let Some(l) = self.linha().cloned() {
             if q.tecla(Tecla::DELETE, Mods::NADA) {
                 self.pedidos.push(Fazer::Encerrar(false));
+            }
+            if q.tecla(Tecla::DELETE, Mods::CTRL) {
+                self.pedidos.push(Fazer::Forcar);
             }
             if q.tecla(Tecla::DELETE, Mods::SHIFT) {
                 self.pedidos.push(Fazer::Encerrar(true));

@@ -98,7 +98,7 @@ impl Tarefas {
             q.d.texto(x.esq(ln), &l.nome, &e, tinta);
             x.esq(10.0);
             if x.l > 30.0 {
-                let cor = if l.travado && !eu { t.erro } else { fraco };
+                let cor = if (l.travado || l.preso) && !eu { t.erro } else { fraco };
                 q.d.texto(x, &l.nota, &Estilo::novo(13.0), cor);
             }
             q.marca_foco(&Resposta { ret: li.recuar(4.0), ..s }, 2.0);

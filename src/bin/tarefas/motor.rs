@@ -17,7 +17,7 @@ use windows::{
     Win32::{
         Foundation::*,
         System::{Com::*, Threading::*},
-        UI::{Shell::*, WindowsAndMessaging::*},
+        UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
 use winshell::processos::Id;
@@ -38,6 +38,8 @@ pub enum Novidade {
     Figura(String, Option<Pixels>),
     /// Frase para o rodapé e, se der para voltar atrás, o programa que pode ser aberto de novo.
     Dizer(String, Option<String>),
+    /// Forçar encerrou, mas o Windows não soltou estes processos.
+    Preso(Vec<Id>, String),
 }
 struct Ritmo {
     intervalo: Duration,
@@ -221,11 +223,13 @@ impl Motor {
     pub fn fazer(&self, a: Acao, ids: Vec<Id>, nome: String, reabrir: Option<String>) {
         self.agir(move |c| {
             let (mut essencial, mut negados, mut erro, mut feitos) = (false, vec![], None, 0);
+            let fecha = matches!(a, Acao::Encerrar | Acao::Forcar);
+            let todos = ids.clone();
             for i in ids {
                 match a.fazer(i) {
                     Ok(()) => feitos += 1,
                     // Ao encerrar vários, um costuma levar os outros junto.
-                    Err(Recusa::JaTerminou) => feitos += (a == Acao::Encerrar) as u32,
+                    Err(Recusa::JaTerminou) => feitos += fecha as u32,
                     Err(Recusa::Essencial) => essencial = true,
                     Err(Recusa::SemAcesso) => negados.push(i),
                     Err(Recusa::Outra(m)) => erro = Some(m),
@@ -252,17 +256,43 @@ impl Motor {
             if feitos == 0 {
                 return c.dizer(tf!("{nome} had already ended.", nome));
             }
+            // Só está encerrado quando sai da lista.
+            if fecha {
+                let presos = sobrou(&todos, Duration::from_secs(3));
+                if !presos.is_empty() {
+                    if a == Acao::Forcar {
+                        c.mandar(Novidade::Preso(presos, nome));
+                    } else {
+                        c.dizer(tf!("{nome} was ended, but it's still stuck. Try Force close.", nome));
+                    }
+                    return;
+                }
+            }
             c.mandar(Novidade::Dizer(
                 match a {
-                    Acao::Encerrar => tf!("{nome} was ended", nome),
+                    Acao::Encerrar | Acao::Forcar => tf!("{nome} was ended", nome),
                     Acao::Pausar(true) => tf!("{nome} is paused", nome),
                     Acao::Pausar(false) => tf!("{nome} is running again", nome),
                     Acao::Prioridade(p) => tf!("{nome}: priority {}", nome; p.nome().to_lowercase()),
                     Acao::Economizar(true) => tf!("{nome} is in efficiency mode", nome),
                     Acao::Economizar(false) => tf!("{nome} left efficiency mode", nome),
                 },
-                reabrir.filter(|c| a == Acao::Encerrar && !c.is_empty()),
+                reabrir.filter(|c| fecha && !c.is_empty()),
             ));
+        });
+    }
+    /// Reinicia o vídeo do Windows e conta se isso soltou os presos.
+    pub fn reiniciar_video(&self, ids: Vec<Id>, nome: String) {
+        self.agir(move |c| {
+            if !teclas_do_video() {
+                return c.dizer(t!("Windows didn't accept it. Press Win+Ctrl+Shift+B yourself."));
+            }
+            c.dizer(t!("Restarting the video…"));
+            c.dizer(if sobrou(&ids, Duration::from_secs(12)).is_empty() {
+                tf!("{nome} was ended", nome)
+            } else {
+                tf!("{nome} is still stuck. Only restarting the PC clears it.", nome)
+            });
         });
     }
     pub fn servico(&self, nome: String, titulo: String, p: servicos::Pedido) {
@@ -366,6 +396,9 @@ pub fn elevado(args: &[String]) -> Option<i32> {
         [modo, acao, ids @ ..] if modo == "--acao" => {
             let (Some(a), false) = (Acao::ler(acao), ids.is_empty() || ids.len() > 512) else { return Some(3) };
             let mut r = 0;
+            if a == Acao::Forcar {
+                alcancar_todos();
+            }
             for t in ids {
                 let Some(id) = t.split_once(':').and_then(|(p, c)| Some(Id { pid: p.parse().ok()?, criacao: c.parse().ok()? })) else { return Some(3) };
                 match a.fazer(id) {
@@ -383,6 +416,27 @@ pub fn elevado(args: &[String]) -> Option<i32> {
         }
         [modo, ..] if modo == "--servico" => Some(ERROR_INVALID_PARAMETER.0 as i32),
         _ => None,
+    }
+}
+
+/// Win+Ctrl+Shift+B é o único jeito que o Windows oferece de reiniciar o vídeo sem administrador.
+fn teclas_do_video() -> bool {
+    const TECLAS: [VIRTUAL_KEY; 4] = [VK_LWIN, VK_LCONTROL, VK_LSHIFT, VK_B];
+    unsafe {
+        // Uma tecla que você ainda segura mudaria a combinação.
+        let fim = std::time::Instant::now() + Duration::from_secs(2);
+        while [VK_SHIFT, VK_MENU, VK_CONTROL, VK_LWIN, VK_RWIN].iter().any(|k| GetAsyncKeyState(k.0 as i32) < 0) {
+            if std::time::Instant::now() > fim {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let t = |k: VIRTUAL_KEY, sobe| {
+            let f = if sobe { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) } | if k == VK_LWIN { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+            INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: f, ..Default::default() } } }
+        };
+        let v: Vec<INPUT> = TECLAS.iter().map(|k| t(*k, false)).chain(TECLAS.iter().rev().map(|k| t(*k, true))).collect();
+        SendInput(&v, size_of::<INPUT>() as i32) as usize == v.len()
     }
 }
 
@@ -477,6 +531,7 @@ mod testes {
         // Não existe nenhum processo com esta hora de criação, e o 4 é o próprio Windows.
         assert_eq!(e(&["--acao", "encerrar", &format!("{}:1", std::process::id())]), Some(0));
         assert_eq!(e(&["--acao", "encerrar", "4:0"]), Some(1));
+        assert_eq!(e(&["--acao", "forcar", "4:0"]), Some(1));
         for a in [&["--servico"][..], &["--servico", "apagar", "x"], &["--servico", "parar", "a\"b"], &["--servico", "parar", "a", "b"]] {
             assert_eq!(e(a), Some(87), "{a:?}");
         }

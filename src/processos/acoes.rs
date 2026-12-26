@@ -1,9 +1,10 @@
 //! O que dá para fazer com um processo. Tudo confere antes, no mesmo handle, se ele ainda é quem você escolheu.
 //! `unsafe` aqui: abrir e mexer em processos. Os essenciais para o Windows são sempre recusados.
 use super::Id;
+use std::time::{Duration, Instant};
 use windows::{
     core::*,
-    Win32::{Foundation::*, System::Threading::*},
+    Win32::{Foundation::*, Security::*, System::Threading::*},
 };
 
 windows::core::link!("ntdll.dll" "system" fn NtSuspendProcess(processo: HANDLE) -> i32);
@@ -45,12 +46,45 @@ pub(super) fn conferir(id: Id) -> std::result::Result<Aberto, Recusa> {
             return Err(Recusa::JaTerminou);
         }
         // Terminado, ele ainda abre enquanto alguém guardar um handle dele, e recusaria tudo como "sem acesso".
-        let mut codigo = 0;
-        GetExitCodeProcess(q.0, &mut codigo)?;
-        if codigo != STILL_ACTIVE.0 as u32 {
+        if acabou(q.0) {
             return Err(Recusa::JaTerminou);
         }
         Ok(q)
+    }
+}
+fn acabou(h: HANDLE) -> bool {
+    let mut codigo = 0;
+    unsafe { GetExitCodeProcess(h, &mut codigo) }.is_ok() && codigo != STILL_ACTIVE.0 as u32
+}
+/// Já foi encerrado, mas ainda está na lista: alguma linha dele não saiu de dentro do Windows.
+pub(super) fn acabando(pid: u32) -> bool {
+    unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.is_ok_and(|h| acabou(Aberto(h).0))
+}
+/// Espera os processos saírem de verdade e devolve os que ficaram. Encerrar é um pedido: quem está dentro de um driver que não
+/// responde só sai quando ele soltar.
+pub fn sobrou(ids: &[Id], ate: Duration) -> Vec<Id> {
+    let fim = Instant::now() + ate;
+    loop {
+        let v: Vec<Id> = super::leitura::brutos().into_iter().map(|b| b.id).filter(|i| ids.contains(i)).collect();
+        if v.is_empty() || Instant::now() >= fim {
+            return v;
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
+}
+/// Com administrador, alcança também os processos de outras contas que recusam até ele. Os protegidos pelo Windows continuam fora.
+pub fn alcancar_todos() {
+    unsafe {
+        let mut t = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut t).is_err() {
+            return;
+        }
+        let t = Aberto(t);
+        let mut p = TOKEN_PRIVILEGES { PrivilegeCount: 1, ..Default::default() };
+        p.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        if LookupPrivilegeValueW(None, SE_DEBUG_NAME, &mut p.Privileges[0].Luid).is_ok() {
+            let _ = AdjustTokenPrivileges(t.0, false, Some(&p), 0, None, None);
+        }
     }
 }
 fn com(id: Id, acesso: PROCESS_ACCESS_RIGHTS, f: impl FnOnce(HANDLE) -> Result<()>) -> std::result::Result<(), Recusa> {
@@ -133,6 +167,8 @@ pub(super) fn economizando(h: HANDLE) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Acao {
     Encerrar,
+    /// O mesmo fim, sem deixar nenhuma barreira que dê para passar, e conferindo até ele sair.
+    Forcar,
     Pausar(bool),
     Prioridade(Prioridade),
     Economizar(bool),
@@ -140,7 +176,7 @@ pub enum Acao {
 impl Acao {
     pub fn fazer(self, id: Id) -> std::result::Result<(), Recusa> {
         match self {
-            Acao::Encerrar => encerrar(id),
+            Acao::Encerrar | Acao::Forcar => encerrar(id),
             Acao::Pausar(s) => pausar(id, s),
             Acao::Prioridade(p) => por_prioridade(id, p),
             Acao::Economizar(s) => economizar(id, s),
@@ -149,6 +185,7 @@ impl Acao {
     pub fn texto(self) -> String {
         match self {
             Acao::Encerrar => "encerrar".into(),
+            Acao::Forcar => "forcar".into(),
             Acao::Pausar(s) => format!("pausar={}", s as u8),
             Acao::Prioridade(p) => format!("prioridade={}", p as u8),
             Acao::Economizar(s) => format!("economizar={}", s as u8),
@@ -157,6 +194,9 @@ impl Acao {
     pub fn ler(t: &str) -> Option<Acao> {
         if t == "encerrar" {
             return Some(Acao::Encerrar);
+        }
+        if t == "forcar" {
+            return Some(Acao::Forcar);
         }
         let (n, v) = t.split_once('=')?;
         let v: usize = v.parse().ok()?;
@@ -192,6 +232,19 @@ mod testes {
         assert_eq!(f.wait().unwrap().code(), Some(1));
         assert_eq!(encerrar(id), Err(Recusa::JaTerminou));
     }
+    /// Pausado, ele não responde a nada. É o mais perto de um programa travado que dá para fabricar.
+    #[test]
+    fn forca_o_parado_e_confere_que_saiu() {
+        let (mut f, id) = cobaia();
+        pausar(id, true).unwrap();
+        assert!(!acabando(id.pid));
+        assert_eq!(sobrou(&[id], Duration::from_millis(80)), [id]);
+        Acao::Forcar.fazer(id).unwrap();
+        // `f` ainda segura o processo: ele acabou, mas não conta como preso porque saiu da lista.
+        assert!(sobrou(&[id], Duration::from_secs(5)).is_empty());
+        assert!(acabando(id.pid));
+        let _ = f.wait();
+    }
     #[test]
     fn pausa_e_muda_a_prioridade() {
         let (mut f, id) = cobaia();
@@ -221,7 +274,7 @@ mod testes {
     }
     #[test]
     fn ida_e_volta() {
-        let mut v = vec![Acao::Encerrar, Acao::Pausar(true), Acao::Pausar(false), Acao::Economizar(true), Acao::Economizar(false)];
+        let mut v = vec![Acao::Encerrar, Acao::Forcar, Acao::Pausar(true), Acao::Pausar(false), Acao::Economizar(true), Acao::Economizar(false)];
         v.extend(Prioridade::TODAS.map(Acao::Prioridade));
         for a in v {
             assert_eq!(Acao::ler(&a.texto()), Some(a));

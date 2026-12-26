@@ -2794,8 +2794,8 @@ Não respondeu
 not responding
 não responde
 
-Not responding. Wait a little or end it.
-Não responde. Espere um pouco ou encerre.
+Not responding. Wait a little or force it to close.
+Não responde. Espere um pouco ou force o fechamento.
 
 Not saved
 Não salva
@@ -6546,3 +6546,39 @@ Player (winshell)
 
 The winshell video and music player
 O player de vídeo e música do winshell
+
+Force close
+Forçar fechar
+
+ended, but still stuck
+encerrado, mas ainda preso
+
+It already ended, but the video driver won't let go of it. Restarting the video may free it.
+Já foi encerrado, mas o driver de vídeo não o solta. Reiniciar o vídeo pode resolver.
+
+It already ended, but it's stuck inside Windows, in a driver or disk that doesn't answer. Restarting the PC clears it.
+Já foi encerrado, mas está preso dentro do Windows, em um driver ou disco que não responde. Reiniciar o PC resolve.
+
+{nome} ended, but it's stuck inside Windows. Only restarting the PC clears it.
+{nome} foi encerrado, mas está preso dentro do Windows. Só reiniciando o PC ele some.
+
+{nome} is stuck in the video driver
+{nome} está preso no driver de vídeo
+
+It already ended, but the driver won't let go of it, and no program can force that. Restarting the video may free it: the screen blinks, and open games and 3D programs may close. If it doesn't work, only restarting the PC does.
+Ele já foi encerrado, mas o driver não o solta, e nenhum programa consegue forçar isso. Reiniciar o vídeo pode resolver: a tela pisca, e jogos e programas 3D abertos podem fechar. Se não der certo, só reiniciando o PC.
+
+Restart the video
+Reiniciar o vídeo
+
+{nome} was ended, but it's still stuck. Try Force close.
+{nome} foi encerrado, mas ainda está preso. Tente Forçar fechar.
+
+Windows didn't accept it. Press Win+Ctrl+Shift+B yourself.
+O Windows não aceitou. Aperte você Win+Ctrl+Shift+B.
+
+Restarting the video…
+Reiniciando o vídeo…
+
+{nome} is still stuck. Only restarting the PC clears it.
+{nome} continua preso. Só reiniciando o PC ele some.

@@ -126,6 +126,7 @@ pub struct Linha {
     pub abre: Option<bool>,
     pub travado: bool,
     pub pausado: bool,
+    pub preso: bool,
     pub threads: u32,
     pub identificadores: u32,
     pub servicos: Vec<String>,
@@ -140,10 +141,12 @@ pub fn chave_de(i: Id) -> String {
 fn de_processo(p: &Processo, serv: &HashMap<u32, Vec<&Servico>>) -> Linha {
     let meus = serv.get(&p.id.pid).map(Vec::as_slice).unwrap_or_default();
     let mut notas: Vec<String> = vec![];
-    if p.travado {
+    if p.preso {
+        notas.push(t!("ended, but still stuck").into());
+    } else if p.travado {
         notas.push(t!("not responding").into());
     }
-    if p.pausado {
+    if p.pausado && !p.preso {
         notas.push(t!("paused").into());
     }
     let tudo = meus.iter().map(|s| s.titulo.as_str()).collect::<Vec<_>>().join(", ");
@@ -161,7 +164,8 @@ fn de_processo(p: &Processo, serv: &HashMap<u32, Vec<&Servico>>) -> Linha {
         ids: vec![p.id],
         janelas: p.janelas.clone(),
         travado: p.travado,
-        pausado: p.pausado,
+        pausado: p.pausado && !p.preso,
+        preso: p.preso,
         threads: p.threads,
         identificadores: p.identificadores,
         servicos: meus.iter().map(|s| s.titulo.clone()).collect(),
@@ -177,10 +181,12 @@ fn de_grupo(mut g: Grupo, por_id: &HashMap<Id, &Processo>, serv: &HashMap<u32, V
     let arquivo = p.map(|p| p.nome.clone()).unwrap_or_default();
     let mut nome = g.nome;
     let mut notas: Vec<String> = vec![];
-    if g.travado {
+    if g.preso {
+        notas.push(t!("ended, but still stuck").into());
+    } else if g.travado {
         notas.push(t!("not responding").into());
     }
-    if g.pausado {
+    if g.pausado && !g.preso {
         notas.push(t!("paused").into());
     }
     if g.ids.len() > 1 {
@@ -213,7 +219,8 @@ fn de_grupo(mut g: Grupo, por_id: &HashMap<Id, &Processo>, serv: &HashMap<u32, V
         ids: g.ids,
         janelas: g.janelas,
         travado: g.travado,
-        pausado: g.pausado,
+        pausado: g.pausado && !g.preso,
+        preso: g.preso,
         servicos,
         ..Default::default()
     }
