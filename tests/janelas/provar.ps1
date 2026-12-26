@@ -166,7 +166,13 @@ Confere 'Print Screen freezes the screen to choose from' ([bool](Nossas | Where-
 [void][W]::SetCursorPos(300, 300); Start-Sleep -Milliseconds 200; [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
 foreach ($i in 1..10) { [void][W]::SetCursorPos(300 + 40 * $i, 300 + 20 * $i); Start-Sleep -Milliseconds 30 }
 Foto '9-captura-area'; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 3; Foto '9-captura-cartao'
-$i = [System.Windows.Forms.Clipboard]::GetImage(); Confere "dragging copies that area ($($i.Width) x $($i.Height))" ([Math]::Abs($i.Width - 400) -le 2 -and [Math]::Abs($i.Height - 200) -le 2)
+Mostra (Nossas | Where-Object Classe -like 'WinshellCaptura*')
+$f = Get-ChildItem "$([Environment]::GetFolderPath('MyPictures'))/Screenshots" -Filter *.png -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+$i = if ($f) { [Drawing.Image]::FromFile($f.FullName) }; Confere "dragging saves that area ($($i.Width) x $($i.Height))" ([Math]::Abs($i.Width - 400) -le 2 -and [Math]::Abs($i.Height - 200) -le 2)
+$d = [System.Windows.Forms.Clipboard]::GetDataObject(); Diz "       clipboard: $(if ($d) { $d.GetFormats() -join ', ' }), thread $([Threading.Thread]::CurrentThread.GetApartmentState())"
+$i = $null; if ($d -and $d.GetDataPresent('PNG')) { $x = $d.GetData('PNG'); if ($x -is [IO.Stream]) { $i = [Drawing.Image]::FromStream($x) } }
+Confere "and copies it ($($i.Width) x $($i.Height))" ([Math]::Abs($i.Width - 400) -le 2 -and [Math]::Abs($i.Height - 200) -le 2)
+Confere 'in the format older programs read, too' ($d -and $d.GetDataPresent('DeviceIndependentBitmap'))
 Tecla 0x5B, 0x10, 0x53; Start-Sleep 3; $c = [bool](Nossas | Where-Object { $_.Classe -like 'WinshellCaptura*' -and $_.L -ge $tela.Width }); Tecla @(0x1B); Start-Sleep 1
 Confere 'Win+Shift+S does the same, and Esc closes it' ($c -and -not (Nossas | Where-Object { $_.Classe -like 'WinshellCaptura*' -and $_.L -ge $tela.Width }))
 

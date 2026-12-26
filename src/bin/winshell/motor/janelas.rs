@@ -198,7 +198,8 @@ pub fn tela_cheia(monitor: HMONITOR) -> bool {
         }
         let mut c = [0u16; 32];
         let n = GetClassNameW(h, &mut c);
-        if ["WorkerW", "Progman"].contains(&String::from_utf16_lossy(&c[..n as usize]).as_str()) {
+        // A captura de tela cobre tudo por um instante: a barra não precisa sair e voltar por isso.
+        if ["WorkerW", "Progman", "WinshellCaptura"].contains(&String::from_utf16_lossy(&c[..n as usize]).as_str()) {
             return false;
         }
         let mut pid = 0;
