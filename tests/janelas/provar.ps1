@@ -130,7 +130,7 @@ Confere 'macOS: hidden, the Dock gives its space back' ($livre.B -ge $tela.Heigh
 Set-ItemProperty $chave DockEsconde 0 -Type DWord
 
 Jeito 0
-$l = @(& $apps); Mostra $l; Foto '6-soltas'
+Start-Sleep 1; $l = @(& $apps); Mostra $l; Foto '6-soltas'
 $livre = [W]::Livre(); Confere 'floating: the Dock is gone, with its space' (-not (Nossas | Where-Object Classe -eq 'WinshellDoca') -and $livre.B -ge $tela.Height - 4)
 $volta = 0; foreach ($s in $soltas) { $a = $l | Where-Object H -eq $s.H; if ($a -and [Math]::Abs($a.X - $s.X) -le 4 -and [Math]::Abs($a.Y - $s.Y) -le 4 -and [Math]::Abs($a.L - $s.L) -le 4) { $volta++ } }
 Confere "floating: the windows went back to where they were ($volta of $($soltas.Count))" ($volta -eq $soltas.Count)

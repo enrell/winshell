@@ -30,7 +30,7 @@ pub struct Faixa {
     /// Mandada sair de maximizada: até ela obedecer, não conta como pedido seu.
     voltando: Option<(isize, Instant)>,
 }
-pub type Devolvida = (isize, WINDOWPLACEMENT, Caixa);
+pub type Devolvida = (isize, WINDOWPLACEMENT, Vec<Caixa>);
 /// Cada jeito lembra a própria arrumação.
 fn chave_dos_lugares(m: Jeito) -> &'static str {
     if m == Jeito::Lado { "LugaresLado" } else { "Lugares" }
@@ -69,10 +69,17 @@ impl Central {
             return;
         }
         let cfg = Rolagem::ler();
+        // Antes de a barra e o Dock mudarem a área livre, e com ela a arrumação.
+        let era = self.com_faixa(|f| f.r.arrumar()).unwrap_or_default();
         self.por_modo(&cfg);
         if !cfg.modo.arruma() {
             // Ligar de novo traz a mesma arrumação.
             self.soltar_faixa(true);
+            for (h, r) in era {
+                if let Some(d) = self.devolvidas.borrow_mut().iter_mut().find(|d| d.0 == h) {
+                    d.2.push(r);
+                }
+            }
             return;
         }
         let (tela, livre) = mover::monitor();
@@ -147,7 +154,7 @@ impl Central {
         for h in f.r.todas() {
             if let Some(p) = f.antes.get(&h) {
                 mover::devolver(h, p);
-                devolvidas.extend(arrumadas.get(&h).map(|r| (h, *p, *r)));
+                devolvidas.extend(arrumadas.get(&h).map(|r| (h, *p, vec![*r])));
             }
         }
         *self.devolvidas.borrow_mut() = devolvidas;
@@ -163,11 +170,11 @@ impl Central {
     /// arrumação. As que voltaram exatamente para lá são postas de novo onde você as tinha deixado; as outras não são tocadas.
     pub(super) fn conferir_devolvidas(&self) {
         let perto = |a: Caixa, b: Caixa| [a.x - b.x, a.y - b.y, a.l - b.l, a.a - b.a].into_iter().all(|d| d.abs() <= 3);
-        self.devolvidas.borrow_mut().retain(|(h, antes, arrumada)| {
+        self.devolvidas.borrow_mut().retain(|(h, antes, arrumadas)| {
             if !mover::existe(*h) {
                 return false;
             }
-            if !mover::maximizada(*h) && mover::a_mostra(*h) && mover::lugar(*h).is_some_and(|r| perto(r, *arrumada)) {
+            if !mover::maximizada(*h) && mover::a_mostra(*h) && mover::lugar(*h).is_some_and(|r| arrumadas.iter().any(|a| perto(r, *a))) {
                 mover::devolver(*h, antes);
             }
             true
