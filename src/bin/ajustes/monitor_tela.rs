@@ -341,6 +341,10 @@ impl Ajustes {
             let (chave, titulo, padrao) =
                 if u == Uso::Tudo { ("placa", t!("Who draws"), t!("Automatic|card")) } else { ("placa-player", t!("In the player"), t!("Same as the others")) };
             let (valor, sub) = match p {
+                _ if self.testando_placa == Some(u) => (t!("Testing…"), t!("Checking that the card responds before switching")),
+                Some(Some(_)) if escolhida.as_ref().is_some_and(|c| self.mudas.contains(c)) => {
+                    (padrao, t!("The card you chose stopped responding. Windows chooses until the PC restarts."))
+                }
                 None if u == Uso::Tudo => (padrao, t!("Windows chooses. The bar and its panels draw on the processor and don't change.")),
                 None => (padrao, t!("Video is the heaviest work: a stronger card may help with 4K")),
                 Some(None) => (t!("Not found"), t!("The card you chose is no longer in this PC. Windows is choosing.")),
@@ -349,7 +353,7 @@ impl Ajustes {
             };
             let c = q.largura_seletor(valor);
             let li = l.linha(q, chave, titulo, sub, c);
-            if l.seletor(q, &li, titulo, valor) {
+            if l.seletor(q, &li, titulo, valor) && self.testando_placa.is_none() {
                 let mut m = vec![ItemMenu::novo(padrao, Acao::Placa(u, None)).marcado(escolhida.is_none())];
                 m.extend(v.iter().map(|p| ItemMenu::novo(p.nome.clone(), Acao::Placa(u, Some(p.chave.clone()))).marcado(escolhida.as_ref() == Some(&p.chave))));
                 self.menu = Some(Menu::de_botao(m, li.ctl.centro(li.ctl.l, 40.0)));

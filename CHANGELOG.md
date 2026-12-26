@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2
+
+**Fixed**
+
+- Choosing a graphics card whose driver was stuck froze Settings and every other winshell program. Now the card is tested first, in a separate process, and nothing changes if it doesn't respond. If it stops responding later, programs open on the card Windows prefers until the PC restarts
+- Tasks now also recognizes programs stuck in the video driver when they no longer hold memory on the card
+
 ## 0.3.1
 
 **New**

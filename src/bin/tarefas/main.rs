@@ -367,9 +367,9 @@ impl Tarefas {
         }
         v
     }
-    /// Quem ficou preso ainda tem memória de vídeo: o mais provável é o driver da placa.
+    /// Quem ficou preso ainda tem memória de vídeo, ou outro já está preso assim: o mais provável é o driver da placa.
     fn no_video(&self, ids: &[Id]) -> bool {
-        self.am.as_ref().is_some_and(|a| a.processos.iter().any(|p| p.gpu_memoria > 0 && ids.contains(&p.id)))
+        self.am.as_ref().is_some_and(|a| a.processos.iter().any(|p| p.gpu_memoria > 0 && (p.preso || ids.contains(&p.id))))
     }
     fn frase_do_preso(&self, l: &Linha) -> &'static str {
         if self.no_video(&l.ids) {
@@ -411,6 +411,7 @@ impl Tarefas {
     fn fazer(&mut self, q: &mut Quadro, f: Fazer) {
         let real = self.motor.as_ref().is_some_and(|m| !m.so_leitura);
         match f {
+            Fazer::Encerrar(_) if self.linha().is_some_and(|l| l.preso) => self.pedidos.push(Fazer::Forcar),
             Fazer::Encerrar(tudo) => self.encerrar(tudo, false),
             // Já se sabe que ele não sai: vai direto ao que falta tentar.
             Fazer::Forcar => match self.linha().filter(|l| l.preso).map(|l| (l.ids.clone(), l.nome.clone())) {

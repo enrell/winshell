@@ -1,7 +1,7 @@
 //! Placa de vídeo, texto e composição: um conjunto por processo, criado na primeira janela.
 //! `unsafe` aqui: todas as chamadas são COM do Windows com ponteiros que vivem durante a chamada.
 use std::{cell::{Cell, RefCell}, mem::ManuallyDrop, rc::Rc};
-use windows::{core::*, System::DispatcherQueueController, Win32::{Foundation::HMODULE, Graphics::{Direct2D::{Common::*, *}, Direct3D::*, Direct3D11::*, DirectWrite::*, Dxgi::{Common::*, *}}, System::WinRT::*}, UI::Composition::Compositor};
+use windows::{core::*, System::DispatcherQueueController, Win32::{Foundation::HMODULE, Graphics::{Direct2D::{Common::*, *}, Direct3D::*, Direct3D11::*, DirectWrite::*, Dxgi::{Common::*, *}}, System::{Registry::*, WinRT::*}}, UI::Composition::Compositor};
 
 pub struct Gpu {
     pub d3d: ID3D11Device, pub fabrica: ID2D1Factory1, pub ctx: ID2D1DeviceContext, pub dwrite: IDWriteFactory, pub dxgi: IDXGIFactory2,
@@ -58,7 +58,61 @@ pub fn escolher(u: Uso, chave: Option<&str>) {
 fn preferida() -> Option<IDXGIAdapter1> {
     let player = USO_DO_PLAYER.load(std::sync::atomic::Ordering::Relaxed);
     let c = player.then(|| escolhida(Uso::Player)).flatten().or_else(|| escolhida(Uso::Tudo))?;
+    // Já se viu que ela não responde: nem tenta.
+    if mudas().contains(&c) { return None; }
     adaptadores().into_iter().find(|(_, d)| chave(d) == c).map(|x| x.0)
+}
+
+/// Placas que não responderam desde que o PC ligou. A chave do registro é volátil: o Windows a apaga ao reiniciar, e ela tem nova chance.
+const MUDAS: PCWSTR = if cfg!(debug_assertions) { w!(r"Software\winshell\Teste\PlacasMudas") } else { w!(r"Software\winshell\PlacasMudas") };
+pub fn mudas() -> Vec<String> { unsafe {
+    let (mut v, mut k) = (vec![], HKEY::default());
+    if RegOpenKeyExW(HKEY_CURRENT_USER, MUDAS, None, KEY_QUERY_VALUE, &mut k).is_err() { return v; }
+    for i in 0..8 { let mut n = [0u16; 64]; let mut t = 64; if RegEnumValueW(k, i, Some(PWSTR(n.as_mut_ptr())), &mut t, None, None, None, None).is_err() { break; } v.push(String::from_utf16_lossy(&n[..t as usize])); }
+    let _ = RegCloseKey(k); v
+} }
+fn por_muda(chave: &str, sim: bool) { unsafe {
+    let mut k = HKEY::default(); let n = HSTRING::from(chave);
+    if RegCreateKeyExW(HKEY_CURRENT_USER, MUDAS, None, None, REG_OPTION_VOLATILE, KEY_SET_VALUE, None, &mut k, None).is_err() { return; }
+    let _ = if sim { RegSetValueExW(k, &n, None, REG_DWORD, Some(&1u32.to_le_bytes())) } else { RegDeleteValueW(k, &n) };
+    let _ = RegCloseKey(k);
+} }
+/// Faz em outra linha e desiste depois do prazo. Com o driver travado a chamada nunca volta, e a linha fica para trás.
+fn com_prazo<T: Send + 'static>(ate: std::time::Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel(); std::thread::Builder::new().spawn(move || { let _ = tx.send(f()); }).ok()?; rx.recv_timeout(ate).ok()
+}
+struct Leva<T>(T);
+// SAFETY: a placa e o dispositivo passam de uma linha para a outra uma única vez, e quem entrega não os toca mais.
+unsafe impl<T> Send for Leva<T> {}
+impl<T> Leva<T> { fn abrir(self) -> T { self.0 } }
+const PRAZO: std::time::Duration = std::time::Duration::from_millis(2500);
+/// O dispositivo na placa escolhida. Se ela não responde a tempo, fica marcada, para o próximo programa não esperar de novo.
+fn na_escolhida() -> Option<ID3D11Device> {
+    let p = preferida()?; let c = unsafe { p.GetDesc1() }.ok().map(|d| chave(&d))?; let p = Leva(p);
+    match com_prazo(PRAZO, move || dispositivo(D3D_DRIVER_TYPE_UNKNOWN, Some(&p.abrir())).ok().map(Leva)) { Some(d) => d.map(Leva::abrir), None => { por_muda(&c, true); None } }
+}
+/// O outro lado de `responde`, em um processo só para isso: `--testar-placa <chave>`. Devolve o código de saída.
+pub fn testar(c: &str) -> i32 {
+    let Some((p, _)) = adaptadores().into_iter().find(|(_, d)| chave(d) == c) else { return 2 };
+    let Ok(d) = dispositivo(D3D_DRIVER_TYPE_UNKNOWN, Some(&p)) else { return 3 };
+    // Criar pode bastar para o driver aceitar; só terminar um trabalho prova que ela desenha.
+    unsafe {
+        let mut q = None; let Ok(x) = d.GetImmediateContext() else { return 3 };
+        if d.CreateQuery(&D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 }, Some(&mut q)).is_err() { return 3; } let Some(q) = q else { return 3 };
+        x.End(&q); x.Flush(); let mut feito = BOOL(0);
+        while x.GetData(&q, Some(&mut feito as *mut _ as _), 4, 0).is_err() || !feito.as_bool() { if d.GetDeviceRemovedReason().is_err() { return 3; } std::thread::sleep(std::time::Duration::from_millis(5)); }
+    }
+    0
+}
+/// Experimenta a placa em outro processo: se o driver estiver travado, quem fica preso é ele, e não quem perguntou. Demora até 4 segundos.
+pub fn responde(chave: &str) -> bool {
+    use std::os::windows::process::CommandExt;
+    let filho = std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--testar-placa", chave]).creation_flags(0x0800_0000 /* CREATE_NO_WINDOW */).spawn());
+    let Ok(mut f) = filho else { return false }; let fim = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    let bom = loop {
+        match f.try_wait() { Ok(Some(s)) => break s.success(), Ok(None) if std::time::Instant::now() < fim => std::thread::sleep(std::time::Duration::from_millis(20)), _ => { let _ = f.kill(); break false; } }
+    };
+    por_muda(chave, !bom); bom
 }
 /// A escolha mudou. Se for outra placa, o próximo quadro recria tudo nela.
 pub fn rever() {
@@ -88,7 +142,7 @@ struct Pecas { d3d: ID3D11Device, fabrica: ID2D1Factory1, dwrite: IDWriteFactory
 unsafe impl Send for Pecas {}
 fn pecas(processador: bool) -> Result<Pecas> { unsafe {
     // A escolhida, a que o Windows prefere e, por fim, o processador.
-    let minha = if processador { None } else { preferida() }.and_then(|p| dispositivo(D3D_DRIVER_TYPE_UNKNOWN, Some(&p)).ok());
+    let minha = if processador { None } else { na_escolhida() };
     let d3d = match minha { Some(d) => d, None => if processador { dispositivo(D3D_DRIVER_TYPE_WARP, None) } else { dispositivo(D3D_DRIVER_TYPE_HARDWARE, None) }.or_else(|_| dispositivo(D3D_DRIVER_TYPE_WARP, None))? };
     Ok(Pecas { d3d, fabrica: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?, dwrite: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? })
 } }
@@ -150,11 +204,15 @@ mod testes {
     #[test] fn usa_a_placa_escolhida_e_troca_na_hora() {
         let v = placas(); assert!(v.iter().all(|p| p.chave.len() == 9 && !p.nome.is_empty()));
         let padrao = em_uso(); let antes = atual().unwrap().geracao;
+        assert!(com_prazo(std::time::Duration::from_millis(30), || std::thread::sleep(std::time::Duration::from_secs(1))).is_none()); assert_eq!(com_prazo(PRAZO, || 7), Some(7));
+        assert_eq!(testar("ffff:ffff"), 2);
         // Uma que não existe não atrapalha: continua a do Windows, sem recriar nada.
         escolher(Uso::Tudo, Some("ffff:ffff")); assert!(preferida().is_none()); rever(); assert_eq!((em_uso(), atual().unwrap().geracao), (padrao.clone(), antes));
         for p in v.iter().filter(|p| p.com_tela) {
             escolher(Uso::Tudo, Some(&p.chave)); assert_eq!(escolhida(Uso::Tudo).as_ref(), Some(&p.chave)); rever(); assert_eq!(em_uso(), p.chave);
-            perdida(); assert_eq!(em_uso(), p.chave);
+            perdida(); assert_eq!(em_uso(), p.chave); assert_eq!(testar(&p.chave), 0);
+            // Marcada como muda, ninguém mais a procura; desmarcada, volta a valer.
+            por_muda(&p.chave, true); assert!(mudas().contains(&p.chave) && preferida().is_none()); por_muda(&p.chave, false); assert!(!mudas().contains(&p.chave) && preferida().is_some());
         }
         escolher(Uso::Tudo, None); assert_eq!(escolhida(Uso::Tudo), None); rever(); assert_eq!(em_uso(), padrao);
     }

@@ -6621,3 +6621,15 @@ Seu monitor está ligado nela: o caminho mais curto até a tela
 
 Graphics card of the player
 Placa de vídeo do player
+
+This card isn't responding, so nothing changed. Restart the PC and try again.
+Esta placa não está respondendo, então nada mudou. Reinicie o PC e tente de novo.
+
+Testing…
+Testando…
+
+Checking that the card responds before switching
+Conferindo se a placa responde antes de trocar
+
+The card you chose stopped responding. Windows chooses until the PC restarts.
+A placa que você escolheu parou de responder. O Windows escolhe até o PC reiniciar.

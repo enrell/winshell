@@ -81,6 +81,10 @@ pub struct Ajustes {
     ap_vista: Option<Aparencia>,
     /// As placas de vídeo escolhidas: a de todos os programas e a do player.
     pub placas: [Option<String>; 2],
+    /// Esperando a placa provar que responde.
+    pub testando_placa: Option<gpu::Uso>,
+    /// Placas que não responderam desde que o PC ligou.
+    pub mudas: Vec<String>,
     pub figuras: figuras::Figuras,
     pub pagina: Pagina,
     visitas: u32,
@@ -130,6 +134,8 @@ impl Ajustes {
             ap: Aparencia::default(),
             ap_vista: None,
             placas: if modo == Modo::Real { [gpu::Uso::Tudo, gpu::Uso::Player].map(gpu::escolhida) } else { [None, None] },
+            testando_placa: None,
+            mudas: if modo == Modo::Real { gpu::mudas() } else { vec![] },
             figuras: Default::default(),
             pagina: Pagina::Aparencia,
             visitas: 0,
@@ -228,6 +234,14 @@ impl Ajustes {
                 Novidade::Papel(c, p) => self.figuras.chegou_papel(c, p),
                 Novidade::Feito(t, d) => self.dizer(q.agora, t, d),
                 Novidade::Falhou(t) => self.dizer(q.agora, t, None),
+                Novidade::Placa(u, c) => {
+                    self.testando_placa = None;
+                    self.mudas = gpu::mudas();
+                    match c {
+                        Some(_) => self.placas[u as usize] = c,
+                        None => self.dizer(q.agora, t!("This card isn't responding, so nothing changed. Restart the PC and try again."), None),
+                    }
+                }
             }
         }
         if self.recado.as_ref().is_some_and(|r| r.ate <= q.agora) {
@@ -276,14 +290,27 @@ impl Ajustes {
                 });
             }
             Acao::Placa(u, c) => {
-                self.placas[u as usize] = c.clone();
-                if self.modo == Modo::Real {
-                    q.depois("gravar a placa de vídeo", move |_| {
-                        if escrita::permitido().is_ok() {
-                            gpu::escolher(u, c.as_deref());
-                        }
-                    });
+                if self.modo != Modo::Real {
+                    self.placas[u as usize] = c;
+                    return;
                 }
+                if escrita::permitido().is_err() {
+                    return;
+                }
+                let (Some(chave), Some(m)) = (c, &self.motor) else {
+                    self.placas[u as usize] = None;
+                    q.depois("gravar a placa de vídeo", move |_| gpu::escolher(u, None));
+                    return;
+                };
+                // Só troca depois que ela provar que responde: uma placa travada congelaria todos os nossos programas.
+                self.testando_placa = Some(u);
+                m.canal.rodar(move |canal| {
+                    let bom = gpu::responde(&chave);
+                    if bom {
+                        gpu::escolher(u, Some(&chave));
+                    }
+                    canal.mandar(Novidade::Placa(u, bom.then_some(chave)));
+                });
             }
             Acao::Idioma(i) => {
                 if self.modo == Modo::Real && escrita::permitido().is_ok() {
@@ -524,6 +551,11 @@ fn main() -> windows::core::Result<()> {
         escrita::so_leitura();
     }
     let mut args = ui_argumentos();
+    if let [modo, chave] = &args[..] {
+        if modo == "--testar-placa" {
+            std::process::exit(gpu::testar(chave));
+        }
+    }
     let exemplo = cfg!(debug_assertions) && args.iter().any(|a| a == "--exemplo");
     args.retain(|a| a != "--exemplo");
     if exemplo {

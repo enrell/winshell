@@ -39,6 +39,8 @@ pub enum Novidade {
     Feito(String, Option<Acao>),
     /// Não deu: a frase explica; o estado certo chega junto e a chave volta sozinha.
     Falhou(String),
+    /// A placa foi testada. `None`: não respondeu, e nada mudou.
+    Placa(winshell::ui::gpu::Uso, Option<String>),
 }
 
 /// Por onde cada linha de execução manda notícias. Barato de clonar.
