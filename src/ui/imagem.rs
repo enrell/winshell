@@ -1,7 +1,7 @@
 //! Imagens: decodificar em qualquer linha de execução, mandar para a placa de vídeo só na da janela.
 //! `unsafe` aqui: decodificadores do Windows (WIC) e do shell. Os tamanhos são conferidos antes de reservar memória.
 use std::path::Path;
-use windows::{core::*, Win32::{Foundation::{GENERIC_READ, SIZE, WINCODEC_ERR_BADIMAGE}, Graphics::{Direct2D::{Common::*, *}, Gdi::{DeleteObject, HBITMAP, HPALETTE}, Imaging::*}, System::Com::*, UI::{Shell::*, WindowsAndMessaging::{CreateIconFromResourceEx, DestroyIcon, HICON, LR_DEFAULTCOLOR}}}};
+use windows::{core::*, Win32::{Foundation::{GENERIC_READ, HANDLE, SIZE, WINCODEC_ERR_BADIMAGE}, Graphics::{Direct2D::{Common::*, *}, Direct3D11::ID3D11Texture2D, Dxgi::IDXGISurface, Gdi::{DeleteObject, HBITMAP, HPALETTE}, Imaging::*}, System::Com::*, UI::{Shell::*, WindowsAndMessaging::{CreateIconFromResourceEx, DestroyIcon, HICON, LR_DEFAULTCOLOR}}}};
 use super::gpu;
 
 /// Imagem na memória comum: BGRA com a transparência já aplicada. Pode passar de uma linha de execução para outra.
@@ -45,6 +45,11 @@ pub fn miniatura(p: &Path, lado: u32, so_icone: bool) -> Result<Pixels> { unsafe
     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); let i: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(p), None)?;
     let b = i.GetImage(SIZE { cx: lado as i32, cy: lado as i32 }, if so_icone { SIIGBF_ICONONLY } else { SIIGBF_RESIZETOFIT })?; let r = de_hbitmap(b); let _ = DeleteObject(b.into()); r
 } }
+/// Só a miniatura de verdade, como a capa de um disco; erro quando só haveria o ícone. Chame fora da linha da janela.
+pub fn capa(p: &Path, lado: u32) -> Result<Pixels> { unsafe {
+    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); let i: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(p), None)?;
+    let b = i.GetImage(SIZE { cx: lado as i32, cy: lado as i32 }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)?; let r = de_hbitmap(b); let _ = DeleteObject(b.into()); r
+} }
 /// Copia um bitmap do Windows. Quem chamou continua dono dele.
 pub fn de_hbitmap(b: HBITMAP) -> Result<Pixels> {
     let mut p: Pixels = unsafe { ler_fonte(&wic()?.CreateBitmapFromHBITMAP(b, HPALETTE::default(), WICBitmapUsePremultipliedAlpha)?.cast()?, None) }?;
@@ -59,6 +64,12 @@ pub(super) fn ler_de_volta(alvo: &ID2D1Bitmap1, copia: &ID2D1Bitmap1) -> Result<
     copia.CopyFromBitmap(None, alvo, None)?; let m = copia.Map(D2D1_MAP_OPTIONS_READ)?; let t = copia.GetPixelSize(); let mut dados = Vec::with_capacity((t.width * t.height * 4) as usize);
     // Cada linha da placa pode ter uma sobra no fim; o bitmap mapeado tem `pitch` bytes por linha.
     for y in 0..t.height { dados.extend_from_slice(std::slice::from_raw_parts(m.bits.add((y * m.pitch) as usize), t.width as usize * 4)); } copia.Unmap()?; Ok(Pixels { l: t.width, a: t.height, dados })
+} }
+/// Uma textura feita por outra placa do mesmo adaptador, sem copiar: o que ela desenhar lá aparece aqui. Só na linha da janela.
+pub fn de_outra_placa(h: HANDLE) -> Result<Imagem> { unsafe {
+    let g = gpu::atual()?; let mut t: Option<ID3D11Texture2D> = None; g.d3d.OpenSharedResource(h, &mut t)?; let s: IDXGISurface = t.ok_or_else(Error::from_thread)?.cast()?;
+    let b = g.ctx.CreateBitmapFromDxgiSurface(&s, Some(&D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { alphaMode: D2D1_ALPHA_MODE_IGNORE, ..gpu::FORMATO }, dpiX: 96.0, dpiY: 96.0, bitmapOptions: D2D1_BITMAP_OPTIONS_NONE, colorContext: std::mem::ManuallyDrop::new(None) }))?;
+    let t = b.GetPixelSize(); Ok(Imagem { b, l: t.width as f32, a: t.height as f32, geracao: g.geracao })
 } }
 /// Desenha em uma imagem na memória, em pixels de verdade. Só na linha da janela.
 pub fn pintar(l: u32, a: u32, f: impl FnOnce(&super::Desenho)) -> Result<Pixels> {

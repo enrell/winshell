@@ -6,7 +6,7 @@ use winshell::{
     pacote::{juntar, separar, Item},
 };
 
-const PROGRAMAS: [&str; 10] = ["winshell", "winshell-copias", "winshell-arquivos", "winshell-ajustes", "winshell-imagens", "winshell-inicio", "winshell-notas", "winshell-tarefas", "winshell-janelas", "winshell-sensores"];
+const PROGRAMAS: [&str; 12] = ["winshell-captura", "winshell-player", "winshell", "winshell-copias", "winshell-arquivos", "winshell-ajustes", "winshell-imagens", "winshell-inicio", "winshell-notas", "winshell-tarefas", "winshell-janelas", "winshell-sensores"];
 /// O módulo do driver PawnIO, assinado pelo autor dele. Só entra se for exatamente o arquivo conferido.
 const MODULO: &str = "30a5a302283de1e080dfee99e686eca91d7e53e911095cb91a320fb961f1ce12";
 
@@ -21,7 +21,7 @@ fn main() {
     for (de, para) in [("IntelMSR.bin", "IntelMSR.bin"), ("COPYING", "IntelMSR-license.txt")] {
         itens.push(Item { nome: para.into(), dados: ler(&Path::new("recursos/pawnio").join(de)) });
     }
-    assert_eq!(hexa(&itens[10].dados), MODULO, "IntelMSR.bin não é o arquivo conferido");
+    assert_eq!(hexa(&itens[PROGRAMAS.len()].dados), MODULO, "IntelMSR.bin não é o arquivo conferido");
     let exe = ler(&pasta.join("winshell-setup.exe"));
     let v = juntar(&exe, &itens).expect("o Windows não comprimiu");
     assert_eq!(separar(&v), Some((&exe[..], itens)), "o pacote não abre de volta");

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0
+
+**New**
+
+- **Screen capture**, in place of the Windows one. `Print Screen` or `Win` `Shift` `S` freezes the screen: drag an area, click a window or take it all. Then crop, draw, write, number, highlight, hide or blur, and paste it anywhere. `Win` `Print Screen` saves the whole screen at once
+- **Player**, for videos and music. Subtitles from files and from inside `.mkv`, audio tracks, speed, a queue made from the folder, a picture of each moment on the timeline, and it continues where you stopped. Music takes on the color of its cover
+- Processor and memory are now one button on the bar. Clicking it opens a small panel with both charts and the programs using the most, instead of the whole task manager
+- Videos and music opened from Files, the bar or the launcher use the player. Change it in Settings, **Apps**. For the rest of Windows, the choice is still yours
+
+**Changed**
+
+- If your bar had the processor and memory meters, they became the new single one, in the same place
+
+**Fixed**
+
+- Arranging windows: holding a mouse button at the wrong moment could leave a window with the wrong size
+
 ## 0.2.1
 
 **New**

@@ -20,7 +20,7 @@ Windows still asks for permission, unless the prompt you run it from is already 
 | Programs | `C:\Program Files\winshell` |
 | Start menu shortcuts | `winshell` folder, for all users |
 | Two scheduled tasks with no schedule | `winshell-janelas`, `winshell-sensores` ([what they do](architecture.md#administrator)) |
-| *Open with* and default app lists | `winshell.Imagem` and `winshell.Texto` classes. Text types with no program yet (`.log`, `.md`, `.toml`…) get Notes; types that already have one are left alone |
+| *Open with* and default app lists | `winshell.Imagem`, `winshell.Video`, `winshell.Audio` and `winshell.Texto` classes. Text types with no program yet (`.log`, `.md`, `.toml`…) get Notes; types that already have one are left alone |
 | *Start with Windows* | `HKLM\…\CurrentVersion\Run` |
 | *Open folders in winshell* | The default verb of `Directory` and `Drive` |
 | *Replace Task Manager and Notepad* | The `Debugger` value Windows offers for each (`Image File Execution Options`). Some security tools flag it, which is why it's off by default. The originals aren't touched |

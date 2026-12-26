@@ -6333,3 +6333,216 @@ Escreva o texto
 
 saves a picture of the screen
 salva uma foto da tela
+
+Audio
+Áudio
+
+Back 10 seconds
+Voltar 10 segundos
+
+Clear this list
+Limpar esta lista
+
+Close this file
+Fechar este arquivo
+
+Couldn't open this file
+Não deu para abrir este arquivo
+
+Couldn't read these subtitles
+Não deu para ler esta legenda
+
+Drop a video or a song here, or pick one.
+Solte um vídeo ou uma música aqui, ou escolha um arquivo.
+
+Fill the window
+Encher a janela
+
+Forward 10 seconds
+Avançar 10 segundos
+
+Install the Media Feature Pack in Settings, Optional features, then open the player again.
+Instale o Pacote de Recursos de Mídia em Configurações, Recursos opcionais, e abra o player de novo.
+
+It may have been moved or deleted, or you may not have permission to open it.
+Ele pode ter sido movido ou apagado, ou você não tem permissão para abri-lo.
+
+It uses a format this PC doesn't have, or the file is damaged. Another player may be able to open it.
+Ele usa um formato que este PC não tem, ou está danificado. Outro player talvez consiga abrir.
+
+Last played
+Tocados por último
+
+Leave full screen
+Sair da tela cheia
+
+More options
+Mais opções
+
+No longer on top
+Não fica mais por cima
+
+No subtitles here
+Este vídeo não tem legendas
+
+Nothing to play in there
+Não há nada para tocar aí
+
+Open folder…
+Abrir pasta…
+
+Open subtitles
+Abrir legenda
+
+Open subtitles…
+Abrir legenda…
+
+Open videos or music
+Abrir vídeos ou músicas
+
+Open with another app
+Abrir com outro programa
+
+Picked up at {tempo}
+Continuou de {tempo}
+
+Play again
+Tocar de novo
+
+Play next
+Tocar o próximo
+
+Play the next one by itself
+Tocar o próximo sozinho
+
+Player
+Player
+
+Playing
+Tocando
+
+Position|in the video
+Tempo
+
+Queue
+Fila
+
+Repeat: everything
+Repetir: tudo
+
+Repeat: off
+Repetir: não
+
+Repeat: this one
+Repetir: só este
+
+Reset
+Voltar ao normal
+
+Show later
+Mostrar mais tarde
+
+Show sooner
+Mostrar mais cedo
+
+Show time left
+Mostrar quanto falta
+
+Show total time
+Mostrar o tempo total
+
+Shuffle what's left
+Embaralhar o que falta
+
+Sound on
+Com som
+
+Start over
+Começar de novo
+
+Subtitles
+Legendas
+
+Subtitles off
+Sem legendas
+
+Subtitles on
+Legenda ligada
+
+Subtitles {numero}
+Legenda {numero}
+
+Subtitles {tempo} s
+Legenda {tempo} s
+
+This Windows came without media support
+Este Windows veio sem os recursos de mídia
+
+This is the last one
+Este é o último
+
+Timing
+Sincronia
+
+Track {numero}
+Faixa {numero}
+
+Up next
+A seguir
+
+Videos and music
+Vídeos e músicas
+
+Volume
+Volume
+
+What are we playing?
+O que vamos tocar?
+
+Whole picture
+Imagem inteira
+
+Windows can't play this file
+O Windows não consegue tocar este arquivo
+
+Windows can't show this kind of video, so only the sound is playing
+O Windows não mostra este tipo de vídeo; tocando só o som
+
+{tempo} left
+Faltam {tempo}
+
+Portuguese
+Português
+
+English
+Inglês
+
+Spanish
+Espanhol
+
+Japanese
+Japonês
+
+French
+Francês
+
+German
+Alemão
+
+Italian
+Italiano
+
+Korean
+Coreano
+
+Chinese
+Chinês
+
+Russian
+Russo
+
+Player (winshell)
+Player (winshell)
+
+The winshell video and music player
+O player de vídeo e música do winshell

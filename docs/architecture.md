@@ -11,7 +11,7 @@ Like changing the shell on Linux while keeping the compositor: DWM and the kerne
 | Clipboard | `src/copias/`, `src/bin/copias/` | Vault, encryption and gatekeeper; then the program that uses them |
 | Installer | `src/bin/instalador/` | Installs, updates, changes choices and removes. `src/pacote.rs` is the archive at its end |
 
-The executables have Portuguese names, as does the code: `arquivos` files, `ajustes` settings, `imagens` images, `notas` notes, `tarefas` tasks, `inicio` startup, `copias` clipboard, `janelas` window helper, `sensores` sensor helper.
+The executables have Portuguese names, as does the code: `arquivos` files, `ajustes` settings, `imagens` images, `notas` notes, `tarefas` tasks, `inicio` startup, `captura` screen capture, `player` player, `copias` clipboard, `janelas` window helper, `sensores` sensor helper.
 
 `build.rs` puts the icon, name, version and manifest in each executable without extra tools. `cargo run --example icones` redraws the icons.
 
@@ -26,6 +26,8 @@ The executables have Portuguese names, as does the code: `arquivos` files, `ajus
 - **A theme changes colors in one place.** Code asks for winshell's own colors, and `src/ui/temas.rs` swaps them as they reach the screen. A color that isn't ours, such as one in a photo, passes untouched.
 - **Rarely used Windows libraries load on first use.** `build.rs` lists them. Programs open faster, and they open where a library doesn't exist, as in Windows N and Windows Server. Call them only after `sistema::tem`.
 - **Windows draw on the GPU, the bar on the CPU.** The video driver costs 40 to 60 MB per process. That's fine for a window that opens and closes, not for a bar that stays all day.
+- **The player decodes with Media Foundation.** It comes with Windows, uses the GPU and adds nothing to the download; a bundled mpv would make it many times bigger. The engine draws on its own GPU device and hands over a shared texture, so a slow video never holds up the controls. Subtitles are ours: Media Foundation doesn't read the ones inside `.mkv`.
+- **Screen capture freezes first, asks later.** It copies the screen with GDI, once, and everything after that happens on the copy. Nothing is kept on disk unless you save it.
 - **One dependency.** `windows`, from Microsoft. `unsafe` is confined, and each file that uses it says why at the top.
 
 ## Administrator

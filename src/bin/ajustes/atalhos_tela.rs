@@ -79,10 +79,9 @@ fn linha(q: Qual) -> String {
 }
 const FILEIRAS: [(&[u8], f32); 4] = [(b"1234567890", 0.0), (b"QWERTYUIOP", 0.5), (b"ASDFGHJKL\xBA", 0.75), (b"ZXCVBNM", 1.25)];
 /// Os que o Windows guarda para si, para consulta.
-const DO_WINDOWS: [(&str, &str); 5] = [
+const DO_WINDOWS: [(&str, &str); 4] = [
     (marca!("Lock the PC"), "Win + L"),
     (marca!("Show the desktop"), "Win + D"),
-    (marca!("Capture part of the screen"), "Win + Shift + S"),
     (marca!("Switch windows"), "Alt + Tab"),
     (marca!("Emoji and symbols"), "Win + ."),
 ];

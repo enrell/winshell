@@ -99,6 +99,8 @@ No PC de quem o fez, em relação à 0.1.0. A [tabela completa e como rodar as m
 - **Ajustes:** aparência, barra, janelas, som, tela, rede, inicialização, sistema, aplicativos padrão e atalhos.
 - **Tarefas:** processador, memória, vídeo, disco, rede e temperaturas, com quem abriu o quê.
 - **Cópias:** texto, links, cores e imagens, cifrados no disco. Você decide quais programas podem ler o que copia. [Como funciona e os limites](docs/clipboard.md).
+- **Player:** vídeos e músicas, com legendas, faixas de áudio, velocidade, fila feita da pasta e a cena de cada momento na linha do tempo. Continua de onde você parou.
+- **Captura de tela:** a tela congela, você escolhe um pedaço, uma janela ou tudo, e recorta, desenha, escreve, numera ou esconde. Já sai copiada.
 - **Imagens, Notas e Inicialização:** ver e editar fotos, escrever texto e saber tudo que inicia com o PC.
 
 ![Arquivos](docs/images/files.png)
@@ -108,6 +110,8 @@ No PC de quem o fez, em relação à 0.1.0. A [tabela completa e como rodar as m
 - É uma das primeiras versões. Roda todo dia no PC de quem o fez, com um monitor. Só o monitor principal ganha a barra, o Dock e as janelas arrumadas.
 - O jeito macOS não leva os menus dos outros programas para a barra de cima, não muda os botões deles e não agrupa janelas como o Stage Manager.
 - O Explorer continua rodando, escondido, cuidando da área de trabalho e das notificações. Se o winshell cair, a barra do Windows volta sozinha.
+- O player usa os decodificadores que o Windows tem. Formato que o Windows não conhece não toca, e legendas em figura (Blu-ray, DVD) não aparecem.
+- A captura faz fotos da tela, não vídeos.
 - O winshell nunca roda como administrador. Dois ajudantes pequenos rodam, só quando preciso: um move janelas de administrador e o outro lê temperaturas.
 - A temperatura do processador precisa de um Intel e do driver [PawnIO](https://pawnio.eu), instalado à parte, ou do MSI Afterburner aberto.
 

@@ -14,11 +14,20 @@ const RUN: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
 const APPS: &str = r"SOFTWARE\RegisteredApplications";
 const TEXTO: &str = r"SOFTWARE\Classes\winshell.Texto";
 const IMAGEM: &str = r"SOFTWARE\Classes\winshell.Imagem";
+const VIDEO: &str = r"SOFTWARE\Classes\winshell.Video";
+const AUDIO: &str = r"SOFTWARE\Classes\winshell.Audio";
 const NOSSA: &str = r"SOFTWARE\winshell";
 const REMOVER: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\winshell";
 const IFEO: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
 const PASTAS: [&str; 2] = [r"SOFTWARE\Classes\Directory\shell", r"SOFTWARE\Classes\Drive\shell"];
 const FOTOS: [&str; 11] = [".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".ico", ".heic", ".avif"];
+const VIDEOS: [&str; 17] =
+    [".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".mts", ".3gp", ".3g2", ".asf", ".flv", ".ogv"];
+const SONS: [&str; 12] = [".mp3", ".flac", ".m4a", ".wav", ".ogg", ".opus", ".aac", ".wma", ".mka", ".aiff", ".aif", ".ac3"];
+/// Os tipos em que aparecemos no "Abrir com", e a classe de cada um.
+fn abrir_com() -> impl Iterator<Item = (&'static str, &'static str)> {
+    [(&FOTOS[..], "winshell.Imagem"), (&VIDEOS[..], "winshell.Video"), (&SONS[..], "winshell.Audio")].into_iter().flat_map(|(v, c)| v.iter().map(move |t| (*t, c)))
+}
 /// Tipos de texto que costumam não ter programa. Os que já têm dono ficam com ele.
 const TEXTOS: [&str; 8] = [".log", ".ini", ".cfg", ".md", ".json", ".yml", ".yaml", ".toml"];
 pub const INSTALADOR: &str = "winshell-setup.exe";
@@ -96,16 +105,28 @@ impl Obra {
     /// "Abrir com" e a lista de aplicativos padrão. Quem escolhe o padrão continua sendo você.
     fn tipos(&self) -> Result<()> {
         let r = &self.r;
-        let (img, not) = (self.exe("winshell-imagens"), self.exe("winshell-notas"));
-        for (raiz, nome, icone, exe) in [(IMAGEM, t!("Image"), format!("\"{}\",0", img.display()), &img), (TEXTO, t!("Text document"), winshell::arquivo::expandir(r"%SystemRoot%\System32\imageres.dll,-102"), &not)] {
+        let (img, not, toca) = (self.exe("winshell-imagens"), self.exe("winshell-notas"), self.exe("winshell-player"));
+        let nosso = |p: &Path| format!("\"{}\",0", p.display());
+        for (raiz, nome, icone, exe) in [
+            (IMAGEM, t!("Image"), nosso(&img), &img),
+            (TEXTO, t!("Text document"), winshell::arquivo::expandir(r"%SystemRoot%\System32\imageres.dll,-102"), &not),
+            (VIDEO, t!("Video"), nosso(&toca), &toca),
+            (AUDIO, t!("Audio"), nosso(&toca), &toca),
+        ] {
             r.por(raiz, "", nome)?;
             r.por(&format!(r"{raiz}\DefaultIcon"), "", &icone)?;
             r.por(&format!(r"{raiz}\shell\open\command"), "", &format!("\"{}\" \"%1\"", exe.display()))?;
+        }
+        for raiz in [VIDEO, AUDIO] {
+            // Abrir muitas músicas de uma vez: sem isto o Windows para em quinze.
+            r.por(&format!(r"{raiz}\shell\open"), "MultiSelectModel", "Player")?;
         }
         r.por(&format!(r"{TEXTO}\shell\print\command"), "", &format!("\"{}\" /p \"%1\"", not.display()))?;
         for (capaz, nome, sobre, tipos, classe) in [
             (format!(r"{IMAGEM}\Capabilities"), t!("Images (winshell)"), t!("The winshell image viewer"), &FOTOS[..], "winshell.Imagem"),
             (format!(r"{NOSSA}\Capabilities"), t!("Notes (winshell)"), t!("The winshell text editor"), &[".txt", ".log", ".ini", ".md"][..], "winshell.Texto"),
+            (format!(r"{VIDEO}\Capabilities"), t!("Player (winshell)"), t!("The winshell video and music player"), &VIDEOS[..], "winshell.Video"),
+            (format!(r"{VIDEO}\Capabilities"), t!("Player (winshell)"), t!("The winshell video and music player"), &SONS[..], "winshell.Audio"),
         ] {
             r.por(&capaz, "ApplicationName", nome)?;
             r.por(&capaz, "ApplicationDescription", sobre)?;
@@ -114,9 +135,10 @@ impl Obra {
             }
         }
         r.por(APPS, "winshell-imagens", &format!(r"{IMAGEM}\Capabilities"))?;
+        r.por(APPS, "winshell-player", &format!(r"{VIDEO}\Capabilities"))?;
         r.por(APPS, "winshell", &format!(r"{NOSSA}\Capabilities"))?;
-        for f in FOTOS {
-            r.por(&format!(r"SOFTWARE\Classes\{f}\OpenWithProgids"), "winshell.Imagem", "")?;
+        for (f, classe) in abrir_com() {
+            r.por(&format!(r"SOFTWARE\Classes\{f}\OpenWithProgids"), classe, "")?;
         }
         for t in TEXTOS {
             let k = format!(r"SOFTWARE\Classes\{t}");
@@ -133,14 +155,17 @@ impl Obra {
             self.devolver(&k, "", "winshell.Texto")?;
             r.apagar_se_vazia(&k)?;
         }
-        for f in FOTOS {
+        for (f, classe) in abrir_com() {
             let k = format!(r"SOFTWARE\Classes\{f}\OpenWithProgids");
-            r.apagar(&k, "winshell.Imagem")?;
+            r.apagar(&k, classe)?;
             r.apagar_se_vazia(&k)?;
+            // Tipos que este Windows não conhecia existiam só por nossa causa.
+            r.apagar_se_vazia(&format!(r"SOFTWARE\Classes\{f}"))?;
         }
         r.apagar(APPS, "winshell-imagens")?;
+        r.apagar(APPS, "winshell-player")?;
         r.apagar(APPS, "winshell")?;
-        [IMAGEM, TEXTO, NOSSA].iter().try_for_each(|k| r.apagar_chave(k))
+        [IMAGEM, TEXTO, VIDEO, AUDIO, NOSSA].iter().try_for_each(|k| r.apagar_chave(k))
     }
     fn iniciar(&self, sim: bool) -> Result<()> {
         if sim {
@@ -217,7 +242,7 @@ impl Obra {
         self.r.por_numero(REMOVER, "EstimatedSize", (tamanho / 1024) as u32)
     }
     fn atalhos(&self) -> Result<()> {
-        let lista = [("winshell-arquivos", t!("Files")), ("winshell-ajustes", t!("Settings")), ("winshell-imagens", t!("Images")), ("winshell-notas", t!("Notes")), ("winshell-tarefas", t!("Tasks")), ("winshell-inicio", t!("Startup"))];
+        let lista = [("winshell-arquivos", t!("Files")), ("winshell-ajustes", t!("Settings")), ("winshell-imagens", t!("Images")), ("winshell-notas", t!("Notes")), ("winshell-player", t!("Player")), ("winshell-captura", t!("Screen capture")), ("winshell-tarefas", t!("Tasks")), ("winshell-inicio", t!("Startup"))];
         let _ = std::fs::create_dir_all(&self.menu);
         let mut fica = vec![];
         for (exe, nome) in lista {

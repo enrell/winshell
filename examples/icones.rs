@@ -3,7 +3,9 @@ use winshell::ui::{imagem::marca_de, *};
 
 /// Nome, fundo e as partes do desenho com a cor de cada uma.
 type Programa = (&'static str, Cor, &'static [(&'static str, Cor)]);
-const PROGRAMAS: [Programa; 9] = [
+const PROGRAMAS: [Programa; 10] = [
+    // Cheio: um traço fecha o meio do triângulo e outro faz a volta.
+    ("winshell-player", MARINHO, &[("M8 5l11 7-11 7z", AMARELO), ("M10 9l5 3-5 3z", AMARELO)]),
     ("winshell-captura", BRANCO, &[(ic::CAPTURA, CORAL)]),
     ("winshell", MARINHO, &[("M4 6 L10 12 L4 18", AMARELO), ("M13 18 H20", CORAL)]),
     ("winshell-copias", BRANCO, &[(ic::COPIAR, TINTA)]),

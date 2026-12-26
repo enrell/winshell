@@ -18,6 +18,7 @@ pub struct Grupo {
     pub de_fabrica: bool,
 }
 const IMAGENS: Option<(&str, &str)> = Some(("winshell-imagens.exe", marca!("Images")));
+const PLAYER: Option<(&str, &str)> = Some(("winshell-player.exe", marca!("Player")));
 const NOTAS: Option<(&str, &str)> = Some(("winshell-notas.exe", marca!("Notes")));
 pub const GRUPOS: [Grupo; 9] = [
     Grupo {
@@ -26,8 +27,8 @@ pub const GRUPOS: [Grupo; 9] = [
         nosso: IMAGENS,
         de_fabrica: true,
     },
-    Grupo { chave: "video", extensoes: &["mp4", "mkv", "mov", "avi", "webm", "m4v", "wmv"], nosso: None, de_fabrica: false },
-    Grupo { chave: "musica", extensoes: &["mp3", "flac", "m4a", "wav", "ogg", "opus", "aac", "wma"], nosso: None, de_fabrica: false },
+    Grupo { chave: "video", extensoes: &["mp4", "mkv", "mov", "avi", "webm", "m4v", "wmv", "mpg", "mpeg", "3gp"], nosso: PLAYER, de_fabrica: true },
+    Grupo { chave: "musica", extensoes: &["mp3", "flac", "m4a", "wav", "ogg", "opus", "aac", "wma"], nosso: PLAYER, de_fabrica: true },
     Grupo { chave: "pdf", extensoes: &["pdf"], nosso: None, de_fabrica: false },
     Grupo { chave: "texto", extensoes: &["txt", "log", "ini", "cfg", "md", "json", "yml", "yaml", "toml"], nosso: NOTAS, de_fabrica: true },
     Grupo {

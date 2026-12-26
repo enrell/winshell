@@ -1,6 +1,6 @@
 [package]
 name = "winshell"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 description = "A fast, colorful desktop shell for Windows 11: bar, launcher, file manager, settings and more"
 license = "MIT"
@@ -35,6 +35,10 @@ path = "src/bin/imagens/main.rs"
 [[bin]]
 name = "winshell-captura"
 path = "src/bin/captura/main.rs"
+
+[[bin]]
+name = "winshell-player"
+path = "src/bin/player/main.rs"
 
 [[bin]]
 name = "winshell-inicio"

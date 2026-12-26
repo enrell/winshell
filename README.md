@@ -33,6 +33,7 @@ To change your choices or remove it, go to Windows Settings, **Apps**, **Install
 | `Win` `E` | Files |
 | `Win` `I` | Settings |
 | `Win` `V` | What you copied |
+| `Print Screen`, or `Win` `Shift` `S` | Capture part of the screen; with `Win` `Print Screen`, all of it |
 | `Win` `A` / `Win` `N` | Quick settings / notifications |
 | `Win` `Tab` | See every open window at once |
 | `Win` `W` | Close the window in use |
@@ -97,7 +98,7 @@ On the author's PC, compared with 0.1.0. The [full table and how to run the suit
 ## What's inside
 
 ### Bar
-Launcher, workspaces, current window, programs, clock, processor, memory, tray, clipboard, network and sound. You choose the modules, their side, order and height. [Plugins](docs/plugins.md) are a small `.ini` and any command that prints a line; Waybar's JSON output works.
+Launcher, workspaces, current window, programs, clock, processor and memory (click for charts and the programs using the most), tray, clipboard, network and sound. You choose the modules, their side, order and height. [Plugins](docs/plugins.md) are a small `.ini` and any command that prints a line; Waybar's JSON output works.
 
 ### Files
 Picks a view for what's in the folder: details, by date, photos, album or drives. Folder sizes, tabs, search, undo, `.zip`, Recycle Bin. `Space` previews an image.
@@ -119,6 +120,16 @@ Text, links, colors and images, encrypted on disk with a key only your account o
 
 ![Clipboard](docs/images/clipboard.png)
 
+### Player
+Videos and music, with subtitles, audio tracks, speed, a queue made from the folder and a picture of each moment on the timeline. It continues where you stopped, and music takes on the color of its cover.
+
+![Player](docs/images/player.png)
+
+### Screen capture
+The screen freezes, you pick an area, a window or everything, then crop, draw, write, number, highlight, hide or blur. It's already copied; saving is one more click.
+
+![Screen capture](docs/images/capture.png)
+
 ### And the rest
 **Images** views and edits photos, **Notes** is a text editor that keeps a file's encoding and line endings, and **Startup** lists everything that starts with the PC, without changing anything.
 
@@ -130,6 +141,8 @@ Text, links, colors and images, encrypted on disk with a key only your account o
 - Explorer still runs, hidden, taking care of the desktop, notifications and startup programs. If winshell ever crashes, the Windows bar comes back by itself.
 - The macOS layout can't move other programs' menus to the top bar, change their buttons, or group windows like Stage Manager.
 - The *Open file* dialog in other programs belongs to Windows and can't be replaced.
+- The player uses the decoders Windows has. A format Windows doesn't know won't play, and picture-based subtitles (Blu-ray, DVD) don't show. Text subtitles lose their special styling.
+- Screen capture takes pictures, not video.
 - winshell itself never runs as administrator. Two tiny helpers do, only when needed: one moves administrator windows, the other reads temperatures. [Why, and what they can't do](docs/architecture.md#administrator).
 - Processor temperature needs an Intel CPU and the [PawnIO](https://pawnio.eu) driver, which you install separately, or MSI Afterburner open.
 

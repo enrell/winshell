@@ -197,6 +197,10 @@ pub fn area_de_trabalho(h: isize) -> bool {
     h == 0 || h == unsafe { GetShellWindow() }.0 as isize || matches!(classe(hwnd(h)).as_str(), "WorkerW" | "Progman")
 }
 pub fn mouse_apertado() -> bool {
+    // Nos testes, o mouse de quem está usando o PC não muda o resultado.
+    if cfg!(test) {
+        return false;
+    }
     [VK_LBUTTON, VK_RBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
 }
 /// Contorno com a cor de destaque; `None` devolve o de antes.
@@ -473,7 +477,8 @@ fn rodar(rx: Receiver<Pedido>, central: isize) {
         if proximo.is_some() {
             continue;
         }
-        for vez in 1..=INSISTIR {
+        let (mut vez, mut quieto) = (0, true);
+        while vez < INSISTIR {
             match rx.recv_timeout(OLHAR) {
                 Ok(n) => {
                     proximo = Some(n);
@@ -482,6 +487,13 @@ fn rodar(rx: Receiver<Pedido>, central: isize) {
                 Err(RecvTimeoutError::Disconnected) => return,
                 Err(_) => {}
             }
+            // Com um botão apertado a janela pode estar na sua mão. Espera soltar, e mais um pouco: soltar costuma trazer um pedido novo.
+            let apertado = mouse_apertado();
+            if apertado || !quieto {
+                quieto = !apertado;
+                continue;
+            }
+            vez += 1;
             if conferir(&p, &mut teimosas, vez == INSISTIR, central) {
                 break;
             }

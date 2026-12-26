@@ -142,6 +142,7 @@ impl Ajustes {
         // Direto na página do nosso programa: lá cada tipo tem um clique.
         let no_windows = Acao::Abrir(match t.chave {
             "foto" => format!("{TELA}?registeredAppMachine=winshell-imagens"),
+            "video" | "musica" => format!("{TELA}?registeredAppMachine=winshell-player"),
             "texto" => format!("{TELA}?registeredAppMachine=winshell"),
             _ => TELA.into(),
         });

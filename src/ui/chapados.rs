@@ -29,6 +29,7 @@ pub const CODIGO: Chapado = c(ESCURO, AZUL, "M9 7l2 1-3 4 3 4-2 1-4-5zM15 7l4 5-
 pub const CONTA: Chapado = c(LARANJA, TINTA, "M6 6h12v4H6zM6 12h3v3H6zM11 12h3v3h-3zM16 12h2v6h-2zM6 16h8v2H6z");
 pub const VIDEO: Chapado = c(LARANJA, TINTA, "M5 6h14v12H5zM10 9v6l5-3z");
 pub const CAPTURA: Chapado = c(BRANCO, CORAL, "M4 4h6v3H7v3H4zM14 4h6v6h-3V7h-3zM4 14h3v3h3v3H4zM17 14h3v6h-6v-3h3zM10 10h4v4h-4z");
+pub const PLAYER: Chapado = c(MARINHO, AMARELO, "M8 5l11 7-11 7z");
 pub const INICIO: Chapado = c(CORAL, TINTA, "M12 4l7 8h-4v7H9v-7H5z");
 pub const AJUSTE: Chapado = c(VIOLETA, BRANCO, "M12 5a7 7 0 0 1 0 14zM5 11h5v2H5z");
 pub const PLANILHA: Chapado = c(VERDE, TINTA, "M5 6h14v3H5zM5 11h6v3H5zM13 11h6v3h-6zM5 16h6v3H5zM13 16h6v3h-6z");
@@ -45,6 +46,7 @@ pub fn do_programa(chave: &str) -> Option<Chapado> {
         "winshell-tarefas" => TAREFAS,
         "winshell-inicio" => INICIO,
         "winshell-captura" => CAPTURA,
+        "winshell-player" => PLAYER,
         #[cfg(debug_assertions)]
         "nav" => NAVEGADOR,
         #[cfg(debug_assertions)]

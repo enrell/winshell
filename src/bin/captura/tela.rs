@@ -218,7 +218,7 @@ pub fn amostra() -> Result<Foto> {
                 d.caixa(ret(r.x + 24.0, r.y + 56.0 + 34.0 * i as f32, (r.l - 48.0) * (0.5 + 0.12 * (i % 4) as f32), 14.0), 4.0, [CORAL, VERDE, VIOLETA, LARANJA][i % 4].fixa());
             }
         }
-        d.texto(ret(144.0, 100.0, 400.0, 40.0), "Relatório", &Estilo::novo(20.0).negrito(), TINTA.fixa());
+        d.texto(ret(144.0, 100.0, 400.0, 40.0), "Report", &Estilo::novo(20.0).negrito(), TINTA.fixa());
     })?;
     let area = ret(0.0, 0.0, 1280.0, 800.0);
     Ok(Foto { px, area, monitores: vec![area], janelas })
@@ -227,6 +227,16 @@ pub fn amostra() -> Result<Foto> {
 #[cfg(test)]
 mod testes {
     use super::*;
+    /// Lê a tela de verdade, confere só as medidas e joga fora.
+    #[test]
+    #[ignore = "precisa de uma tela em uso; rode à mão"]
+    fn congela_a_tela_inteira() {
+        let f = congelar().expect("a tela não deixou fotografar");
+        assert_eq!((f.px.l as f32, f.px.a as f32), (f.area.l, f.area.a));
+        assert_eq!(f.px.dados.len(), f.px.l as usize * f.px.a as usize * 4);
+        assert!(!f.monitores.is_empty());
+        println!("{} x {}, {} monitores, {} janelas", f.px.l, f.px.a, f.monitores.len(), f.janelas.len());
+    }
     #[test]
     fn contas_da_foto() {
         let f = Foto {
