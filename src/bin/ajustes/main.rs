@@ -135,7 +135,7 @@ impl Ajustes {
             ap_vista: None,
             placas: if modo == Modo::Real { [gpu::Uso::Tudo, gpu::Uso::Player].map(gpu::escolhida) } else { [None, None] },
             testando_placa: None,
-            mudas: if modo == Modo::Real { gpu::mudas() } else { vec![] },
+            mudas: vec![],
             figuras: Default::default(),
             pagina: Pagina::Aparencia,
             visitas: 0,
@@ -180,6 +180,11 @@ impl Ajustes {
         self.recado = Some(Recado { texto: texto.into(), desfazer, ate });
     }
 
+    fn reler_mudas(&mut self) {
+        if self.modo == Modo::Real {
+            self.mudas = self.placas.iter().flatten().filter(|c| gpu::muda(c)).cloned().collect();
+        }
+    }
     /// Recebe o que as outras linhas de execução descobriram.
     fn receber(&mut self, q: &mut Quadro) {
         while let Some(n) = self.motor.as_ref().and_then(|m| m.novidade()) {
@@ -218,7 +223,10 @@ impl Ajustes {
                 Novidade::Radios(e) => self.d.radios = Some(e),
                 Novidade::Partida(e) => self.d.partida = Some(e),
                 Novidade::Contagem(n) => self.d.contagem = Some(n),
-                Novidade::Pc(e) => self.d.pc = Some(e),
+                Novidade::Pc(e) => {
+                    self.d.pc = Some(e);
+                    self.reler_mudas();
+                }
                 Novidade::Uso(e) => self.d.uso = Some(e),
                 Novidade::Visual(e) => self.d.visual = Some(e),
                 Novidade::Padroes(v) => self.d.padroes = Some(v),
@@ -236,11 +244,11 @@ impl Ajustes {
                 Novidade::Falhou(t) => self.dizer(q.agora, t, None),
                 Novidade::Placa(u, c) => {
                     self.testando_placa = None;
-                    self.mudas = gpu::mudas();
                     match c {
                         Some(_) => self.placas[u as usize] = c,
                         None => self.dizer(q.agora, t!("This card isn't responding, so nothing changed. Restart the PC and try again."), None),
                     }
+                    self.reler_mudas();
                 }
             }
         }

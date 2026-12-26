@@ -59,24 +59,24 @@ fn preferida() -> Option<IDXGIAdapter1> {
     let player = USO_DO_PLAYER.load(std::sync::atomic::Ordering::Relaxed);
     let c = player.then(|| escolhida(Uso::Player)).flatten().or_else(|| escolhida(Uso::Tudo))?;
     // Já se viu que ela não responde: nem tenta.
-    if mudas().contains(&c) { return None; }
+    if muda(&c) { return None; }
     adaptadores().into_iter().find(|(_, d)| chave(d) == c).map(|x| x.0)
 }
 
-/// Placas que não responderam desde que o PC ligou. A chave do registro é volátil: o Windows a apaga ao reiniciar, e ela tem nova chance.
-const MUDAS: PCWSTR = if cfg!(debug_assertions) { w!(r"Software\winshell\Teste\PlacasMudas") } else { w!(r"Software\winshell\PlacasMudas") };
-pub fn mudas() -> Vec<String> { unsafe {
-    let (mut v, mut k) = (vec![], HKEY::default());
-    if RegOpenKeyExW(HKEY_CURRENT_USER, MUDAS, None, KEY_QUERY_VALUE, &mut k).is_err() { return v; }
-    for i in 0..8 { let mut n = [0u16; 64]; let mut t = 64; if RegEnumValueW(k, i, Some(PWSTR(n.as_mut_ptr())), &mut t, None, None, None, None).is_err() { break; } v.push(String::from_utf16_lossy(&n[..t as usize])); }
-    let _ = RegCloseKey(k); v
+/// O que se sabe de cada placa desde que o PC ligou: 0 não respondeu; outro número é a hora, em segundos ligado, em que ela respondeu.
+/// A chave do registro é volátil: o Windows a apaga ao reiniciar, e uma placa que travou tem nova chance.
+const ESTADO: PCWSTR = if cfg!(debug_assertions) { w!(r"Software\winshell\Teste\PlacasVistas") } else { w!(r"Software\winshell\PlacasVistas") };
+fn vista(chave: &str) -> Option<u32> { unsafe {
+    let (mut v, mut n) = (0u32, 4u32);
+    RegGetValueW(HKEY_CURRENT_USER, ESTADO, &HSTRING::from(chave), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n)).is_ok().then_some(v)
 } }
-fn por_muda(chave: &str, sim: bool) { unsafe {
-    let mut k = HKEY::default(); let n = HSTRING::from(chave);
-    if RegCreateKeyExW(HKEY_CURRENT_USER, MUDAS, None, None, REG_OPTION_VOLATILE, KEY_SET_VALUE, None, &mut k, None).is_err() { return; }
-    let _ = if sim { RegSetValueExW(k, &n, None, REG_DWORD, Some(&1u32.to_le_bytes())) } else { RegDeleteValueW(k, &n) };
-    let _ = RegCloseKey(k);
+fn anotar(chave: &str, bom: bool) { unsafe {
+    let mut k = HKEY::default(); if RegCreateKeyExW(HKEY_CURRENT_USER, ESTADO, None, None, REG_OPTION_VOLATILE, KEY_SET_VALUE, None, &mut k, None).is_err() { return; }
+    let v = if bom { ligado().max(1) } else { 0 }; let _ = RegSetValueExW(k, &HSTRING::from(chave), None, REG_DWORD, Some(&v.to_le_bytes())); let _ = RegCloseKey(k);
 } }
+fn ligado() -> u32 { unsafe { (windows::Win32::System::SystemInformation::GetTickCount64() / 1000) as u32 } }
+/// Ela não respondeu desde que o PC ligou.
+pub fn muda(chave: &str) -> bool { vista(chave) == Some(0) }
 /// Faz em outra linha e desiste depois do prazo. Com o driver travado a chamada nunca volta, e a linha fica para trás.
 fn com_prazo<T: Send + 'static>(ate: std::time::Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (tx, rx) = std::sync::mpsc::channel(); std::thread::Builder::new().spawn(move || { let _ = tx.send(f()); }).ok()?; rx.recv_timeout(ate).ok()
@@ -86,10 +86,14 @@ struct Leva<T>(T);
 unsafe impl<T> Send for Leva<T> {}
 impl<T> Leva<T> { fn abrir(self) -> T { self.0 } }
 const PRAZO: std::time::Duration = std::time::Duration::from_millis(2500);
-/// O dispositivo na placa escolhida. Se ela não responde a tempo, fica marcada, para o próximo programa não esperar de novo.
+/// Depois disto a placa é conferida de novo antes de ser usada.
+const VALE: u32 = 600;
+/// O dispositivo na placa escolhida, se ela responde. Quem confere é outro processo: com o driver travado, a chamada fica presa segurando
+/// uma trava do Direct3D, e este programa não abriria mais nem na outra placa. O prazo é para o caso raro de ela travar logo depois.
 fn na_escolhida() -> Option<ID3D11Device> {
     let p = preferida()?; let c = unsafe { p.GetDesc1() }.ok().map(|d| chave(&d))?; let p = Leva(p);
-    match com_prazo(PRAZO, move || dispositivo(D3D_DRIVER_TYPE_UNKNOWN, Some(&p.abrir())).ok().map(Leva)) { Some(d) => d.map(Leva::abrir), None => { por_muda(&c, true); None } }
+    if !vista(&c).is_some_and(|t| ligado().saturating_sub(t) < VALE) && !responde(&c) { return None; }
+    match com_prazo(PRAZO, move || dispositivo(D3D_DRIVER_TYPE_UNKNOWN, Some(&p.abrir())).ok().map(Leva)) { Some(d) => d.map(Leva::abrir), None => { anotar(&c, false); None } }
 }
 /// O outro lado de `responde`, em um processo só para isso: `--testar-placa <chave>`. Devolve o código de saída.
 pub fn testar(c: &str) -> i32 {
@@ -106,13 +110,15 @@ pub fn testar(c: &str) -> i32 {
 }
 /// Experimenta a placa em outro processo: se o driver estiver travado, quem fica preso é ele, e não quem perguntou. Demora até 4 segundos.
 pub fn responde(chave: &str) -> bool {
-    use std::os::windows::process::CommandExt;
-    let filho = std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--testar-placa", chave]).creation_flags(0x0800_0000 /* CREATE_NO_WINDOW */).spawn());
-    let Ok(mut f) = filho else { return false }; let fim = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    use std::{os::windows::process::CommandExt, process::{Command, Stdio}};
+    // Só os Ajustes sabem responder. Sem eles por perto não há como conferir, e vale confiar.
+    let Some(e) = std::env::current_exe().ok().map(|e| e.with_file_name("winshell-ajustes.exe")).filter(|e| e.is_file()) else { return true };
+    let filho = Command::new(e).args(["--testar-placa", chave]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(0x0800_0000 /* CREATE_NO_WINDOW */).spawn();
+    let Ok(mut f) = filho else { return true }; let fim = std::time::Instant::now() + std::time::Duration::from_secs(4);
     let bom = loop {
         match f.try_wait() { Ok(Some(s)) => break s.success(), Ok(None) if std::time::Instant::now() < fim => std::thread::sleep(std::time::Duration::from_millis(20)), _ => { let _ = f.kill(); break false; } }
     };
-    por_muda(chave, !bom); bom
+    anotar(chave, bom); bom
 }
 /// A escolha mudou. Se for outra placa, o próximo quadro recria tudo nela.
 pub fn rever() {
@@ -212,7 +218,7 @@ mod testes {
             escolher(Uso::Tudo, Some(&p.chave)); assert_eq!(escolhida(Uso::Tudo).as_ref(), Some(&p.chave)); rever(); assert_eq!(em_uso(), p.chave);
             perdida(); assert_eq!(em_uso(), p.chave); assert_eq!(testar(&p.chave), 0);
             // Marcada como muda, ninguém mais a procura; desmarcada, volta a valer.
-            por_muda(&p.chave, true); assert!(mudas().contains(&p.chave) && preferida().is_none()); por_muda(&p.chave, false); assert!(!mudas().contains(&p.chave) && preferida().is_some());
+            anotar(&p.chave, false); assert!(muda(&p.chave) && preferida().is_none()); anotar(&p.chave, true); assert!(!muda(&p.chave) && preferida().is_some());
         }
         escolher(Uso::Tudo, None); assert_eq!(escolhida(Uso::Tudo), None); rever(); assert_eq!(em_uso(), padrao);
     }
