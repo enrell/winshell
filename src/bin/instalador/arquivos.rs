@@ -11,7 +11,8 @@ use windows::{
 use winshell::pacote::Item;
 
 /// Tudo o que uma instalação pode ter posto na pasta, em qualquer versão.
-pub const NOMES: [&str; 14] = [
+pub const NOMES: [&str; 15] = [
+    "winshell-captura.exe",
     "winshell.exe",
     "winshell-copias.exe",
     "winshell-arquivos.exe",

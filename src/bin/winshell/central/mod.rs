@@ -711,6 +711,13 @@ impl Central {
             teclado::AJUSTES => self.abrir_nosso("winshell-ajustes.exe"),
             teclado::TAREFAS => self.abrir_nosso("winshell-tarefas.exe"),
             teclado::NOTAS => self.abrir_nosso("winshell-notas.exe"),
+            teclado::CAPTURAR | teclado::CAPTURAR_TELA => {
+                // Sem fechar nada antes: um menu ou painel aberto também pode ser capturado.
+                if let Some(p) = apps::nosso("winshell-captura.exe") {
+                    apps::abrir(&p, Some(if w == teclado::CAPTURAR { "area" } else { "tela" }), false);
+                }
+                return;
+            }
             n if (teclado::ROLAR..teclado::ROLAR + Fixo::TODOS.len() - Fixo::GERAIS).contains(&n) => {
                 self.faixa(Fixo::TODOS[n - teclado::ROLAR + Fixo::GERAIS]);
                 return;

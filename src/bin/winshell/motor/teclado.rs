@@ -7,7 +7,7 @@ use std::{
     sync::atomic::{AtomicIsize, AtomicU32, Ordering::Relaxed},
 };
 use winshell::{
-    atalhos::{Atalhos, Combo, Fixo},
+    atalhos::{Atalhos, Combo, Fixo, IMPRIMIR},
     copias::porteiro::MARCA,
     rolagem::{Modo, Rolagem},
 };
@@ -36,6 +36,8 @@ pub const AVISOS: usize = 8;
 pub const FECHAR: usize = 9;
 pub const COPIAS: usize = 30;
 pub const TODAS: usize = 31;
+pub const CAPTURAR: usize = 32;
+pub const CAPTURAR_TELA: usize = 33;
 /// `ROLAR + i`: o atalho `i` das janelas roláveis, na ordem de `Fixo`. `AREA + 1` vai à área 1, `LEVA + 1` leva a coluna.
 pub const ROLAR: usize = 40;
 pub const AREA: usize = 70;
@@ -131,6 +133,8 @@ struct Tabela {
     menu: bool,
     com_win: Vec<(Combo, usize)>,
     sem_win: Vec<(Combo, usize)>,
+    /// Print Screen sem a tecla Windows. O Windows não entrega essa a `RegisterHotKey` quando a captura dele está ligada: passa pelo gancho.
+    imprimir: Vec<(Combo, usize)>,
 }
 /// As combinações com que o Windows arruma janelas. Enquanto o winshell roda elas são dele: as que você não usa em outro atalho fazem o
 /// equivalente no jeito em uso, ou nada. `codigo` traduz um atalho nosso.
@@ -169,11 +173,14 @@ fn tabela(a: &Atalhos, modo: Modo) -> Tabela {
         Fixo::FecharJanela => FECHAR,
         Fixo::Copias => COPIAS,
         Fixo::Todas => TODAS,
+        Fixo::Capturar | Fixo::CapturarTecla => CAPTURAR,
+        Fixo::CapturarTela => CAPTURAR_TELA,
         f => ROLAR + f as usize - Fixo::GERAIS,
     };
     let fixos = Fixo::TODOS.into_iter().filter(|f| rolaveis || !f.da_rolagem()).filter_map(|f| Some((a.fixos[f as usize]?, codigo(f))));
     let meus = a.meus.iter().enumerate().filter_map(|(i, m)| Some((m.combo?, MEU + i)));
     let (mut com_win, sem_win): (Vec<_>, Vec<_>) = fixos.chain(meus).partition(|x| x.0.win);
+    let (imprimir, sem_win) = sem_win.into_iter().partition(|x| x.0.tecla == IMPRIMIR);
     // Com as roláveis, os números são das áreas, e os programas passam para Win+Ctrl. Os seus vêm antes: o que já é seu continua.
     for n in 1..=9u8 {
         let c = Combo::win(b'0' + n);
@@ -190,7 +197,7 @@ fn tabela(a: &Atalhos, modo: Modo) -> Tabela {
             com_win.push(x);
         }
     }
-    Tabela { menu: a.menu, com_win, sem_win }
+    Tabela { menu: a.menu, com_win, sem_win, imprimir }
 }
 thread_local!(static TABELA: RefCell<Tabela> = RefCell::default());
 fn buscar(c: Combo) -> Option<usize> {
@@ -215,6 +222,16 @@ unsafe extern "system" fn gancho(c: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let combo = Combo { win: true, ctrl: baixa(VK_CONTROL), alt: baixa(VK_MENU), shift: baixa(VK_SHIFT), tecla: k.vkCode as u8 };
             let codigo = buscar(combo);
             let mut antes = ESTADO.get();
+            // A subida também conta: alguns teclados só mandam ela.
+            if k.vkCode == IMPRIMIR as u32 && antes.win == Win::Solta {
+                thread_local!(static DESCEU: Cell<bool> = const { Cell::new(false) });
+                if let Some(c) = TABELA.with_borrow(|t| t.imprimir.iter().find(|x| x.0 == Combo { win: false, ..combo }).map(|x| x.1)) {
+                    if !DESCEU.replace(desce) {
+                        let _ = PostMessageW(Some(HWND(JANELA.load(Relaxed) as _)), AVISO.load(Relaxed) as u32, WPARAM(c), LPARAM(0));
+                    }
+                    return LRESULT(1);
+                }
+            }
             let win = k.vkCode == VK_LWIN.0 as u32 || k.vkCode == VK_RWIN.0 as u32;
             // Win+L tranca a tela e a subida da tecla nunca chega aqui: um aperto novo começa do zero.
             if win && desce && !baixa(VIRTUAL_KEY(k.vkCode as u16)) {
@@ -383,10 +400,12 @@ mod testes {
         assert_eq!(t.sem_win, [(sem, MEU + 1)]);
         a.numeros = false;
         a.fixos[0] = None;
-        // Soltas: nove nossos, as doze teclas do encaixe e o Win+Z, que some.
+        // Soltas: onze nossos, as doze teclas do encaixe e o Win+Z, que some.
         for m in [Modo::Soltas, Modo::Mac] {
             let t = tabela(&a, m);
-            assert_eq!(t.com_win.len(), 9 + 13);
+            assert_eq!(t.com_win.len(), 11 + 13);
+            assert_eq!(t.imprimir, [(Combo { win: false, ..Combo::win(super::IMPRIMIR) }, super::CAPTURAR)]);
+            assert_eq!(t.com_win.iter().filter(|x| matches!(x.1, super::CAPTURAR | super::CAPTURAR_TELA)).count(), 2);
             let acha = |c: Combo| t.com_win.iter().find(|x| x.0 == c).map(|x| x.1);
             assert_eq!(acha(Combo::win(0x25)), Some(super::ENCAIXA));
             assert_eq!(acha(Combo { alt: true, ..Combo::win(0x28) }), Some(super::ENCAIXA + 7));

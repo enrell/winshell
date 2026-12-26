@@ -88,13 +88,14 @@ pub fn pasta(id: &GUID) -> Option<std::path::PathBuf> {
 
 // Os nossos programas ------------------------------------------------------------------------------------------------------
 /// Executável, nome e o desenho que os representa.
-pub const NOSSOS: [(&str, &str); 6] = [
+pub const NOSSOS: [(&str, &str); 7] = [
     ("winshell-arquivos.exe", marca!("Files")),
     ("winshell-ajustes.exe", marca!("Settings")),
     ("winshell-imagens.exe", marca!("Images")),
     ("winshell-notas.exe", marca!("Notes")),
     ("winshell-tarefas.exe", marca!("Tasks")),
     ("winshell-inicio.exe", marca!("Startup")),
+    ("winshell-captura.exe", marca!("Screen capture")),
 ];
 /// O caminho de um programa nosso, se ele estiver na mesma pasta deste.
 pub fn nosso(exe: &str) -> Option<String> {

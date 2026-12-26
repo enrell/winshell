@@ -80,6 +80,8 @@ impl Desenho {
     /// Contorno por dentro do retângulo, sem borrar a borda.
     pub fn contorno(&self, r: Ret, raio: f32, c: Cor, esp: f32) { if self.nada(c) || r.vazio() || esp <= 0.0 { return; } let i = r.recuar(esp / 2.0); let raio = (raio - esp / 2.0).max(0.0).min(i.l / 2.0).min(i.a / 2.0); unsafe { self.g.ctx.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rf(i), radiusX: raio, radiusY: raio }, self.tinta(c), esp, None::<&ID2D1StrokeStyle>); } }
     pub fn circulo(&self, (x, y): (f32, f32), raio: f32, c: Cor) { if self.nada(c) || raio <= 0.0 { return; } unsafe { self.g.ctx.FillEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: raio, radiusY: raio }, self.tinta(c)); } }
+    /// Só a volta de uma elipse. A linha fica no meio da borda de `r`.
+    pub fn elipse(&self, r: Ret, c: Cor, esp: f32) { if self.nada(c) || r.vazio() { return; } let (x, y) = r.meio(); unsafe { self.g.ctx.DrawEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: r.l / 2.0, radiusY: r.a / 2.0 }, self.tinta(c), esp, &self.redondo); } }
     pub fn linha(&self, a: (f32, f32), b: (f32, f32), c: Cor, esp: f32) { if self.nada(c) { return; } unsafe { self.g.ctx.DrawLine(v2(a.0, a.1), v2(b.0, b.1), self.tinta(c), esp, &self.redondo); } }
     /// Arco em volta de um centro. `de` e `ate` em voltas: 0 é o topo, 0.25 a direita.
     pub fn arco(&self, (x, y): (f32, f32), raio: f32, de: f32, ate: f32, c: Cor, esp: f32) {
@@ -157,6 +159,9 @@ impl Desenho {
         }
         true
     }
+
+    /// A imagem ocupando `r`, mas só o que cai em `so`. `false` como em `imagem`.
+    pub fn imagem_em(&self, i: &Imagem, r: Ret, so: Ret) -> bool { let Some(c) = r.cruza(&so) else { return true }; self.recortar(c); let ok = self.imagem(i, r, Ajuste::Esticar, 0.0, 1.0); self.soltar_recorte(); ok }
 
     // Recorte, transparência em grupo e transformação -----------------------------------------------------------------
     pub(super) fn recortar(&self, r: Ret) { self.abertos.set(self.abertos.get() + 1); if !self.mudo.get() { unsafe { self.g.ctx.PushAxisAlignedClip(&rf(r), D2D1_ANTIALIAS_MODE_ALIASED); } } }

@@ -33,6 +33,10 @@ name = "winshell-imagens"
 path = "src/bin/imagens/main.rs"
 
 [[bin]]
+name = "winshell-captura"
+path = "src/bin/captura/main.rs"
+
+[[bin]]
 name = "winshell-inicio"
 path = "src/bin/inicio.rs"
 test = false

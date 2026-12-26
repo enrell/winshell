@@ -60,6 +60,10 @@ pub(super) fn ler_de_volta(alvo: &ID2D1Bitmap1, copia: &ID2D1Bitmap1) -> Result<
     // Cada linha da placa pode ter uma sobra no fim; o bitmap mapeado tem `pitch` bytes por linha.
     for y in 0..t.height { dados.extend_from_slice(std::slice::from_raw_parts(m.bits.add((y * m.pitch) as usize), t.width as usize * 4)); } copia.Unmap()?; Ok(Pixels { l: t.width, a: t.height, dados })
 } }
+/// Desenha em uma imagem na memória, em pixels de verdade. Só na linha da janela.
+pub fn pintar(l: u32, a: u32, f: impl FnOnce(&super::Desenho)) -> Result<Pixels> {
+    let (alvo, copia) = super::janela::memoria(l, a, 96.0)?; let d = super::janela::desenhista()?; d.comecar(&alvo, 96.0, false); f(&d); d.terminar()?; ler_de_volta(&alvo, &copia)
+}
 /// O ícone de um programa: desenho sobre uma peça colorida de cantos redondos.
 pub fn marca(desenho: &str, cor: super::base::Cor, lado: u32) -> Result<Pixels> { marca_de(&[(desenho, cor.tinta())], cor, lado) }
 /// O mesmo com uma cor em cada parte do desenho.
@@ -75,6 +79,19 @@ impl Pixels {
         // Ícones guardam as linhas de baixo para cima e a cor sem a transparência aplicada.
         for y in (0..a).rev() { for p in self.dados[y * l * 4..(y + 1) * l * 4].chunks_exact(4) { let t = p[3] as u32; let c = |x: u8| if t == 0 { 0 } else { (x as u32 * 255 / t).min(255) as u8 }; v.extend([c(p[0]), c(p[1]), c(p[2]), p[3]]); } } v.resize(v.len() + a * l.div_ceil(32) * 4, 0);
         unsafe { CreateIconFromResourceEx(&v, true, 0x0003_0000, self.l as i32, self.a as i32, LR_DEFAULTCOLOR) }
+    }
+    /// Uma parte, já dentro dos limites.
+    pub fn parte(&self, x: u32, y: u32, l: u32, a: u32) -> Pixels {
+        let (x, y) = (x.min(self.l), y.min(self.a)); let (l, a) = (l.min(self.l - x), a.min(self.a - y)); let n = |x: u32| x as usize * 4;
+        Pixels { l, a, dados: (y..y + a).flat_map(|y| { let i = y as usize * n(self.l) + n(x); &self.dados[i..i + n(l)] }).copied().collect() }
+    }
+    /// A mesma imagem em blocos de uma cor só. O que havia dentro de cada bloco se perde.
+    pub fn em_blocos(&self, lado: u32) -> Pixels {
+        let (l, a, lado) = (self.l as usize, self.a as usize, lado.max(1) as usize); let mut v = Pixels { l: self.l, a: self.a, dados: vec![0; self.dados.len()] };
+        for by in (0..a).step_by(lado) { for bx in (0..l).step_by(lado) {
+            let (fx, fy) = ((bx + lado).min(l), (by + lado).min(a)); let mut s = [0u32; 4]; for y in by..fy { for p in self.dados[(y * l + bx) * 4..(y * l + fx) * 4].chunks_exact(4) { for (s, c) in s.iter_mut().zip(p) { *s += *c as u32; } } }
+            let n = ((fx - bx) * (fy - by)) as u32; let c = s.map(|s| (s / n) as u8); for y in by..fy { for p in v.dados[(y * l + bx) * 4..(y * l + fx) * 4].chunks_exact_mut(4) { p.copy_from_slice(&c); } }
+        } } v
     }
     /// Manda para a placa de vídeo. Só na linha da janela.
     pub fn para_tela(&self) -> Result<Imagem> {
@@ -93,6 +110,12 @@ impl Pixels {
 #[cfg(test)]
 mod testes {
     use super::*;
+    #[test] fn parte_e_blocos() {
+        let p = Pixels { l: 4, a: 2, dados: (0..8u8).flat_map(|i| [i * 10, 0, 0, 255]).collect() };
+        let q = p.parte(2, 1, 9, 9); assert_eq!((q.l, q.a, q.dados[0], q.dados[4]), (2, 1, 60, 70));
+        let b = p.em_blocos(2); assert_eq!((b.dados[0], b.dados[4], b.dados[8], b.dados[7]), (25, 25, 45, 255));
+        let g = pintar(8, 4, |d| d.ret(super::super::ret(0.0, 0.0, 4.0, 4.0), super::super::BRANCO)).unwrap(); assert_eq!((g.l, g.a, g.dados[0], g.dados[7 * 4 + 3]), (8, 4, 255, 0));
+    }
     #[test] fn grava_le_e_reduz() {
         let d = std::env::temp_dir().join(format!("winshell-img-{}.png", std::process::id())); let px = Pixels { l: 64, a: 32, dados: [31u8, 210, 255, 255].repeat(64 * 32) }; px.gravar_png(&d).unwrap();
         assert_eq!(abrir_arquivo(&d, None).unwrap(), px); let m = abrir_arquivo(&d, Some(16)).unwrap(); assert_eq!((m.l, m.a), (16, 8)); std::fs::write(&d, b"nao sou imagem").unwrap(); assert!(abrir_arquivo(&d, None).is_err()); std::fs::remove_file(d).unwrap();

@@ -6225,3 +6225,111 @@ Medindo…
 
 On for {}
 Ligado há {}
+
+Arrow
+Seta
+
+Black
+Preto
+
+White
+Branco
+
+Red
+Vermelho
+
+Capture part of the screen, second shortcut
+Capturar parte da tela, segundo atalho
+
+Capture the whole screen
+Capturar a tela inteira
+
+Copied and saved
+Copiado e salvo
+
+Copied, but couldn't save the file
+Copiado, mas não deu para salvar
+
+Couldn't copy
+Não deu para copiar
+
+Couldn't copy or save
+Não deu para copiar nem salvar
+
+Couldn't save
+Não deu para salvar
+
+Don't save
+Não salvar
+
+Drag an area or click a window
+Arraste uma área ou clique em uma janela
+
+Ellipse
+Elipse
+
+Highlighter
+Marca-texto
+
+Mark up
+Marcar
+
+Mark up the picture
+Marcar a imagem
+
+Open the folder
+Abrir a pasta
+
+Picture
+Imagem
+
+Rectangle
+Retângulo
+
+Save
+Salvar
+
+Save the changes?
+Salvar as mudanças?
+
+Save to folder
+Salvar na pasta
+
+Saved
+Salvo
+
+Saved, but couldn't copy
+Salvo, mas não deu para copiar
+
+Screen
+Tela
+
+Screen capture
+Captura de tela
+
+Screenshot
+Captura de tela
+
+Select and move
+Escolher e mover
+
+Text|mark
+Texto
+
+Thick
+Grossa
+
+Wait 3 s
+Esperar 3 s
+
+Whole screen
+Tela inteira
+
+Without saving, the marks you made are lost.
+Sem salvar, as marcas que você fez se perdem.
+
+Write the text
+Escreva o texto
+
+saves a picture of the screen
+salva uma foto da tela

@@ -22,5 +22,6 @@ pub mod procura;
 pub mod programas;
 pub mod tempo;
 pub mod texto;
+pub mod transferencia;
 pub mod tela;
 pub mod ui;

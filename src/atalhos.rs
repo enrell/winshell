@@ -15,6 +15,8 @@ pub struct Combo {
     pub shift: bool,
     pub tecla: u8,
 }
+/// Print Screen: a única tecla sozinha, fora F13 a F24, que não faz falta em programa nenhum.
+pub const IMPRIMIR: u8 = 0x2C;
 impl Combo {
     pub const fn win(tecla: u8) -> Combo {
         Combo { win: true, ctrl: false, alt: false, shift: false, tecla }
@@ -68,7 +70,7 @@ impl Combo {
             return Err(t!("That one closes windows in almost every program."));
         }
         match (self.ctrl, self.alt, self.shift) {
-            (false, false, false) if k >= 0x7C && funcao => Ok(()),
+            (false, false, false) if k == IMPRIMIR || k >= 0x7C && funcao => Ok(()),
             (false, false, _) => Err(t!("Add Win, Ctrl or Alt, or the key would stop working in your programs.")),
             (true, false, false) | (false, true, false) if !funcao => Err(t!("Many programs use that one. Add another key: Shift, Alt or Win.")),
             _ => Ok(()),
@@ -147,6 +149,9 @@ pub fn nome_da_tecla(k: u8) -> String {
 }
 /// O que o Windows faz com essa combinação, quando é conhecida: ao escolhê-la, passa a ser sua.
 pub fn no_windows(c: Combo) -> Option<&'static str> {
+    if c == (Combo { win: false, ..Combo::win(IMPRIMIR) }) {
+        return Some(t!("captures part of the screen"));
+    }
     if !c.win || c.ctrl || c.alt {
         return None;
     }
@@ -154,6 +159,7 @@ pub fn no_windows(c: Combo) -> Option<&'static str> {
         (true, 0x53) => t!("captures part of the screen"),
         (true, _) => return None,
         (_, k) => match k {
+            IMPRIMIR => t!("saves a picture of the screen"),
             0x41 => t!("opens quick settings"),
             0x43 => t!("opens Copilot"),
             0x46 => t!("opens the Feedback Hub"),
@@ -194,6 +200,9 @@ pub enum Fixo {
     FecharJanela,
     Copias,
     Todas,
+    Capturar,
+    CapturarTecla,
+    CapturarTela,
     // Daqui em diante, as janelas que o winshell arruma.
     Rolaveis,
     Esquerda,
@@ -220,7 +229,7 @@ pub enum Fixo {
 }
 /// Uma lógica só: Win e uma tecla de direção (setas, Page Up e Down, números) vai até lá; com Shift, leva a janela junto; com Ctrl, muda o tamanho. Win e
 /// uma letra faz uma coisa. Onde o Windows já tinha uma letra para o mesmo assunto, ela continua a mesma.
-const FIXOS: [(Fixo, &str, &str, Option<Combo>); 33] = {
+const FIXOS: [(Fixo, &str, &str, Option<Combo>); 36] = {
     use Fixo::*;
     const fn win(k: u8) -> Option<Combo> {
         Some(Combo::win(k))
@@ -243,6 +252,9 @@ const FIXOS: [(Fixo, &str, &str, Option<Combo>); 33] = {
         (FecharJanela, "FecharJanela", marca!("Close the window"), win(b'W')),
         (Copias, "Copias", marca!("See what you copied"), win(b'V')),
         (Todas, "Todas", marca!("See every window at once"), win(0x09)),
+        (Capturar, "Capturar", marca!("Capture part of the screen"), shift(b'S')),
+        (CapturarTecla, "CapturarTecla", marca!("Capture part of the screen, second shortcut"), Some(Combo { win: false, ..Combo::win(IMPRIMIR) })),
+        (CapturarTela, "CapturarTela", marca!("Capture the whole screen"), win(IMPRIMIR)),
         (Rolaveis, "Rolaveis", marca!("Let the windows float, or go back"), win(b'O')),
         (Esquerda, "Esquerda", marca!("Window to the left"), win(0x25)),
         (Direita, "Direita", marca!("Window to the right"), win(0x27)),
@@ -269,11 +281,11 @@ const FIXOS: [(Fixo, &str, &str, Option<Combo>); 33] = {
 };
 impl Fixo {
     /// Os primeiros valem sempre; os outros, só quando o winshell arruma as janelas (menos o que as solta).
-    pub const GERAIS: usize = 11;
-    pub const TODOS: [Fixo; 33] = {
-        let mut t = [Fixo::Arquivos; 33];
+    pub const GERAIS: usize = 14;
+    pub const TODOS: [Fixo; 36] = {
+        let mut t = [Fixo::Arquivos; 36];
         let mut i = 0;
-        while i < 33 {
+        while i < 36 {
             t[i] = FIXOS[i].0;
             i += 1;
         }
@@ -311,7 +323,7 @@ pub struct Atalhos {
     pub menu: bool,
     /// Win + 1 a 9.
     pub numeros: bool,
-    pub fixos: [Option<Combo>; 33],
+    pub fixos: [Option<Combo>; 36],
     pub meus: Vec<Meu>,
 }
 impl Default for Atalhos {
@@ -373,7 +385,7 @@ pub fn avisar() {
 }
 /// Outro programa já tomou essa combinação? Só dá para saber sem a tecla Windows: pega por um instante e solta.
 pub fn ocupada(c: Combo) -> bool {
-    if c.win {
+    if c.win || c.tecla == IMPRIMIR {
         return false;
     }
     unsafe {
