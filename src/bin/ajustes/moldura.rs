@@ -64,6 +64,8 @@ impl Ajustes {
         let nav = r.esq(if r.l >= 900.0 { 292.0 } else { 236.0 });
         q.titulo(ret(0.0, 0.0, q.area.l, 48.0));
         self.pagina_atual(q, r);
+        // O nome do programa também é título.
+        q.tocar(id("nome dos ajustes"), ret(nav.x, 0.0, nav.l, 68.0), Papel::Titulo, t!("Settings"));
         self.navegacao(q, nav);
         self.foco_antes = q.foco();
         let (t, a) = match &self.recado {
@@ -187,19 +189,13 @@ impl Ajustes {
             let nome = Estilo::novo(17.0 + 17.0 * sobe).negrito();
             q.d.texto(ret(main.x + margem, main.y, main.l - margem - 150.0, h), p.nome(), &nome, tinta.alfa((1.0 - alfa * 1.7).clamp(0.0, 1.0)));
         }
-        if !q.botoes_a_esquerda() {
-            q.botoes_janela(ret(main.direita() - 129.0, main.y + 7.0, 120.0, 40.0), tinta);
-        }
+        q.botoes_janela(ret(main.direita() - 129.0, main.y + 7.0, 120.0, 40.0), tinta);
     }
 
     // Navegação ------------------------------------------------------------------------------------------------------
     fn navegacao(&mut self, q: &mut Quadro, nav: Ret) {
         let t = q.t;
-        let recuo = q.recuo_janela();
-        if recuo > 0.0 {
-            q.botoes_janela(ret(nav.x, 23.0, nav.l, 40.0), t.texto);
-        }
-        q.d.texto(ret(nav.x + 22.0 + recuo, 24.0, nav.l - 34.0 - recuo, 38.0), t!("Settings"), &Estilo::novo(if recuo > 0.0 { 24.0 } else { 30.0 }).negrito(), t.texto);
+        q.d.texto(ret(nav.x + 22.0, 24.0, nav.l - 34.0, 38.0), t!("Settings"), &Estilo::novo(30.0).negrito(), t.texto);
         let campo = ret(nav.x + 16.0, 70.0, nav.l - 32.0, 42.0);
         let e = OpcoesCampo { dica: t!("What do you want to change?"), estilo: Estilo::novo(14.0), ..Default::default() };
         let r = q.campo(campo_busca(), campo, &mut self.busca, &e);

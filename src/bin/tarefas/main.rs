@@ -83,6 +83,8 @@ pub struct Tarefas {
     monitor_desde: f64,
     por_cima: bool,
     busca: Campo,
+    /// O campo de busca está aberto; `true` por dentro quando ele já teve o teclado.
+    procurando: Option<bool>,
     abertos: HashSet<String>,
     linhas: Vec<Linha>,
     lugares: HashMap<String, f32>,
@@ -129,6 +131,7 @@ impl Tarefas {
             monitor_desde: 0.0,
             por_cima: n("PorCima", 0) == 1,
             busca: Campo::default(),
+            procurando: None,
             abertos: HashSet::new(),
             linhas: vec![],
             lugares: HashMap::new(),
@@ -515,7 +518,7 @@ impl Tarefas {
         let ctrl = |c| (Tecla::de(c), Mods::CTRL);
         let t = |q: &mut Quadro, (t, m)| q.tecla(t, m);
         if t(q, ctrl('F')) || t(q, ctrl('L')) {
-            q.focar(id("busca"));
+            self.procurar(q);
         }
         if t(q, ctrl('N')) {
             self.pedidos.push(Fazer::Executar);
@@ -577,7 +580,7 @@ impl Tarefas {
                 self.ver(Vista::Programas);
             }
             self.busca.inserir(c.encode_utf8(&mut [0; 4]), true);
-            q.focar(id("busca"));
+            self.procurar(q);
             self.remontar(false);
         }
     }
@@ -596,14 +599,18 @@ impl Tarefas {
             q.soltar();
         }
     }
+    fn procurar(&mut self, q: &mut Quadro) {
+        if self.vista != Vista::Monitor {
+            self.procurando = Some(false);
+            q.focar(id("busca"));
+        }
+    }
     fn topo(&mut self, q: &mut Quadro, r: Ret) {
         let t = q.t;
         q.titulo(r);
         let mut x = r.recuar_xy(16.0, 0.0);
-        let largo = q.largo_botoes();
-        q.botoes_janela(if largo > 0.0 { ret(r.direita() - 8.0 - largo, r.y + 6.0, largo, 40.0) } else { r }, t.texto);
-        x.x += q.recuo_janela() - if largo > 0.0 { 0.0 } else { 8.0 };
-        x.l = r.direita() - if largo > 0.0 { 20.0 + largo } else { 12.0 } - x.x;
+        q.botoes_janela(ret(r.direita() - 128.0, r.y + 6.0, 120.0, 40.0), t.texto);
+        x.l = r.direita() - 140.0 - x.x;
         let nome = Estilo::novo(20.0).negrito();
         if r.l > 940.0 {
             let c = x.esq(q.d.largura(t!("Tasks"), &nome) + 24.0);
@@ -628,10 +635,25 @@ impl Tarefas {
             x.dir(6.0);
         }
         if self.vista == Vista::Monitor {
-            let l = x.l.min(210.0);
+            let l = 210.0;
             let atual = monitor::TEMPOS.iter().position(|t| t.0 == self.janela_s).unwrap_or(0);
+            // Na janela estreita, um botão só, que passa para o próximo tempo: sobra título para pegar a janela.
+            if x.l < l + 40.0 {
+                if q.botao(id("tempo curto"), x.dir(76.0).centro(76.0, 36.0), monitor::TEMPOS[atual].1, Botao::Comum) {
+                    self.pedidos.push(Fazer::Janela(monitor::TEMPOS[(atual + 1) % monitor::TEMPOS.len()].0));
+                }
+                return;
+            }
             if let Some(i) = q.segmentos(id("tempo"), x.dir(l).centro(l, 38.0), &monitor::TEMPOS.map(|t| t.1), atual) {
                 self.pedidos.push(Fazer::Janela(monitor::TEMPOS[i].0));
+            }
+            return;
+        }
+        // Sem busca, só a lupa: o resto da barra é título e move a janela.
+        if self.procurando.is_none() && self.busca.texto().is_empty() {
+            let b = x.dir(38.0).centro(38.0, 38.0);
+            if q.botao_icone(id("abrir busca"), b, ic::BUSCA, t!("Search (Ctrl+F)"), false).clicou {
+                self.procurar(q);
             }
             return;
         }
@@ -641,7 +663,13 @@ impl Tarefas {
         let r = q.campo(id("busca"), c, &mut self.busca, &o);
         let tem = !self.busca.texto().is_empty();
         let limpar = tem && q.botao_icone(id("limpar busca"), c.dir_de(36.0).centro(30.0, 30.0), ic::FECHAR, t!("Clear search"), false).clicou;
+        match self.procurando {
+            Some(false) if r.foco => self.procurando = Some(true),
+            Some(true) if !r.foco && !tem && !q.em_modal() => self.procurando = None,
+            _ => {}
+        }
         if r.esc || limpar {
+            self.procurando = None;
             self.busca.por("");
             q.focar(id("lista"));
         }

@@ -15,7 +15,7 @@ impl Aparencia {
     pub fn ler() -> Aparencia {
         // Só nos testes: liga o vidro sem mexer na sua preferência.
         #[cfg(debug_assertions)] if std::env::var_os("WINSHELL_VIDRO").is_some() { return Aparencia { vidro: true, ..Default::default() }; }
-        let a = Aparencia::guardada(); temas::usar(a.tema); por_semaforo(crate::rolagem::mac()); a
+        let a = Aparencia::guardada(); temas::usar(a.tema); a
     }
     fn guardada() -> Aparencia {
         let p = Aparencia::default(); let Some(k) = Preferencias::abrir("Aparencia") else { return p };
@@ -29,11 +29,6 @@ impl Aparencia {
         super::janela::avisar_aparencia();
     }
 }
-
-static SEMAFORO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// No jeito macOS os botões das nossas janelas são três luzes, à esquerda.
-pub fn por_semaforo(sim: bool) { SEMAFORO.store(sim, std::sync::atomic::Ordering::Relaxed); }
-pub fn semaforo() -> bool { SEMAFORO.load(std::sync::atomic::Ordering::Relaxed) }
 
 /// Cores prontas para usar. Peça a cor pela função dela, nunca pelo valor.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -53,10 +53,6 @@ impl Arquivos {
     pub fn barra(&mut self, q: &mut Quadro, r: Ret) {
         q.titulo(r);
         let mut d = r.recuar_xy(8.0, 8.0);
-        if q.botoes_a_esquerda() {
-            q.botoes_janela(r, q.t.texto);
-            d.esq(q.recuo_janela());
-        }
         let bot = |d: &mut Ret| {
             let b = d.esq(36.0);
             d.esq(4.0);
@@ -77,12 +73,10 @@ impl Arquivos {
             self.subir();
         }
         // Da direita para a esquerda.
-        if !q.botoes_a_esquerda() {
-            let j = d.dir(120.0);
-            q.botoes_janela(ret(j.x, r.y, j.l, r.a), q.t.texto);
-            let s = d.dir(13.0).centro(1.0, 20.0);
-            q.d.ret(s, q.t.divisa);
-        }
+        let j = d.dir(120.0);
+        q.botoes_janela(ret(j.x, r.y, j.l, r.a), q.t.texto);
+        let s = d.dir(13.0).centro(1.0, 20.0);
+        q.d.ret(s, q.t.divisa);
         let b = d.dir(36.0);
         let ordem_do_tab_nova = b;
         d.dir(4.0);
@@ -147,27 +141,15 @@ impl Arquivos {
 
     // Caminho --------------------------------------------------------------------------------------------------------
     fn caminho(&mut self, q: &mut Quadro, r: Ret) {
+        // Só enquanto você digita existe um campo.
+        let campo = ret(r.x, r.y, r.l.min(560.0), r.a);
         if self.endereco.is_some() {
-            return self.campo_endereco(q, r);
+            return self.campo_endereco(q, campo);
         }
         if self.a().busca.is_some() {
-            return self.campo_busca(q, r);
+            return self.campo_busca(q, campo);
         }
-        let raio = q.t.raio(8.0);
-        let vazio = q.tocar(id("caminho"), r, Papel::Area, t!("Edit the path"));
-        let g = q.liga(id("caminho g"), vazio.sobre, FIRME);
-        q.d.caixa(r, raio, q.t.campo);
-        q.d.contorno(r, raio, q.t.borda.alfa(g * 0.8), 1.0);
-        if vazio.sobre {
-            q.cursor(Cursor::Texto);
-        }
-        q.dica(&vazio, t!("Click to type a path (Ctrl+L)"));
-        if vazio.clicou {
-            self.abrir_endereco();
-        }
-        if vazio.direito {
-            self.abrir_menu(Qual::Lugar(self.a().local.clone()), q.rato().unwrap_or_default());
-        }
+        // O caminho é o título da janela: sem caixa, e o vazio depois dele é título de verdade.
         let mut d = r.recuar_xy(12.0, 0.0);
         // A quantidade só aparece quando sobra espaço e nada mais importante está sendo dito.
         let v = &self.a().vista;
@@ -182,10 +164,9 @@ impl Arquivos {
             trilha.iter().enumerate().map(|(i, t)| q.d.largura(&t.0, if i + 1 == trilha.len() { &forte } else { &leve }).ceil() + 1.0).collect();
         let lc = q.d.largura(&conta, &E13);
         let ultimo = larguras.last().copied().unwrap_or(0.0);
-        if !conta.is_empty() && ultimo + lc + 40.0 < d.l {
-            let c = d.dir(lc + 2.0);
-            q.d.texto(c, &conta, &E13.direita(), q.t.fraco);
-            d.dir(12.0);
+        let conta = Some(conta).filter(|c| !c.is_empty() && ultimo + lc + 40.0 < d.l);
+        if conta.is_some() {
+            d.dir(lc + 14.0);
         }
         const SEP: f32 = 18.0;
         let mut ini = trilha.len() - 1;
@@ -193,6 +174,24 @@ impl Arquivos {
         while ini > 0 && soma + larguras[ini - 1] + SEP + if ini > 1 { 20.0 + SEP } else { 0.0 } <= d.l {
             ini -= 1;
             soma += larguras[ini] + SEP;
+        }
+        let inicio = if ini > 0 { 20.0 + SEP } else { 0.0 };
+        let largo = (inicio + soma).min(d.l);
+        // Em cima do texto, um clique deixa digitar; arrastar leva a janela, como no resto do título.
+        let fundo = ret(d.x - 12.0, r.y, largo + 24.0, r.a);
+        let s = q.tocar(id("caminho"), fundo, Papel::Area, t!("Edit the path"));
+        let g = q.liga(id("caminho g"), s.sobre, FIRME);
+        q.d.caixa(fundo, q.t.raio(8.0), q.t.sobre.alfa(q.t.sobre.a * g));
+        q.dica(&s, t!("Click to type a path (Ctrl+L)"));
+        if s.clicou {
+            self.abrir_endereco();
+        }
+        if s.direito {
+            self.abrir_menu(Qual::Lugar(self.a().local.clone()), q.rato().unwrap_or_default());
+        }
+        let mut leva = s.arrasta.is_some();
+        if let Some(c) = &conta {
+            q.d.texto(ret(d.x + largo + 14.0, r.y, lc + 2.0, r.a), c, &E13, q.t.fraco);
         }
         q.recortar(d.recuar_xy(-6.0, 0.0));
         let mut x = d.x;
@@ -206,6 +205,7 @@ impl Arquivos {
             if s.clicou {
                 self.menu_de_botao(Qual::Trilha(trilha[..ini].to_vec()), b);
             }
+            leva |= s.arrasta.is_some();
             x += 20.0;
             q.d.texto(ret(x, r.y, SEP, r.a), "/", &E14.centro(), q.t.apagado);
             x += SEP;
@@ -223,6 +223,7 @@ impl Arquivos {
                 q.d.caixa(b, q.t.raio(6.0), if solta { q.t.destaque } else { q.t.ativo.alfa(g) });
                 q.d.texto(ret(x, r.y, l, r.a), nome, &leve, if solta { q.t.no_destaque } else { Cor::hex(0xcdcdd8).misturar(q.t.texto, g) });
                 q.marca_foco(&s, q.t.raio(6.0));
+                leva |= s.arrasta.is_some();
                 if s.clicou {
                     self.ir(local.clone());
                 } else if s.do_meio {
@@ -235,6 +236,9 @@ impl Arquivos {
             x += l + SEP;
         }
         q.soltar();
+        if leva {
+            q.depois("mover a janela", |p| p.arrastar());
+        }
     }
     fn campo_endereco(&mut self, q: &mut Quadro, r: Ret) {
         let Some(mut c) = self.endereco.take() else { return };

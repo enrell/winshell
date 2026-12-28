@@ -176,12 +176,7 @@ impl Ajustes {
             let rj = q.t.raio(7.0) * e;
             q.d.caixa(c, rj, cor.misturar(BRANCO, 0.18 * g).alfa((v + 0.25 * g).min(1.0)));
             let titulo = (c.l * 0.4).min(46.0 * e);
-            q.d.caixa(ret(c.x + (8.0 + 18.0 * mac) * e, c.y + 8.0 * e, titulo, 5.0 * e), 2.5 * e, TINTA.alfa(0.7 * v));
-            if mac > 0.01 {
-                for n in 0..3 {
-                    q.d.circulo((c.x + (10.0 + 5.5 * n as f32) * e, c.y + 10.5 * e), 1.9 * e * mac, TINTA.alfa(0.75 * v));
-                }
-            }
+            q.d.caixa(ret(c.x + 8.0 * e, c.y + 8.0 * e, titulo, 5.0 * e), 2.5 * e, TINTA.alfa(0.7 * v));
             for n in 0..3 {
                 let l = (c.l - 16.0 * e) * [1.0, 0.82, 0.6][n];
                 let y = c.y + (24.0 + 11.0 * n as f32) * e;
@@ -281,6 +276,10 @@ impl Ajustes {
         let c = self.rolagem.cfg;
         self.linha_atalho(q, l, Qual::Fixo(Fixo::Rolaveis), if c.modo == Jeito::Soltas { t!("Goes back to the last one you used") } else { t!("Each window goes back to where it was") });
         self.linha_atalho(q, l, Qual::Fixo(Fixo::Todas), t!("Every window side by side. Click one to go to it"));
+        let t = t!("Win + left click");
+        let w = q.d.largura(t, &Estilo::novo(14.0).forte()) + 4.0;
+        let li = l.linha(q, "mover-win", t!("Move a window"), t!("Hold Win and drag from anywhere inside it"), w);
+        l.valor(q, &li, t);
         if c.modo == Jeito::Mac {
             self.linhas_do_dock(q, l);
         }

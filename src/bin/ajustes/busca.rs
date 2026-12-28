@@ -21,6 +21,7 @@ const NOSSOS: &[(Pagina, &str, &str, &str)] = &[
     (Barra, "modulo-programas", marca!("Programs on the bar"), "icones aplicativos abertos fixados mostrar icons apps open pinned show"),
     (Barra, "modulo-areas", marca!("Workspaces on the bar"), "workspaces areas virtuais desktops virtual desktops workspace"),
     (Janelas, "modo", marca!("Way of using windows"), "niri faixa colunas rolar scroll strip columns hyprland tiling lado a lado ladrilho dividir organizar macos mac apple dock soltas flutuantes floating side by side arrange window manager gerenciador de janelas paradigma modo"),
+    (Janelas, "mover-win", marca!("Move a window"), "arrastar mover janela win clique mouse drag move window click"),
     (Janelas, "dock-lado", marca!("Dock icon size"), "macos mac icones tamanho dock icons size"),
     (Janelas, "dock-amplia", marca!("Magnify the Dock"), "macos mac icones crescem ampliar lupa magnification zoom"),
     (Janelas, "dock-esconde", marca!("Auto-hide the Dock"), "macos mac esconder ocultar automaticamente hide automatically"),

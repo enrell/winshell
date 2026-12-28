@@ -42,7 +42,7 @@ impl Player {
         }
         if s.arrasta.is_some() && !self.cheia {
             if !std::mem::replace(&mut self.movendo, true) {
-                q.depois("mover a janela", |p| crate::janela::mover(p.h));
+                q.depois("mover a janela", |p| p.arrastar());
             }
         } else if !s.segura {
             self.movendo = false;
@@ -93,26 +93,21 @@ impl Player {
         let video = self.video();
         let raio = t.raio(12.0);
         let janela = !self.cheia;
-        let mac = q.botoes_a_esquerda();
         let (tinta, fraco) = if video { (t.texto, t.fraco) } else { (BRANCO.fixa(), BRANCO.fixa().alfa(0.72)) };
         if !video && janela {
             // Na música não há o que pegar pela imagem: o alto da janela é o título de sempre.
             q.titulo(ret(r.x, r.y, r.l, MARGEM + 44.0));
         }
         let mut b = topo;
-        let largo = if !janela { 0.0 } else if mac { 78.0 } else { 128.0 };
-        let mut botoes = if mac { b.esq(largo) } else { b.dir(largo) };
+        let largo = if janela { 128.0 } else { 0.0 };
+        let mut botoes = b.dir(largo);
         if janela {
             if video {
                 q.d.caixa(botoes, raio, t.solido);
                 q.d.contorno(botoes, raio, t.borda, 1.0);
             }
-            if mac {
-                b.esq(8.0);
-            } else {
-                b.dir(8.0);
-                botoes.dir(4.0);
-            }
+            b.dir(8.0);
+            botoes.dir(4.0);
             q.botoes_janela(botoes, tinta);
         }
         let nome = self.nome();
@@ -121,7 +116,7 @@ impl Player {
         let lc = if conta.is_empty() { 0.0 } else { q.d.largura(&conta, &Estilo::novo(13.0)) + 12.0 };
         if video {
             let c = b.esq((q.d.largura(&nome, &e) + 34.0 + lc).min(b.l));
-            q.tocar(id("nome"), c, Papel::Area, &nome);
+            q.tocar(id("nome"), c, if janela { Papel::Titulo } else { Papel::Area }, &nome);
             self.sobre |= q.rato().is_some_and(|p| c.contem(p) || botoes.contem(p));
             q.d.caixa(c, raio, t.solido);
             q.d.contorno(c, raio, t.borda, 1.0);

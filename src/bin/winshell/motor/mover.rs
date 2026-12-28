@@ -101,6 +101,26 @@ pub fn comum(h: isize) -> bool {
     }
     true
 }
+/// Dá para levar com Win e o mouse: qualquer janela de programa com título ou borda, em qualquer monitor, menos as de tela cheia.
+pub fn arrastavel(h: isize) -> bool {
+    let w = hwnd(h);
+    let (e, x) = estilo(w);
+    let moldura = e & WS_CAPTION.0 == WS_CAPTION.0 || e & WS_THICKFRAME.0 != 0;
+    if h == 0 || !moldura || e & WS_CHILD.0 != 0 || x & WS_EX_TOOLWINDOW.0 != 0 || area_de_trabalho(h) || tela_cheia(h) {
+        return false;
+    }
+    a_mostra(h) && (!de_administrador(h) || ajudante::pronto())
+}
+/// O retângulo da janela para o Windows, com a moldura invisível.
+pub fn inteira(h: isize) -> Option<Caixa> {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(hwnd(h), &mut r) }.ok()?;
+    Some(caixa(r))
+}
+/// Muda só o canto da janela, sem esperar por ela. O tamanho fica.
+pub fn levar(h: isize, x: i32, y: i32) {
+    por(h, Caixa { x, y, ..Default::default() }, [0; 4], true);
+}
 /// Aberta como administrador: não obedece a um programa que não é, só ao ajudante.
 pub fn de_administrador(h: isize) -> bool {
     let nada = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | SWP_NOSENDCHANGING;

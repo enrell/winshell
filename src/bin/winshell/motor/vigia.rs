@@ -22,6 +22,8 @@ pub const TERMINOU: usize = 4;
 pub const PEGOU: usize = 5;
 pub const SOLTOU: usize = 6;
 pub const MINIMIZOU: usize = 7;
+/// Win e o clique escolheram esta janela.
+pub const ERGUER: usize = 8;
 
 thread_local! { static CENTRAL: Cell<isize> = const { Cell::new(0) }; static FRENTE_AGORA: Cell<isize> = const { Cell::new(0) }; }
 fn postar(w: usize) {

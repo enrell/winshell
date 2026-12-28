@@ -7,7 +7,7 @@ use windows::{
         Foundation::*,
         Globalization::*,
         System::{Com::*, DataExchange::COPYDATASTRUCT, Threading::*},
-        UI::{Input::KeyboardAndMouse::ReleaseCapture, Shell::{Common::*, *}, WindowsAndMessaging::*},
+        UI::{Shell::{Common::*, *}, WindowsAndMessaging::*},
     },
 };
 
@@ -168,18 +168,6 @@ pub fn abrir_com(h: HWND, c: &Path) {
     let i = OPENASINFO { pcszFile: PCWSTR(c.as_ptr()), pcszClass: PCWSTR::null(), oaifInFlags: OAIF_EXEC };
     unsafe {
         let _ = SHOpenWithDialog(Some(h), &i);
-    }
-}
-/// O Windows passa a mover a janela com o ponteiro, como se ela tivesse sido pega pelo título.
-pub fn mover(h: HWND) {
-    if h.is_invalid() {
-        return;
-    }
-    unsafe {
-        let mut p = POINT::default();
-        let _ = GetCursorPos(&mut p);
-        let _ = ReleaseCapture();
-        let _ = PostMessageW(Some(h), WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM((p.y as isize) << 16 | (p.x as isize & 0xFFFF)));
     }
 }
 pub fn por_cima(h: HWND, sim: bool) {

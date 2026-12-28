@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0
+
+**New**
+
+- Hold `Win` and drag with the left button to move a window from anywhere inside it
+
+**Changed**
+
+- In the macOS layout, winshell's windows keep the Windows buttons: minimize, maximize and close, at the top right
+- In Files, the path is now the window title: no box around it, and you can drag the window by it or by the empty space next to it. Click it to type a path
+- In Tasks, search is now a button that opens the field, which leaves room to drag the window. `Ctrl` `F` and typing anywhere still work
+- In Images, the top strip always moves the window, even with the photo zoomed in
+
 ## 0.3.2
 
 **Fixed**

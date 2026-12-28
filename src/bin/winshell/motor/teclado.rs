@@ -2,6 +2,7 @@
 //! esses: nada é guardado e nada entra em outros programas. O resto segue direto para o Windows. A única coisa enviada ao
 //! Windows é uma tecla sem função, para ele não abrir também o menu dele. Atalhos sem a tecla Windows não passam pelo gancho:
 //! quem cuida deles é o próprio Windows, com `RegisterHotKey`.
+use super::arrasto;
 use std::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicIsize, AtomicU32, Ordering::Relaxed},
@@ -83,6 +84,12 @@ struct Estado {
     presas: [u64; 4],
 }
 impl Estado {
+    /// A tecla Windows serviu para pegar uma janela: soltá-la não abre o menu.
+    fn com_o_mouse(&mut self) {
+        if self.win == Win::Sozinha {
+            self.win = Win::SoNossas;
+        }
+    }
     fn presa(&self, k: u8) -> bool {
         self.presas[k as usize / 64] >> (k % 64) & 1 == 1
     }
@@ -212,8 +219,14 @@ fn repete(c: usize) -> bool {
 fn tecla(vk: u16, f: KEYBD_EVENT_FLAGS) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), dwFlags: f, dwExtraInfo: MARCA, ..Default::default() } } }
 }
+thread_local!(static ESTADO: Cell<Estado> = const { Cell::new(Estado { win: Win::Solta, presas: [0; 4] }) });
+/// Win e o botão esquerdo pegaram uma janela (veja `arrasto`).
+pub fn com_o_mouse() {
+    let mut e = ESTADO.get();
+    e.com_o_mouse();
+    ESTADO.set(e);
+}
 unsafe extern "system" fn gancho(c: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-    thread_local!(static ESTADO: Cell<Estado> = const { Cell::new(Estado { win: Win::Solta, presas: [0; 4] }) });
     if c == HC_ACTION as i32 {
         let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
         if k.dwExtraInfo != MARCA {
@@ -236,6 +249,13 @@ unsafe extern "system" fn gancho(c: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             // Win+L tranca a tela e a subida da tecla nunca chega aqui: um aperto novo começa do zero.
             if win && desce && !baixa(VIRTUAL_KEY(k.vkCode as u16)) {
                 antes = Estado::default();
+            }
+            if desce {
+                if win {
+                    arrasto::ligar(JANELA.load(Relaxed));
+                } else {
+                    arrasto::largar();
+                }
             }
             let t = if win {
                 Tecla::Win
@@ -371,6 +391,16 @@ mod testes {
         let fim = Soltar { menu: false };
         assert_eq!(rodar(&[(Win, true), (E, true), (E, true), (E, false), (Win, false)]), [Atalho(10), Engolir, Engolir, fim]);
         assert_eq!(rodar(&[(Win, true), (E, true), (Win, false), (E, true), (E, false)]), [Atalho(10), fim, Engolir, Engolir]);
+    }
+    #[test]
+    fn pegar_uma_janela_nao_abre_o_menu() {
+        let (mut e, _) = passo(Estado::default(), Win, true);
+        e.com_o_mouse();
+        assert_eq!(passo(e, Win, false), (Estado::default(), Soltar { menu: false }));
+        // Sem a tecla, o clique não muda nada.
+        let mut e = Estado::default();
+        e.com_o_mouse();
+        assert_eq!(e, Estado::default());
     }
     #[test]
     fn numeros_seguidos_sem_soltar_a_tecla() {

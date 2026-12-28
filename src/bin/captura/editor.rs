@@ -503,12 +503,9 @@ impl Editor {
     fn topo(&mut self, q: &mut Quadro, mut r: Ret) {
         let t = q.t;
         q.titulo(r);
-        let recuo = q.recuo_janela();
-        let lb = q.largo_botoes();
-        let botoes = if recuo > 0.0 { r } else { ret(r.direita() - lb, r.y, lb, r.a) };
-        q.botoes_janela(botoes, t.texto);
-        r.esq(recuo + 8.0);
-        r.dir(lb + 8.0);
+        q.botoes_janela(r.dir(120.0), t.texto);
+        r.esq(8.0);
+        r.dir(8.0);
         let (volta, vai) = self.h.pode();
         for (pode, icone, nome, refaz) in [(volta, ic::DESFAZER, t!("Undo"), false), (vai, ic::REFAZER, t!("Redo"), true)] {
             let b = r.esq(40.0).centro(36.0, 36.0);

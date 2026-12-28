@@ -322,6 +322,7 @@ impl Central {
                     self.encaixe_soltou(l);
                 }
                 vigia::MINIMIZOU => self.reler_logo(),
+                vigia::ERGUER => janelas::trazer(l),
                 _ => {}
             },
             WM_TIMER => {

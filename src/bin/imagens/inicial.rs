@@ -34,9 +34,8 @@ impl Visor {
         let topo = ret(0.0, 11.0, q.area.l - 16.0, 36.0);
         q.botoes_janela(topo, t.texto);
         let margem = if q.area.l < 800.0 { 24.0 } else { 48.0 };
-        let recuo = (q.recuo_janela() + 16.0 - margem).max(0.0) * q.botoes_a_esquerda() as u8 as f32;
-        q.d.icone_em(ic::IMAGEM, ret(margem + recuo - 2.0, 18.0, 22.0, 22.0), 20.0, CORAL, 2.2, 1.0);
-        q.d.texto(ret(margem + recuo + 28.0, 9.0, 300.0, 40.0), t!("Images"), &Estilo::novo(14.0).forte(), t.texto);
+        q.d.icone_em(ic::IMAGEM, ret(margem - 2.0, 18.0, 22.0, 22.0), 20.0, CORAL, 2.2, 1.0);
+        q.d.texto(ret(margem + 28.0, 9.0, 300.0, 40.0), t!("Images"), &Estilo::novo(14.0).forte(), t.texto);
         // Uma foto que não abriu ao gerar a miniatura também não tem lugar aqui.
         let (nr, nf) = (self.inicio.recentes.len(), self.inicio.favoritas.len());
         if nr + nf == 0 { if self.inicio.leu { self.boas_vindas(q); } return; }

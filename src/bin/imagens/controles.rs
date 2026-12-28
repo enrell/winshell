@@ -39,14 +39,12 @@ impl Visor {
     /// Nome, avisos da foto e botões da janela. Com `v` em zero, só o arraste da janela continua valendo.
     pub fn topo(&mut self, q: &mut Quadro, livre: Ret, v: f32) {
         let editando = !matches!(self.modo, Modo::Ver | Modo::Apresentar);
-        // Ampliada, a faixa de cima também serve para arrastar a foto; a cápsula do nome continua movendo a janela.
-        if !self.em_tela_cheia && (self.vista.no_ajuste() || editando || !self.chegou()) { q.titulo(ret(q.area.x, q.area.y, q.area.l, MARGEM + 42.0)); }
+        // Ampliada também: a faixa de cima move a janela, e o resto da foto move a foto.
+        if !self.em_tela_cheia { q.titulo(ret(q.area.x, q.area.y, q.area.l, MARGEM + 42.0)); }
         if v < 0.01 { return; }
         let y = MARGEM - 20.0 * (1.0 - v);
         let painel = q.area.direita() - livre.direita() > 1.0;
-        // No jeito macOS a cápsula dos botões troca de canto com o nome da foto.
-        let luzes = q.botoes_a_esquerda() && !self.em_tela_cheia;
-        let j = if luzes { ret(q.area.x + MARGEM, y, 78.0, 42.0) } else { ret(q.area.direita() - MARGEM - JANELA, y, JANELA, 42.0) };
+        let j = ret(q.area.direita() - MARGEM - JANELA, y, JANELA, 42.0);
         let cheia = self.em_tela_cheia;
         self.com_alfa(q, j, v, |eu, q| {
             if cheia {
@@ -57,11 +55,11 @@ impl Visor {
                 }
             } else {
                 capsula_presa(q, "janela", j, 12.0);
-                q.botoes_janela(if luzes { j } else { j.recuar_xy(3.0, 0.0) }, BRANCO);
+                q.botoes_janela(j.recuar_xy(3.0, 0.0), BRANCO);
             }
         });
-        let fim = if painel || luzes { livre.direita() - MARGEM } else { j.x - 12.0 };
-        let inicio = livre.x + MARGEM + if luzes { j.l + 8.0 } else { 0.0 };
+        let fim = if painel { livre.direita() - MARGEM } else { j.x - 12.0 };
+        let inicio = livre.x + MARGEM;
         // Na edição, as ferramentas ficam no meio do topo.
         let fim = if editando { self.mesa.limite_do_nome.min(fim) } else { fim };
         let nome = match self.foto() {

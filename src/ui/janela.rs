@@ -45,6 +45,8 @@ pub struct Punho { pub h: HWND }
 impl Punho {
     pub fn existe(&self) -> bool { !self.h.is_invalid() && unsafe { IsWindow(Some(self.h)).as_bool() } }
     pub fn redesenhar(&self) { if !self.h.is_invalid() { unsafe { let _ = InvalidateRect(Some(self.h), None, false); } } }
+    /// O Windows passa a mover a janela com o ponteiro, como se ela tivesse sido pega pelo título. Chame por `q.depois`.
+    pub fn arrastar(&self) { if self.h.is_invalid() { return; } unsafe { let mut p = POINT::default(); let _ = GetCursorPos(&mut p); let _ = ReleaseCapture(); let _ = PostMessageW(Some(self.h), WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM((p.y as isize) << 16 | (p.x as isize & 0xFFFF))); } }
     /// Pede para fechar, como o X.
     pub fn fechar(&self) { self.postar(WM_CLOSE); }
     fn postar(&self, m: u32) { if !self.h.is_invalid() { unsafe { let _ = PostMessageW(Some(self.h), m, WPARAM(0), LPARAM(0)); } } }
@@ -267,7 +269,6 @@ unsafe extern "system" fn proc_janela(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
         WM_CHAR => { let u = w.0 as u16; if (0xD800..0xDC00).contains(&u) { v.par.set(u); return LRESULT(0); } let alto = v.par.replace(0); let c = if (0xDC00..0xE000).contains(&u) { char::decode_utf16([alto, u]).next().and_then(|r| r.ok()) } else { char::from_u32(u as u32) }; if let Some(c) = c.filter(|c| !c.is_control()) { v.passar(Some(Evento::Letra(c))); } }
         WM_SETCURSOR if (l.0 & 0xFFFF) as u32 == HTCLIENT => { let c = v.n.try_borrow().map(|n| n.cursor).unwrap_or_default(); let i = match c { Cursor::Seta => IDC_ARROW, Cursor::Mao => IDC_HAND, Cursor::Texto => IDC_IBEAM, Cursor::Mover => IDC_SIZEALL, Cursor::Lados => IDC_SIZEWE, Cursor::Altura => IDC_SIZENS, Cursor::Diagonal => IDC_SIZENWSE, Cursor::DiagonalInversa => IDC_SIZENESW, Cursor::Mira => IDC_CROSS, Cursor::Proibido => IDC_NO, Cursor::Nenhum => { SetCursor(None); return LRESULT(1); } }; SetCursor(LoadCursorW(None, i).ok()); return LRESULT(1); }
         WM_CLOSE => { let pode = v.app.try_borrow_mut().map(|mut a| a.fechar(Punho { h })).unwrap_or(false); if pode { if let Some(p) = v.op.lembrar.and_then(Preferencias::abrir) { p.gravar_janela(h); } let _ = DestroyWindow(h); } }
-        // Outro jeito de usar as janelas também muda os botões das nossas.
         _ if m == aviso_aparencia() || m == crate::rolagem::aviso() => { crate::idioma::reler(); v.ap.set(Aparencia::ler()); if v.op.tipo == Tipo::Normal { let c = COLORREF(Cor::hex(0x55555f).para_windows()); let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &c as *const _ as _, 4); } v.punho().redesenhar(); }
         _ if m == aviso_video() => { gpu::rever(); v.punho().redesenhar(); }
         _ => return DefWindowProcW(h, m, w, l),

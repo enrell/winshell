@@ -4,6 +4,7 @@ pub mod aparelhos;
 pub mod apps;
 pub mod areas;
 pub mod arranjo;
+pub mod arrasto;
 pub mod avisos;
 pub mod bandeja;
 pub mod contas;
