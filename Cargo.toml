@@ -1,6 +1,6 @@
 [package]
 name = "winshell"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 description = "A fast, colorful desktop shell for Windows 11: bar, launcher, file manager, settings and more"
 license = "MIT"

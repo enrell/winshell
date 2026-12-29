@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+**Fixed**
+
+- Plain letters could act as shortcuts: `A` opened the quick panel, `E` opened Files and `W` closed the window. It happened when winshell missed the release of the `Win` key, for example because another program was holding the keyboard. Now it checks with Windows on every key
+
 ## 0.5.0
 
 **New**

@@ -90,6 +90,13 @@ impl Estado {
             self.win = Win::SoNossas;
         }
     }
+    /// Outro programa, ou a tela de bloqueio, pode esconder daqui a subida da tecla Windows. Quem sabe se ela está apertada é o Windows:
+    /// sem conferir, cada letra viraria um atalho até o próximo aperto dela.
+    fn conferir(&mut self, win_baixa: bool) {
+        if !win_baixa {
+            self.win = Win::Solta;
+        }
+    }
     fn presa(&self, k: u8) -> bool {
         self.presas[k as usize / 64] >> (k % 64) & 1 == 1
     }
@@ -235,6 +242,7 @@ unsafe extern "system" fn gancho(c: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let combo = Combo { win: true, ctrl: baixa(VK_CONTROL), alt: baixa(VK_MENU), shift: baixa(VK_SHIFT), tecla: k.vkCode as u8 };
             let codigo = buscar(combo);
             let mut antes = ESTADO.get();
+            antes.conferir(baixa(VK_LWIN) || baixa(VK_RWIN));
             // A subida também conta: alguns teclados só mandam ela.
             if k.vkCode == IMPRIMIR as u32 && antes.win == Win::Solta {
                 thread_local!(static DESCEU: Cell<bool> = const { Cell::new(false) });
@@ -401,6 +409,29 @@ mod testes {
         let mut e = Estado::default();
         e.com_o_mouse();
         assert_eq!(e, Estado::default());
+    }
+    /// O Lan Mouse, por exemplo, guarda para o outro computador as teclas soltas lá.
+    #[test]
+    fn a_subida_que_nao_chegou_aqui() {
+        for junto in [&[][..], &[E], &[Outra]] {
+            let (mut e, _) = passo(Estado::default(), Win, true);
+            for t in junto {
+                e = passo(passo(e, *t, true).0, *t, false).0;
+            }
+            // Ainda apertada: o atalho vale.
+            e.conferir(true);
+            assert_eq!(passo(e, UM, true).1, Atalho(1));
+            // Solta sem aviso: a letra é só uma letra, e uma subida atrasada não abre o menu.
+            e.conferir(false);
+            assert_eq!(e, Estado::default());
+            assert_eq!(passo(e, UM, true).1, Passar);
+            assert_eq!(passo(e, Win, false).1, Passar);
+        }
+        // A tecla do atalho ainda está no dedo: a subida dela não vaza.
+        let (e, _) = passo(Estado::default(), Win, true);
+        let (mut e, _) = passo(e, E, true);
+        e.conferir(false);
+        assert_eq!(passo(e, E, false), (Estado::default(), Engolir));
     }
     #[test]
     fn numeros_seguidos_sem_soltar_a_tecla() {
