@@ -25,12 +25,15 @@ pub enum Tam {
     Barra,
     /// Os do Dock, já no maior tamanho a que chegam.
     Doca,
+    /// Os do lançador.
+    Grade,
 }
 impl Tam {
     fn lado(self) -> f32 {
         match self {
             Tam::Barra => 38.0,
             Tam::Doca => 84.0,
+            Tam::Grade => iniciar::ICONE,
         }
     }
 }

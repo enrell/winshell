@@ -26,7 +26,7 @@ Ask for a color by its role in `q.t` (`Tema`): `fundo` background, `campo` field
 | Corners | `t.raio(8.0)` buttons and rows, `t.raio(12.0)` menus and panels, `t.raio(16.0)` dialogs |
 | Palette | `AMARELO CORAL AZUL VERDE VIOLETA LARANJA`, `MARINHO`, `TINTA`, `BRANCO` |
 
-Write colors as they are in the original theme; every other theme maps them. `cor.fixa()` keeps a color the same in all of them, for samples. Drawing over a color that isn't `fundo` goes through `cor.sobre(background)`, which keeps it readable in themes with light colors. Test with `tema 0` to `tema 15`; `temas.rs` checks the contrast of each one.
+Write colors as they are in the original theme; every other theme maps them. `cor.fixa()` keeps a color the same in all of them, for samples. Drawing over a color that isn't `fundo` goes through `cor.sobre(background)`, which keeps it readable in themes with light colors. Test with `tema 0` to `tema 15`, and `parede FILE` for the theme made from a wallpaper (`parede.rs` explains the rules); `temas.rs` checks the contrast of each one.
 
 ## Motion
 
@@ -77,7 +77,7 @@ winshell-arquivos.exe C:\folder --roteiro "tamanho 1280 800; espera 500; assenta
 
 | Command | Does |
 |---|---|
-| `tamanho W H`, `escala 1.5`, `tema 3`, `vidro 1`, `movimento 0`, `cor ff5a5f`, `cantos 0` | Size, scale, theme, glass, motion, accent, corners |
+| `tamanho W H`, `escala 1.5`, `tema 3`, `parede FILE`, `vidro 1`, `movimento 0`, `cor ff5a5f`, `cantos 0` | Size, scale, theme, glass, motion, accent, corners |
 | `rato X Y`, `clique X Y`, `duplo X Y`, `direito X Y`, `arrasta X Y X2 Y2`, `roda X Y N` | Move, click, double-click, right-click, drag, wheel |
 | `rato_em NAME`, `clique_em NAME`, `duplo_em NAME`, `direito_em NAME`, `meio_em NAME` | The same, on the part with that name |
 | `tecla ctrl+c`, `texto hello` | Key, typing |

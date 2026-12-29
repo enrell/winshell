@@ -8,7 +8,7 @@
 
 - **Cores chapadas, alto contraste e movimento.** Formas vetoriais e molas. O vidro é opcional.
 - **As janelas do seu jeito.** Roláveis como no niri, lado a lado como no Hyprland, com Dock e barra de menus como no macOS, ou soltas como no Windows. Troque quando quiser, sem fechar nada.
-- **16 temas.** Catppuccin, Tokyo Night, Gruvbox, Nord, Dracula, Rosé Pine e outros. Um clique muda todos os programas de uma vez.
+- **As cores do seu papel de parede,** ou 16 temas. Catppuccin, Tokyo Night, Gruvbox, Nord, Dracula, Rosé Pine e outros. Um clique muda todos os programas de uma vez.
 - **Leve.** Código nativo, uma dependência (a biblioteca [`windows`](https://crates.io/crates/windows), da própria Microsoft) e nada de navegador embutido. Parada, a barra usa 0% do processador.
 - **Privado.** Sem telemetria, sem conta, sem atualização automática.
 - **Reversível.** O Windows continua por baixo. Ao desinstalar, cada configuração mudada volta ao que era.
@@ -27,7 +27,7 @@ Para mudar as escolhas ou remover: Configurações do Windows, **Aplicativos**, 
 
 | Teclas | O que fazem |
 |---|---|
-| `Win` | Lançador: aplicativos, janelas, arquivos, ajustes e contas |
+| `Win` | Lançador: aplicativos, janelas, ajustes e contas, com o que você mais usa primeiro |
 | `Win` `E` | Arquivos |
 | `Win` `I` | Ajustes |
 | `Win` `V` | O que você copiou |
@@ -88,7 +88,6 @@ No PC de quem o fez, em relação à 0.1.0. A [tabela completa e como rodar as m
 | Arquivos: filtrar 20 mil itens ao digitar | 4,7 ms | 895 µs |
 | Cópias: abrir um histórico de 5 mil | 16,9 ms | 5,2 ms |
 | Ajustes: buscar | 2,0 ms | 512 µs |
-| Lançador: achar arquivos no índice do Windows | 97,1 ms | 77,2 ms |
 | Abrir o Arquivos | 99,7 ms | 74,3 ms |
 | Abrir o Ajustes | 82,9 ms | 65,7 ms |
 | Abrir o Tarefas | 73,3 ms | 57,6 ms |

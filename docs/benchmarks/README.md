@@ -33,7 +33,6 @@ On an Intel processor with 28 threads and Windows 11 Pro.
 | Launcher: filter 600 apps, five letters typed | 841 µs | 290 µs | 2.9× |
 | Launcher: read the installed apps | 182.8 ms | 189.3 ms | 1.0× |
 | Launcher: show the apps saved from last time | – | 70 µs |  |
-| Launcher: ask the Windows index for files | 97.1 ms | 77.2 ms | 1.3× |
 | Settings: search, six letters typed | 2.0 ms | 512 µs | 3.9× |
 | Files: compare 100,000 names with a search | 24.3 ms | 3.4 ms | 7.1× |
 | Files: search 2,000 folders with 60,000 files | 275.7 ms | 81.7 ms | 3.4× |
@@ -69,6 +68,5 @@ On an Intel processor with 28 threads and Windows 11 Pro.
 - **Clipboard history** is decrypted on several threads and checked 16 bytes at a time.
 - **Opening a program** prepares the graphics device and the fonts while the window is being created, and no longer draws a first frame that nobody sees.
 - **The launcher** keeps the list of apps from last time, shows it at once and refreshes it behind the scenes. Reading the apps from Windows still takes the same time: it's all inside Windows.
-- **The Windows index** answers a simpler question, and winshell filters the rest.
 
 Reading processes, opening photos, thumbnails and drawing a frame didn't change: most of that time is spent in Windows or in the graphics driver.

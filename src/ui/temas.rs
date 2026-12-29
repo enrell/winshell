@@ -2,8 +2,12 @@
 //! cada uma vira a cor de mesmo papel do tema escolhido. Assim nenhuma tela sabe que há temas, e a troca vale na hora.
 //! Só lógica, sem `unsafe`. O tema é de cada linha de execução: um teste não mexe na cor do outro.
 use super::base::*;
-use std::{cell::Cell, sync::LazyLock};
+use std::{
+    cell::{Cell, RefCell},
+    sync::{atomic::{AtomicU32, Ordering::Relaxed}, Arc, LazyLock, RwLock},
+};
 
+#[derive(Clone, Copy, Debug)]
 pub struct Paleta {
     pub nome: &'static str,
     /// Fundo da janela, campos e painéis, item ativo e contorno.
@@ -46,6 +50,17 @@ pub static TEMAS: [Paleta; 16] = [
     p("Monokai", [0x272822, 0x3a3b33, 0x4d4e44, 0x75715e], [0xf8f8f2, 0xd8d8c8, 0xa6a28c, 0x1a1b16], [0xe6db74, 0xf92672, 0x66d9ef, 0xa6e22e, 0xae81ff, 0xfd971f], 0x2d4a55, 3),
     p("Matte Black", [0x121212, 0x1f1f1f, 0x303030, 0x505050], [0xf2f2f2, 0xbebebe, 0x8a8a8d, 0x0a0a0a], [0xffc107, 0xd35f5f, 0x8fa9c4, 0x9dbf8f, 0xb8a1c9, 0xf59e0b], 0x2a3442, 5),
 ];
+
+/// O tema que segue o papel de parede (veja `parede`). Bem longe dos números dos prontos, que crescem.
+pub const PAREDE: usize = 1000;
+/// As cores de um tema, pronto ou do papel de parede.
+pub fn paleta(tema: usize) -> Paleta {
+    if tema == PAREDE { VIVA.read().map_or_else(|_| super::parede::neutra(), |v| v.0) } else { TEMAS[valido(tema)] }
+}
+/// Um número guardado por outra versão pode não existir aqui.
+pub fn valido(tema: usize) -> usize {
+    if tema == PAREDE || tema < TEMAS.len() { tema } else { 0 }
+}
 
 fn c(x: u32) -> Cor {
     Cor::hex(x)
@@ -125,11 +140,54 @@ impl Paleta {
 }
 
 static TROCAS: LazyLock<Vec<Vec<(Cor, Cor)>>> = LazyLock::new(|| TEMAS.iter().map(Paleta::trocas).collect());
-thread_local!(static ATUAL: Cell<usize> = const { Cell::new(0) });
+type Viva = (Paleta, Arc<Vec<(Cor, Cor)>>);
+/// As do papel de parede, trocadas com o programa aberto.
+static VIVA: LazyLock<RwLock<Viva>> = LazyLock::new(|| RwLock::new(viva(super::parede::neutra())));
+static VEZ: AtomicU32 = AtomicU32::new(1);
+fn viva(p: Paleta) -> Viva {
+    let mut t = p.trocas();
+    // Uma cor já trocada passa de novo pelo pincel. Se calhasse de ser uma do winshell, viraria outra: um tom ao lado resolve.
+    let origens: Vec<Cor> = t.iter().map(|x| x.0).collect();
+    for (_, para) in &mut t {
+        while origens.iter().any(|o| o.para_hex() == para.para_hex()) {
+            *para = c(para.para_hex() ^ 1);
+            if origens.iter().any(|o| o.para_hex() == para.para_hex()) {
+                *para = c(para.para_hex() ^ 2);
+            }
+        }
+    }
+    (p, Arc::new(t))
+}
+/// Troca as cores do tema do papel de parede em todo o programa.
+pub(super) fn por_parede(p: Paleta) {
+    let v = viva(p);
+    if let Ok(mut a) = VIVA.write() {
+        if a.1 != v.1 {
+            *a = v;
+            VEZ.fetch_add(1, Relaxed);
+        }
+    }
+}
+thread_local! {
+    static ATUAL: Cell<usize> = const { Cell::new(0) };
+    /// As do papel de parede como estavam no último `usar`: um quadro não muda de cor no meio.
+    static DAQUI: RefCell<(u32, Arc<Vec<(Cor, Cor)>>)> = RefCell::default();
+}
 
 /// Vale para tudo o que esta linha de execução pintar daqui em diante.
 pub fn usar(tema: usize) {
-    ATUAL.with(|a| a.set(if tema < TEMAS.len() { tema } else { 0 }));
+    let tema = valido(tema);
+    ATUAL.with(|a| a.set(tema));
+    if tema == PAREDE {
+        DAQUI.with_borrow_mut(|d| {
+            let vez = VEZ.load(Relaxed);
+            if d.0 != vez {
+                if let Ok(v) = VIVA.read() {
+                    *d = (vez, v.1.clone());
+                }
+            }
+        });
+    }
 }
 pub fn atual() -> usize {
     ATUAL.with(Cell::get)
@@ -140,10 +198,13 @@ pub(super) fn trocar(x: Cor) -> Cor {
     if t == 0 {
         return x;
     }
-    trocar_em(t, x)
+    if t == PAREDE { DAQUI.with_borrow(|d| trocar_por(&d.1, x)) } else { trocar_em(t, x) }
 }
 fn trocar_em(t: usize, x: Cor) -> Cor {
-    TROCAS[t].iter().find(|(de, _)| de.r == x.r && de.g == x.g && de.b == x.b).map_or(x, |(_, para)| para.alfa(x.a))
+    trocar_por(&TROCAS[t], x)
+}
+fn trocar_por(l: &[(Cor, Cor)], x: Cor) -> Cor {
+    l.iter().find(|(de, _)| de.r == x.r && de.g == x.g && de.b == x.b).map_or(x, |(_, para)| para.alfa(x.a))
 }
 
 #[cfg(test)]
@@ -165,8 +226,9 @@ mod testes {
     #[test]
     fn da_para_ler_em_todos() {
         let ruins = std::cell::RefCell::new(Vec::new());
-        for (i, t) in TEMAS.iter().enumerate() {
-            let x = |v: u32| trocar_em(i, c(v));
+        // Os prontos e tudo o que um papel de parede pode dar.
+        for (t, l) in TEMAS.iter().map(|t| (*t, Arc::new(t.trocas()))).chain(super::super::parede::testes::varias().into_iter().map(viva)) {
+            let x = |v: u32| trocar_por(&l, c(v));
             let k = |a: Cor, b: Cor, min: f32, o: &str| {
                 if a.razao(b) < min {
                     ruins.borrow_mut().push(format!("{}: {o} {:.2} < {min}", t.nome, a.razao(b)));
@@ -181,7 +243,7 @@ mod testes {
             k(x(0xffffff), x(0x33333e), 4.5, "texto no ativo");
             k(x(0x55555f), x(0x131318), 1.7, "contorno");
             for (n, p) in PALETA {
-                let p = trocar_em(i, p);
+                let p = trocar_por(&l, p);
                 k(p, x(0x131318), 3.0, n);
                 k(p, x(0x0c0c0f), 4.5, n);
             }
@@ -194,6 +256,12 @@ mod testes {
         for t in 1..TEMAS.len() {
             for (_, para) in &TROCAS[t] {
                 assert_eq!(trocar_em(t, *para), *para, "{} {:06x}", TEMAS[t].nome, para.para_hex());
+            }
+        }
+        for p in super::super::parede::testes::varias() {
+            let l = viva(p).1;
+            for (_, para) in l.iter() {
+                assert_eq!(trocar_por(&l, *para), *para, "{:06x}", para.para_hex());
             }
         }
     }

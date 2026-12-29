@@ -54,7 +54,13 @@ pub fn capa(p: &Path, lado: u32) -> Result<Pixels> { unsafe {
 pub fn de_hbitmap(b: HBITMAP) -> Result<Pixels> {
     let mut p: Pixels = unsafe { ler_fonte(&wic()?.CreateBitmapFromHBITMAP(b, HPALETTE::default(), WICBitmapUsePremultipliedAlpha)?.cast()?, None) }?;
     // Muitos programas entregam 32 bits sem preencher a transparência: tudo invisível quer dizer tudo opaco.
-    if p.dados.chunks_exact(4).all(|c| c[3] == 0) { p.dados.chunks_exact_mut(4).for_each(|c| c[3] = 255); } Ok(p)
+    if p.dados.chunks_exact(4).all(|c| c[3] == 0) { p.dados.chunks_exact_mut(4).for_each(|c| c[3] = 255); } aplicar_transparencia(&mut p); Ok(p)
+}
+/// Os ícones do Windows vêm com a cor pura; as miniaturas, já com a transparência aplicada, e nelas a cor nunca passa dela. Sem isto a beirada suave
+/// de um ícone sairia com a cor cheia, serrilhada. A folga é o arredondamento de quem já aplicou.
+fn aplicar_transparencia(p: &mut Pixels) {
+    if !p.dados.chunks_exact(4).any(|c| c[0].max(c[1]).max(c[2]) > c[3].saturating_add(2)) { return; }
+    for c in p.dados.chunks_exact_mut(4) { let t = c[3] as u32; for x in &mut c[..3] { *x = ((*x as u32 * t + 127) / 255) as u8; } }
 }
 /// Copia um ícone do Windows. Com `destruir`, libera o original.
 pub fn de_hicon(i: HICON, destruir: bool) -> Result<Pixels> { unsafe { let r = wic().and_then(|w| w.CreateBitmapFromHICON(i)).and_then(|b| b.cast()).and_then(|b| ler_fonte(&b, None)); if destruir { let _ = DestroyIcon(i); } r } }
@@ -121,6 +127,11 @@ impl Pixels {
 #[cfg(test)]
 mod testes {
     use super::*;
+    #[test] fn beirada_dos_icones() {
+        let mut p = Pixels { l: 3, a: 1, dados: vec![200, 100, 0, 128, 255, 255, 255, 255, 90, 90, 90, 0] }; aplicar_transparencia(&mut p); assert_eq!(p.dados, [100, 50, 0, 128, 255, 255, 255, 255, 0, 0, 0, 0]);
+        // Já aplicada: fica como está, mesmo com o arredondamento de outro programa.
+        let v = vec![129, 60, 0, 128, 0, 0, 0, 0]; let mut p = Pixels { l: 2, a: 1, dados: v.clone() }; aplicar_transparencia(&mut p); assert_eq!(p.dados, v);
+    }
     #[test] fn parte_e_blocos() {
         let p = Pixels { l: 4, a: 2, dados: (0..8u8).flat_map(|i| [i * 10, 0, 0, 255]).collect() };
         let q = p.parte(2, 1, 9, 9); assert_eq!((q.l, q.a, q.dados[0], q.dados[4]), (2, 1, 60, 70));

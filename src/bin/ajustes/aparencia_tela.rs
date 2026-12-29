@@ -43,6 +43,10 @@ fn ler_hexa(t: &str) -> Option<Cor> {
     };
     u32::from_str_radix(&t, 16).ok().map(Cor::hex)
 }
+/// Só o do papel de parede se traduz: os outros são nomes próprios.
+fn nome_do_tema(t: &temas::Paleta) -> &'static str {
+    if t.nome == marca!("Wallpaper") { t!("Wallpaper") } else { t.nome }
+}
 fn nome_da_cor(c: Cor) -> String {
     PALETA.iter().find(|(_, p)| p.para_hex() == c.para_hex()).map_or_else(|| t!("custom color").into(), |(n, _)| t!(*n).to_lowercase())
 }
@@ -50,7 +54,7 @@ fn nome_da_cor(c: Cor) -> String {
 impl Ajustes {
     pub fn resumo_aparencia(&self) -> String {
         if self.ap.tema > 0 {
-            return temas::TEMAS[self.ap.tema].nome.into();
+            return nome_do_tema(&temas::paleta(self.ap.tema)).into();
         }
         format!("{} · {}", if self.ap.vidro { t!("Glass") } else { "Flat" }, nome_da_cor(self.ap.destaque))
     }
@@ -277,24 +281,27 @@ impl Ajustes {
     fn escolher_tema(&mut self, q: &mut Quadro, l: &mut Linhas) {
         const VAO: f32 = 12.0;
         const ALTURA: f32 = 86.0;
-        l.grupo(q, t!("Theme"), temas::TEMAS[self.ap.tema].nome);
-        let n = temas::TEMAS.len();
+        let parede = self.ap.tema == temas::PAREDE;
+        l.grupo(q, t!("Theme"), if parede { t!("Follows the colors of your wallpaper, and changes with it") } else { nome_do_tema(&temas::paleta(self.ap.tema)) });
+        // O do papel de parede vem primeiro, com as cores que ele daria agora.
+        let todos: Vec<(usize, temas::Paleta)> = std::iter::once(temas::PAREDE).chain(0..temas::TEMAS.len()).map(|i| (i, temas::paleta(i))).collect();
+        let n = todos.len();
         let col = (((l.r.l + VAO) / (164.0 + VAO)) as usize).clamp(2, 8);
         let lc = (l.r.l - VAO * (col - 1) as f32) / col as f32;
         let filas = n.div_ceil(col) as f32;
         let li = l.bloco(q, "temas", filas * (ALTURA + VAO) + 6.0);
-        l.partes(q, &li, n, self.ap.tema);
+        l.partes(q, &li, n, todos.iter().position(|t| t.0 == self.ap.tema).unwrap_or(0));
         if !li.na_tela {
             return;
         }
-        for (i, t) in temas::TEMAS.iter().enumerate() {
+        for (i, (tema, t)) in todos.iter().enumerate() {
             let c = ret(li.toda.x + (i % col) as f32 * (lc + VAO), li.toda.y + 4.0 + (i / col) as f32 * (ALTURA + VAO), lc, ALTURA);
             if c.cruza(&l.janela).is_none() {
                 continue;
             }
             let cor = |x: u32| Cor::hex(x).fixa();
-            let s = q.tocar(id((li.id, i)), c, Papel::Aba, t.nome);
-            let sel = i == self.ap.tema;
+            let s = q.tocar(id((li.id, i)), c, Papel::Aba, nome_do_tema(t));
+            let sel = *tema == self.ap.tema;
             q.estado(s.id, Estado::Escolhido(sel));
             let g = q.liga(id((s.id, "sel")), sel, SALTO).clamp(0.0, 1.0);
             let h = q.liga(id((s.id, "h")), s.sobre, SALTO);
@@ -303,7 +310,7 @@ impl Ajustes {
             q.d.transformar(c.meio(), e, 0.0, (0.0, 0.0));
             q.d.caixa(c, raio, cor(t.fundo));
             q.d.contorno(c, raio, cor(t.borda), 1.0);
-            q.d.texto(ret(c.x + 14.0, c.y + 11.0, c.l - if sel { 42.0 } else { 22.0 }, 22.0), t.nome, &Estilo::novo(14.0).forte(), cor(t.texto));
+            q.d.texto(ret(c.x + 14.0, c.y + 11.0, c.l - if sel { 42.0 } else { 22.0 }, 22.0), nome_do_tema(t), &Estilo::novo(14.0).forte(), cor(t.texto));
             // As seis cores; a do destaque do tema é a comprida.
             let (alto, largo) = (22.0, (c.l - 28.0 - 5.0 * 5.0) / 7.4);
             let mut x = c.x + 14.0;
@@ -323,7 +330,7 @@ impl Ajustes {
             q.marca_foco(&s, raio);
             if s.clicou {
                 self.mudar(|a| {
-                    a.tema = i;
+                    a.tema = *tema;
                     a.destaque = t.destaque();
                 });
             }

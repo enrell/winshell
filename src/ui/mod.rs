@@ -20,6 +20,7 @@ pub mod medidas;
 pub mod menu;
 pub mod mola;
 pub mod painel;
+pub mod parede;
 pub mod pecas;
 pub mod quadro;
 #[cfg(debug_assertions)]

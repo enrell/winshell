@@ -336,7 +336,7 @@ fn lista(q: &mut Quadro, e: &mut Estado, r: Ret, l: &[Linha]) {
         }
         Fazer::Janela(h) => e.agir(Acao::Trazer(h)),
         Fazer::Recente(a, r) => {
-            e.contar_uso(&a.abrir);
+            e.contar_entrada(&a);
             e.agir(if a.chave.contains(r":\") {
                 Acao::AbrirCom(a.chave, format!("\"{}\"", r.caminho))
             } else {

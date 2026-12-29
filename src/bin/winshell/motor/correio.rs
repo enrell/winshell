@@ -1,5 +1,5 @@
 //! O caminho das linhas de execução de trabalho até a tela: um canal com as novidades e um toque para acordá-la.
-use super::{aparelhos::*, avisos::*, indice::Achado, midia::Musica, recentes::Recente, som::*, Entrada};
+use super::{aparelhos::*, avisos::*, midia::Musica, recentes::Recente, som::*, Entrada};
 use std::sync::{
     atomic::{AtomicIsize, Ordering::Relaxed},
     mpsc::Sender,
@@ -25,10 +25,6 @@ pub enum Novidade {
     DoPrograma {
         chave: String,
         lista: Vec<Recente>,
-    },
-    Arquivos {
-        vez: u64,
-        lista: Vec<Achado>,
     },
     Som(Option<Volume>),
     Canais(Vec<Canal>),

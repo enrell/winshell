@@ -1,4 +1,4 @@
-//! O que o lançador lista: contas, janelas abertas, aplicativos, ajustes, arquivos e energia, e o que dá para fazer com cada um.
+//! O que o lançador lista: contas, janelas abertas, aplicativos, ajustes e energia, e o que dá para fazer com cada um.
 use super::{chapados, icone_app, Tam};
 use crate::{
     acao::Acao,
@@ -6,24 +6,20 @@ use crate::{
     motor::{
         apps,
         contas::{self, Resultado},
-        indice::Achado,
+        tempo,
         janelas::Janela,
         paginas::{self, Pagina},
         sistema::Energia,
         Entrada,
     },
 };
-use std::sync::{atomic::AtomicU64, Arc, LazyLock};
 use winshell::ui::*;
 
-/// Número da busca mais nova: as linhas de trabalho desistem das outras.
-pub static ATUAL: LazyLock<Arc<AtomicU64>> = LazyLock::new(Default::default);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Conta(Resultado),
     App(Entrada),
     Ajuste(Pagina),
-    Arquivo(Achado),
     /// A janela e o nome do programa dela.
     Janela(Janela, Entrada),
     Energia(Energia),
@@ -34,7 +30,6 @@ impl Item {
             Item::Conta(_) => "conta".into(),
             Item::App(a) => a.abrir.clone(),
             Item::Ajuste(p) => p.alvo.into(),
-            Item::Arquivo(a) => a.caminho.clone(),
             Item::Janela(j, _) => format!("janela {}", j.h),
             Item::Energia(x) => format!("energia {}", x.nome()),
         }
@@ -44,12 +39,11 @@ impl Item {
             Item::Conta(r) => &r.mostra,
             Item::App(a) => &a.nome,
             Item::Ajuste(p) => t!(p.nome),
-            Item::Arquivo(a) => &a.nome,
             Item::Janela(j, _) => &j.titulo,
             Item::Energia(x) => x.nome(),
         }
     }
-    /// O que é, em poucas palavras. De um arquivo, a pasta em que está.
+    /// O que é, em poucas palavras.
     pub fn tipo(&self) -> String {
         match self {
             Item::Conta(r) => r.descricao.clone(),
@@ -57,10 +51,6 @@ impl Item {
             Item::Janela(_, a) => tf!("Open · {}"; a.nome),
             Item::Energia(_) => t!("Power").into(),
             Item::Ajuste(p) => if p.nossa { t!("Setting") } else { t!("Windows setting") }.into(),
-            Item::Arquivo(a) => std::path::Path::new(&a.caminho)
-                .parent()
-                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()).or_else(|| Some(p.display().to_string())))
-                .unwrap_or_default(),
         }
     }
 }
@@ -70,7 +60,6 @@ pub enum Pedido {
     Abrir(Entrada, bool),
     Barra(Entrada, bool),
     Menu(Entrada, bool),
-    Arquivo(String),
     Pasta(String),
     Pagina(Pagina),
     Copiar(String),
@@ -79,6 +68,8 @@ pub enum Pedido {
     Fechar(isize),
 }
 
+/// Além disso é ruído: quem não achou escreve mais uma letra.
+const RESULTADOS: usize = 24;
 pub const ENERGIA: [Energia; 5] = [Energia::Bloquear, Energia::Suspender, Energia::Sair, Energia::Reiniciar, Energia::Desligar];
 /// Da usada há menos tempo para a mais antiga: a segunda é a de antes, e Enter volta para ela.
 fn janelas(e: &Estado) -> Vec<Item> {
@@ -89,12 +80,15 @@ fn janelas(e: &Estado) -> Vec<Item> {
 /// Sem nada escrito: os fixados e depois todos os aplicativos, dos mais usados para os menos.
 fn aplicativos(e: &Estado) -> Vec<Item> {
     let f = e.do_menu();
-    let mut resto: Vec<&Entrada> = e.catalogo.iter().filter(|a| f.iter().all(|x| x.chave != a.chave)).collect();
-    // A ordem alfabética do catálogo se mantém entre os que empatam.
-    resto.sort_by_key(|a| std::cmp::Reverse(e.usos.get(&a.abrir).copied().unwrap_or(0)));
+    let resto = e.mais_usados().into_iter().map(|x| x.1).filter(|a| f.iter().all(|x| x.chave != a.chave));
     f.iter().chain(resto).map(|a| Item::App(a.clone())).collect()
 }
-/// Junta tudo por quanto combina com o texto. Entre iguais: aplicativos, ajustes e arquivos.
+/// Quanto o hábito soma: as primeiras vezes contam muito, e nunca passa de `teto`.
+fn habito(vezes: f32, teto: f32) -> f32 {
+    teto * (1.0 - 0.75f32.powf(vezes))
+}
+/// Junta tudo do mais provável para o menos: quanto o nome combina, quanto você usa e o que já escolheu com esse texto. Um ajuste só passa na
+/// frente de um programa quando o nome dele combina bem mais, ou quando é o que você costuma abrir.
 pub fn juntar(e: &Estado) -> Vec<Item> {
     let t = e.iniciar.campo.texto().trim();
     let q = apps::simples(t);
@@ -116,22 +110,40 @@ pub fn juntar(e: &Estado) -> Vec<Item> {
         Modo::Tudo if t.is_empty() => return aplicativos(e),
         Modo::Tudo => {}
     }
-    let mut v: Vec<(u32, Item)> = vec![];
+    let hoje = tempo::agora().data.dias();
+    let escolha = |i: &Item| habito(e.habito.escolha(&q, &i.chave(), hoje) * 1.5, 60.0);
+    let mut v: Vec<(f32, Item)> = vec![];
     if let Some(r) = contas::calcular(t) {
-        v.push((1000, Item::Conta(r)));
+        v.push((1000.0, Item::Conta(r)));
     }
-    v.extend(apps::buscar(&e.catalogo, t, &e.usos).into_iter().take(12).map(|(p, a)| (p * 3 + 2, Item::App(a.clone()))));
+    for a in &e.catalogo {
+        let n = apps::combina(&a.nome, &q);
+        if n > 0 {
+            let i = Item::App(a.clone());
+            // Achado só no meio de uma palavra, o uso pesa menos: "t" é Terminal antes de Settings.
+            let p = n as f32 + habito(e.habito.uso(&a.abrir, hoje), if n > 40 { 45.0 } else { 25.0 }) + escolha(&i);
+            v.push((if apps::acessorio(a) { p * 0.4 } else { p }, i));
+        }
+    }
     let mut p: Vec<_> = paginas::TODAS.iter().map(|p| (paginas::pontos(p, &q), p)).filter(|x| x.0 > 0).collect();
-    p.sort_by(|a, b| b.0.cmp(&a.0));
-    v.extend(p.into_iter().take(6).map(|(n, p)| (n * 3 + 1, Item::Ajuste(*p))));
-    // Um arquivo com o nome igual não passa na frente do programa.
-    v.extend(e.iniciar.arquivos.iter().map(|a| (apps::pontos(&a.nome, &q).max(10) * 3, Item::Arquivo(a.clone()))));
+    p.sort_by_key(|x| std::cmp::Reverse(x.0));
+    v.extend(p.into_iter().take(6).map(|(n, p)| {
+        let i = Item::Ajuste(*p);
+        (n as f32 - if p.nossa { 15.0 } else { 30.0 } + escolha(&i), i)
+    }));
     // Uma letra só combina com quase todo título e quase toda ordem.
     if q.chars().count() >= 3 {
-        v.extend(janelas(e).into_iter().map(|i| (combina(&i) * 3, i)).filter(|x| x.0 > 0).take(5));
-        v.extend(ENERGIA.map(Item::Energia).into_iter().map(|i| (combina(&i) * 3 + 1, i)).filter(|x| x.0 > 1));
+        let j = janelas(e).into_iter().filter_map(|i| {
+            let Item::Janela(j, a) = &i else { return None };
+            let (t, n) = (apps::pontos(&j.titulo, &q) as f32 - 35.0, apps::combina(&a.nome, &q) as f32 - 15.0);
+            Some((t.max(n), i))
+        });
+        v.extend(j.filter(|x| x.0 > 0.0).take(5));
+        v.extend(ENERGIA.map(Item::Energia).into_iter().map(|i| (combina(&i) as f32 - 5.0, i)).filter(|x| x.0 > 0.0));
     }
-    v.sort_by(|a, b| b.0.cmp(&a.0));
+    // Na mesma pontuação fica a ordem de cima: programas, ajustes, janelas e energia.
+    v.sort_by(|a, b| b.0.total_cmp(&a.0));
+    v.truncate(RESULTADOS);
     v.into_iter().map(|x| x.1).collect()
 }
 /// Nome, atalho e pedido de cada ação. A primeira é a do Enter; a segunda, quando tem atalho, a do Ctrl+Enter.
@@ -141,11 +153,6 @@ pub fn acoes(e: &Estado, i: &Item) -> Vec<(String, &'static str, Pedido)> {
         Item::Ajuste(p) => vec![(t!("Open").into(), "Enter", Pedido::Pagina(*p))],
         Item::Janela(j, _) => vec![(t!("Bring to front").into(), "Enter", Pedido::Trazer(j.h)), (t!("Close").into(), "Shift+Delete", Pedido::Fechar(j.h))],
         Item::Energia(x) => vec![(x.nome().into(), "Enter", Pedido::Energia(*x))],
-        Item::Arquivo(a) => vec![
-            (t!("Open").into(), "Enter", Pedido::Arquivo(a.caminho.clone())),
-            (t!("Show in folder").into(), "Ctrl+Enter", Pedido::Pasta(a.caminho.clone())),
-            (t!("Copy path").into(), "Ctrl+C", Pedido::Copiar(a.caminho.clone())),
-        ],
         Item::App(a) => {
             let mut v = vec![(t!("Open").to_string(), "Enter", Pedido::Abrir(a.clone(), false))];
             if pode_admin(a) {
@@ -167,6 +174,17 @@ pub fn pode_admin(a: &Entrada) -> bool {
 }
 /// Faz o pedido. O que abre algo fecha o menu; fixar deixa aberto.
 pub fn pedir(e: &mut Estado, p: Pedido) {
+    // O texto que levou até aqui: da próxima vez, este vem primeiro.
+    let q = apps::simples(e.iniciar.campo.texto().trim());
+    let item = match &p {
+        Pedido::Abrir(a, _) => Some(a.abrir.clone()),
+        Pedido::Pagina(p) => Some(p.alvo.to_string()),
+        _ => None,
+    };
+    if let Some(i) = item.filter(|_| !q.is_empty() && e.iniciar.modo == Modo::Tudo) {
+        e.habito.escolheu(&q, &i, tempo::agora().data.dias());
+        e.guardar_habito();
+    }
     let fecha = !matches!(p, Pedido::Barra(..) | Pedido::Menu(..) | Pedido::Copiar(_) | Pedido::Energia(_) | Pedido::Fechar(_));
     match p {
         Pedido::Abrir(a, admin) => e.abrir_app(&a, admin),
@@ -177,7 +195,6 @@ pub fn pedir(e: &mut Estado, p: Pedido) {
         }
         Pedido::Trazer(h) => e.agir(Acao::Trazer(h)),
         Pedido::Fechar(h) => e.agir(Acao::Fechar(vec![h])),
-        Pedido::Arquivo(c) => e.agir(Acao::Abrir { alvo: c, admin: false }),
         Pedido::Pasta(c) => e.agir(Acao::Pasta(c)),
         Pedido::Pagina(p) => e.agir(Acao::Pagina(p)),
         Pedido::Copiar(t) => {
@@ -201,10 +218,9 @@ pub fn pedir(e: &mut Estado, p: Pedido) {
 /// Ícone de um item.
 pub fn icone(q: &mut Quadro, e: &mut Estado, i: &Item, r: Ret) {
     match i {
-        Item::App(a) | Item::Janela(_, a) => icone_app(q, e, a, r, Tam::Barra),
+        Item::App(a) | Item::Janela(_, a) => icone_app(q, e, a, r, Tam::Grade),
         Item::Conta(_) => chapados::desenhar(q.d, &q.t, &chapados::CONTA, r),
         Item::Ajuste(p) => chapados::desenhar(q.d, &q.t, if p.nossa { &chapados::AJUSTE } else { &chapados::AJUSTES }, r),
-        Item::Arquivo(a) => chapados::desenhar(q.d, &q.t, &chapados::do_arquivo(&a.caminho, a.pasta), r),
         Item::Energia(x) => {
             let (d, c) = match x {
                 Energia::Bloquear => (ic::CADEADO, AMARELO),
@@ -236,8 +252,50 @@ mod testes {
         assert!(v.contains(&"Tela".to_string()));
         assert_eq!(nomes("12*3,5")[0], "42");
         assert_eq!(nomes("calc")[0], "Calculator");
-        assert_eq!(nomes("mount")[0], "Mountains at dawn.jpg");
+        // Arquivos se procuram no explorador.
+        assert!(nomes("mount").is_empty());
         assert!(nomes("qqqq").is_empty());
+    }
+    fn com_mouse() -> Estado {
+        let mut e = Estado::novo(false, true);
+        crate::amostra::por(&mut e);
+        for n in ["Lan Mouse", "Uninstall Mouse Tool"] {
+            e.catalogo.push(Entrada { chave: n.to_lowercase(), nome: n.into(), abrir: n.into() });
+        }
+        e
+    }
+    fn com(e: &mut Estado, t: &str) -> Vec<String> {
+        e.iniciar.campo.por(t);
+        e.rebuscar();
+        e.iniciar.itens.iter().map(|i| i.nome().to_string()).collect()
+    }
+    /// O programa que você abre vem antes da página do Windows que tem o nome igual ao que foi digitado.
+    #[test]
+    fn o_que_voce_usa_vem_primeiro() {
+        let mut e = com_mouse();
+        assert_eq!(com(&mut e, "mouse")[0], "Mouse");
+        e.contar_uso("Lan Mouse");
+        assert_eq!(com(&mut e, "mouse"), ["Lan Mouse", "Mouse", "Uninstall Mouse Tool"]);
+        assert_eq!(com(&mut e, "lanmouse")[0], "Lan Mouse");
+        // E nem muito uso esconde o que você digitou por inteiro.
+        assert_eq!(com(&mut e, "som")[0], "Som");
+    }
+    /// Escolher a página ensina: com o mesmo texto ela passa a vir primeiro, e volta a perder se você mudar de ideia.
+    #[test]
+    fn aprende_com_a_escolha() {
+        let mut e = com_mouse();
+        e.contar_uso("Lan Mouse");
+        com(&mut e, "mouse");
+        let p = *paginas::TODAS.iter().find(|p| p.alvo == "ms-settings:mousetouchpad").unwrap();
+        pedir(&mut e, Pedido::Pagina(p));
+        assert_eq!(com(&mut e, "mouse")[0], "Mouse");
+        assert_eq!(com(&mut e, "lan")[0], "Lan Mouse");
+        let a = e.catalogo.iter().find(|a| a.nome == "Lan Mouse").unwrap().clone();
+        for _ in 0..2 {
+            com(&mut e, "mouse");
+            pedir(&mut e, Pedido::Abrir(a.clone(), false));
+        }
+        assert_eq!(com(&mut e, "mouse")[0], "Lan Mouse");
     }
     #[test]
     fn modos_do_lancador() {

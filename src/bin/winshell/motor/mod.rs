@@ -10,7 +10,7 @@ pub mod bandeja;
 pub mod contas;
 pub mod correio;
 pub mod encaixe;
-pub mod indice;
+pub mod habito;
 pub mod janelas;
 pub mod ladrilho;
 pub mod midia;

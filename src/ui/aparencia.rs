@@ -5,7 +5,7 @@ use crate::tela::Preferencias;
 /// O que você escolhe em Ajustes › Aparência. Fica em `HKCU\Software\winshell\Aparencia`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aparencia { pub vidro: bool, pub destaque: Cor, /// Arredondamento, de 0 (reto) a 24.
-    pub cantos: f32, pub movimento: bool, /// Qual dos `temas::TEMAS`. O destaque é guardado pela cor original e segue o tema.
+    pub cantos: f32, pub movimento: bool, /// Qual dos `temas::TEMAS`, ou `temas::PAREDE`. O destaque é guardado pela cor original e segue o tema.
     pub tema: usize, /// A barra some e volta quando o mouse encosta na borda.
     pub barra_esconde: bool }
 
@@ -18,9 +18,9 @@ impl Aparencia {
         let a = Aparencia::guardada(); temas::usar(a.tema); a
     }
     fn guardada() -> Aparencia {
-        let p = Aparencia::default(); let Some(k) = Preferencias::abrir("Aparencia") else { return p };
+        let p = Aparencia::default(); let Some(k) = Preferencias::abrir("Aparencia") else { return p }; super::parede::ler(&k);
         let sim = |n: &str, d: bool| k.numero(n).map_or(d, |v| v != 0);
-        Aparencia { vidro: sim("Vidro", p.vidro), destaque: k.numero("Destaque").map_or(p.destaque, Cor::hex), cantos: k.numero("Cantos").map_or(p.cantos, |v| (v as f32).min(24.0)), movimento: sim("Movimento", p.movimento), tema: k.numero("Tema").map_or(0, |v| v as usize).min(temas::TEMAS.len() - 1), barra_esconde: sim("BarraEsconde", p.barra_esconde) }
+        Aparencia { vidro: sim("Vidro", p.vidro), destaque: k.numero("Destaque").map_or(p.destaque, Cor::hex), cantos: k.numero("Cantos").map_or(p.cantos, |v| (v as f32).min(24.0)), movimento: sim("Movimento", p.movimento), tema: temas::valido(k.numero("Tema").map_or(0, |v| v as usize)), barra_esconde: sim("BarraEsconde", p.barra_esconde) }
     }
     /// Grava e avisa todos os programas do winshell que estão abertos.
     pub fn gravar(&self) {

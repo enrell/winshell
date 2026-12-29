@@ -400,8 +400,8 @@ Avisos dos aplicativos
 App theme
 Tema dos aplicativos
 
-App, file, setting or math
-Aplicativo, arquivo, ajuste ou conta
+App, setting or math
+Aplicativo, ajuste ou conta
 
 Appearance
 Aparência
@@ -6144,6 +6144,9 @@ Soltar as janelas, ou voltar
 
 Loose windows, a Dock at the bottom and a menu bar at the top
 Janelas soltas, um Dock embaixo e uma barra de menus em cima
+
+Follows the colors of your wallpaper, and changes with it
+Segue as cores do seu papel de parede, e muda com ele
 
 Loose windows. Win and the arrows snap them to a side
 Janelas soltas. Win e as setas encaixam cada uma em um lado

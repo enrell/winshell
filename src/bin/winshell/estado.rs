@@ -9,7 +9,7 @@ use crate::{
         avisos::{Acesso, Aviso},
         bandeja::Bandeja,
         correio::{Correio, Novidade},
-        indice::Achado,
+        habito::Habito,
         janelas::Janela,
         midia::Musica,
         oficina::Linha,
@@ -99,10 +99,6 @@ pub struct Iniciar {
     pub modo: Modo,
     pub escolhido: usize,
     pub itens: Vec<Item>,
-    pub arquivos: Vec<Achado>,
-    /// Número da busca atual: respostas de buscas velhas são jogadas fora.
-    pub vez: u64,
-    pub procurando: bool,
     pub menu: Option<Menu<Pedido>>,
     pub confirmar: Option<Energia>,
     /// Quando algo foi copiado, para avisar por um instante.
@@ -156,8 +152,6 @@ pub struct Oficinas {
     /// Só com o painel rápido aberto: brilho, rádios e música.
     pub aparelhos: Option<Linha>,
     pub brilho: Option<Linha>,
-    /// Só com a busca aberta.
-    pub busca: Option<Linha>,
 }
 
 pub struct Estado {
@@ -215,7 +209,7 @@ pub struct Estado {
     pub fixos_guardados: bool,
     pub fixos_menu: Option<Vec<Entrada>>,
     do_windows: Vec<Entrada>,
-    pub usos: HashMap<String, u32>,
+    pub habito: Habito,
     pub janelas: Vec<Janela>,
     pub frente: isize,
     pub piscando: Vec<(isize, f64)>,
@@ -327,7 +321,6 @@ impl Estado {
                 rede: Linha::nova("rede", false),
                 aparelhos: None,
                 brilho: None,
-                busca: None,
             },
             catalogo: vec![],
             catalogo_em: None,
@@ -335,7 +328,7 @@ impl Estado {
             fixos_guardados: false,
             fixos_menu: None,
             do_windows: vec![],
-            usos: HashMap::new(),
+            habito: Habito::default(),
             janelas: vec![],
             frente: 0,
             piscando: vec![],
@@ -421,7 +414,12 @@ impl Estado {
             }
         }
         self.opacidade = p.numero("Opacidade").map_or(1.0, |o| o.clamp(30, 100) as f32 / 100.0);
-        self.usos = p.texto("Usos").map(|t| apps::usos_de_texto(&t)).unwrap_or_default();
+        let hoje = tempo::agora().data.dias();
+        self.habito = match p.texto("Habito") {
+            Some(t) => Habito::de_texto(&t),
+            // De antes de a data contar.
+            None => Habito::de_contagem(&p.texto("Usos").unwrap_or_default(), hoje),
+        };
         self.fixos_menu = p.texto("FixadosMenu").map(|t| apps::de_texto(&t));
         self.a_vista = p.texto("BandejaNaBarra").map(|t| t.lines().filter(|l| !l.is_empty()).map(str::to_string).collect());
         match p.texto("Fixados") {
@@ -598,14 +596,6 @@ impl Estado {
             Novidade::DoPrograma { chave, lista } => {
                 self.do_programa.insert(chave, lista);
             }
-            Novidade::Arquivos { vez, lista } => {
-                if vez != self.iniciar.vez {
-                    return false;
-                }
-                self.iniciar.procurando = false;
-                self.iniciar.arquivos = lista;
-                self.juntar_busca();
-            }
             Novidade::Som(v) => {
                 if self.som == v {
                     return false;
@@ -660,7 +650,7 @@ impl Estado {
             return l.iter().take(12).cloned().collect();
         }
         let mut v: Vec<Entrada> = vec![];
-        let mais = apps::buscar(&self.catalogo, "", &self.usos).into_iter().map(|x| x.1).filter(|e| self.usos.contains_key(&e.abrir)).cloned();
+        let mais = self.mais_usados().into_iter().filter(|x| x.0 > 0.0).map(|x| x.1.clone()).collect::<Vec<_>>();
         let nossos = apps::NOSSOS.iter().filter_map(|(x, _)| self.catalogo.iter().find(|e| e.chave.ends_with(x))).cloned();
         for e in self.fixos.iter().cloned().chain(mais).chain(nossos).chain(self.do_windows.iter().cloned()) {
             if v.len() < 12 && v.iter().all(|x| x.chave != e.chave) {
@@ -688,30 +678,9 @@ impl Estado {
     }
 
     // Busca ------------------------------------------------------------------------------------------------------------------
-    /// O texto mudou: responde na hora com o que já se sabe e pede os arquivos ao índice.
+    /// O texto mudou: o melhor resultado volta a ser o escolhido.
     pub fn rebuscar(&mut self) {
-        let t = self.iniciar.campo.texto().trim().to_string();
-        self.iniciar.vez += 1;
-        self.iniciar.arquivos.clear();
-        self.iniciar.procurando = false;
         self.iniciar.escolhido = 0;
-        #[cfg(debug_assertions)]
-        if self.amostra && t.chars().count() >= 2 {
-            self.iniciar.arquivos = crate::amostra::arquivos(&t);
-        }
-        if t.chars().count() >= 2 && !self.amostra && self.iniciar.modo == Modo::Tudo {
-            self.iniciar.procurando = true;
-            let (c, vez) = (self.correio.clone(), self.iniciar.vez);
-            let atual = busca::ATUAL.clone();
-            atual.store(vez, std::sync::atomic::Ordering::Relaxed);
-            // Quem digita rápido deixa buscas para trás: só a última pergunta ao índice.
-            self.oficinas.busca.get_or_insert_with(|| Linha::nova("busca", false)).fazer(move || {
-                std::thread::sleep(std::time::Duration::from_millis(40));
-                if atual.load(std::sync::atomic::Ordering::Relaxed) == vez {
-                    c.mandar(Novidade::Arquivos { vez, lista: crate::motor::indice::buscar(&t, 20) });
-                }
-            });
-        }
         self.juntar_busca();
     }
     pub fn juntar_busca(&mut self) {
@@ -769,7 +738,7 @@ impl Estado {
         self.mudou = true;
         match &p {
             Painel::Iniciar => {
-                self.iniciar = Iniciar { vez: self.iniciar.vez + 1, ..Default::default() };
+                self.iniciar = Iniciar::default();
                 self.ler_catalogo();
                 self.juntar_busca();
             }
@@ -845,9 +814,7 @@ impl Estado {
         self.mudou = true;
         match p {
             Painel::Iniciar => {
-                self.iniciar = Iniciar { vez: self.iniciar.vez + 1, ..Default::default() };
-                self.oficinas.busca = None;
-                self.icones.retain(|(_, g), _| *g <= 1);
+                self.iniciar = Iniciar::default();
             }
             Painel::Rapido => {
                 self.canais.clear();
@@ -1047,12 +1014,5 @@ mod testes {
         s.aperto(true);
         s.alternar_painel(Painel::Rapido);
         assert!(s.aberto(&Painel::Rapido));
-    }
-    #[test]
-    fn so_a_busca_atual_vale() {
-        let mut s = novo();
-        s.iniciar.vez = 7;
-        assert!(!s.novidade(Novidade::Arquivos { vez: 6, lista: vec![] }));
-        assert!(s.novidade(Novidade::Arquivos { vez: 7, lista: vec![] }));
     }
 }

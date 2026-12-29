@@ -531,6 +531,9 @@ impl App for Ajustes {
                 p.redesenhar();
             }
             WM_SETTINGCHANGE => {
+                if self.modo == Modo::Real {
+                    winshell::ui::parede::acompanhar();
+                }
                 self.pedidos.push(Acao::Visual(visual::Pedido::Reler));
                 p.redesenhar();
             }
@@ -579,6 +582,10 @@ fn main() -> windows::core::Result<()> {
         }
     };
     winshell::ui::adiantar();
+    // O cartão do tema do papel de parede já aparece com as cores dele.
+    if !exemplo && !roteiro {
+        winshell::ui::parede::acompanhar();
+    }
     rodar(
         Opcoes {
             classe: unica::CLASSE,

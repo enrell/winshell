@@ -109,10 +109,18 @@ impl Central {
             self.redesenhar();
         }
         self.em(MINUTO, tempo::ate_o_minuto());
+        // As imagens que se revezam nem sempre avisam.
+        self.seguir_parede();
         if self.manda() {
             self.cuidar_copias();
             self.guardar_lugar();
             self.em(RESERVA, 700);
+        }
+    }
+    /// As cores do papel de parede, quando o tema é esse. Sem mudança na imagem, custa uma pergunta ao disco, em outra linha.
+    pub(super) fn seguir_parede(&self) {
+        if self.manda() && self.com(|e| e.ap.tema == winshell::ui::temas::PAREDE) == Some(true) {
+            winshell::ui::parede::acompanhar();
         }
     }
     /// A barra do Explorer escondida e a nossa bandeja à frente da dele.
@@ -378,6 +386,7 @@ impl Central {
             }
             WM_SETTINGCHANGE if nativa::aviso_do_encaixe(w) => {}
             WM_SETTINGCHANGE => {
+                self.seguir_parede();
                 self.vista_mudou();
                 self.minuto();
                 if self.tela.get().dpi != Tela::principal().dpi {

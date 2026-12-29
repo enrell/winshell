@@ -7,7 +7,7 @@ use crate::{
         apps,
         avisos::{Acesso, Aviso},
         bandeja::Icone,
-        indice::Achado,
+        habito::Habito,
         janelas::Janela,
         midia::Musica,
         recentes::Recente,
@@ -81,7 +81,7 @@ pub fn por(s: &mut Estado) {
     s.fixos = PROGRAMAS[..7].iter().map(|(c, n)| e(c, n)).collect();
     s.fixos_guardados = true;
     s.fixos_menu = Some(PROGRAMAS.iter().map(|(c, n)| e(c, n)).collect());
-    s.usos = [("winshell-ajustes.exe", 9), ("winshell-arquivos.exe", 7), ("nav", 5)].map(|(c, n)| (c.to_string(), n)).into();
+    s.habito = Habito::de_contagem("9\twinshell-ajustes.exe\n7\twinshell-arquivos.exe\n5\tnav", crate::motor::tempo::agora().data.dias());
     s.por_janelas(
         vec![
             j(1, "winshell-arquivos.exe", "Projects"),
@@ -201,26 +201,6 @@ pub fn por(s: &mut Estado) {
         ic(5, CORAL, "Chat"),
     ];
     s.a_vista = Some(Default::default());
-}
-/// Como o índice responderia.
-pub fn arquivos(q: &str) -> Vec<Achado> {
-    [
-        ("Shell architecture.md", false, 8_400),
-        ("Mountains at dawn.jpg", false, 4_210_000),
-        ("Budget 2027.xlsx", false, 91_000),
-        ("Camera manual.pdf", false, 12_600_000),
-        ("Classes", true, 0),
-    ]
-    .iter()
-    .filter(|a| apps::pontos(a.0, &apps::simples(q)) > 0)
-    .map(|(n, p, t)| Achado {
-        nome: n.to_string(),
-        caminho: format!(r"C:\Sample\Documents\{n}"),
-        pasta: *p,
-        mudou: Some(Momento { data: Data { ano: 2026, mes: 12, dia: 24 }, hora: 18, min: 5 }),
-        tamanho: *t,
-    })
-    .collect()
 }
 /// Casos difíceis para as fotos.
 pub fn caso(s: &mut Estado, nome: &str) {

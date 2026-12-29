@@ -8,7 +8,7 @@
 
 - **Flat, high contrast, with motion.** Solid colors, vector shapes, springs. Glass is optional.
 - **Your way of using windows.** Scrolling like niri, tiling like Hyprland, a Dock and menu bar like macOS, or floating like Windows. Switch any time, without closing anything.
-- **16 themes.** Catppuccin, Tokyo Night, Gruvbox, Nord, Dracula, Rosé Pine and more. One click changes every program at once.
+- **Colors from your wallpaper,** or 16 themes. Catppuccin, Tokyo Night, Gruvbox, Nord, Dracula, Rosé Pine and more. One click changes every program at once.
 - **Light.** Native code, one dependency (Microsoft's own [`windows`](https://crates.io/crates/windows) crate), no web view. Idle, the bar uses 0% CPU.
 - **Private.** No telemetry, no account, no automatic updates.
 - **Reversible.** Windows stays underneath. Uninstalling puts back every setting it changed.
@@ -29,7 +29,7 @@ To change your choices or remove it, go to Windows Settings, **Apps**, **Install
 
 | Keys | What they do |
 |---|---|
-| `Win` | Launcher: apps, windows, files, settings and math |
+| `Win` | Launcher: apps, windows, settings and math, with what you use most first |
 | `Win` `E` | Files |
 | `Win` `I` | Settings |
 | `Win` `V` | What you copied |
@@ -91,7 +91,6 @@ On the author's PC, compared with 0.1.0. The [full table and how to run the suit
 | Files: filter 20,000 items while typing | 4.7 ms | 895 µs |
 | Clipboard: open a history of 5,000 copies | 16.9 ms | 5.2 ms |
 | Settings: search | 2.0 ms | 512 µs |
-| Launcher: find files in the Windows index | 97.1 ms | 77.2 ms |
 | Open Files | 99.7 ms | 74.3 ms |
 | Open Settings | 82.9 ms | 65.7 ms |
 | Open Tasks | 73.3 ms | 57.6 ms |

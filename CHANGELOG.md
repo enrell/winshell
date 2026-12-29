@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0
+
+**New**
+
+- **Wallpaper theme.** The colors of every program come from your wallpaper and change with it. With two colors, the larger one tints the background and the other is the accent; with one, its neighbor is the accent; in black and white, nothing is made up. Text always keeps its contrast. In Settings, **Appearance**
+- The launcher is now a grid: all four arrows move through it, and the best result is already selected
+- The launcher learns. Programs you open often come before a Windows setting with the same name, and what you pick for a text comes first the next time. What you stop using goes down on its own
+
+**Changed**
+
+- The launcher no longer searches files. That's in Files, `Ctrl` `F`
+- Uninstallers, manuals and web links that programs leave in the Start menu go to the end
+
+**Fixed**
+
+- Program icons had jagged edges
+- Programs opened from a shortcut of your own, or pinned from the Windows taskbar, didn't count as used
+
 ## 0.4.0
 
 **New**

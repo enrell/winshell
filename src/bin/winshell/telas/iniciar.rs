@@ -1,5 +1,5 @@
-//! O lançador: uma caixa no meio da tela que faz tudo pelo teclado. Digitar filtra, as setas escolhem, Enter abre, Tab troca o que
-//! se lista: tudo, só as janelas abertas ou energia.
+//! O lançador: uma caixa no meio da tela que faz tudo pelo teclado. Digitar filtra, as quatro setas andam pela grade, Enter abre, Tab
+//! troca o que se lista: tudo, só as janelas abertas ou energia. O melhor resultado já vem escolhido.
 use super::{
     busca::{self, Pedido},
     realce,
@@ -12,18 +12,41 @@ use winshell::ui::*;
 
 const LARGURA: f32 = 640.0;
 const CAMPO: f32 = 60.0;
-const LINHA: f32 = 46.0;
+const LINHA: f32 = 112.0;
 const PE: f32 = 44.0;
-const LINHAS: usize = 9;
-/// Altura com a lista cheia.
+const LINHAS: usize = 4;
+pub const ICONE: f32 = 48.0;
+/// Altura com a grade cheia.
 pub const MAIOR: f32 = CAMPO + LINHAS as f32 * LINHA + 16.0 + PE;
 const MODOS: [(Modo, &str); 3] = [(Modo::Tudo, marca!("All")), (Modo::Janelas, marca!("Windows|open")), (Modo::Energia, marca!("Power"))];
 fn campo() -> Id {
     id("busca")
 }
+/// Quantos por linha. Título de janela é comprido e pede peças largas; a conta fica com a linha toda.
+fn colunas(e: &Estado) -> usize {
+    match e.iniciar.modo {
+        _ if matches!(e.iniciar.itens.first(), Some(busca::Item::Conta(_))) => 1,
+        Modo::Tudo => 6,
+        Modo::Janelas => 3,
+        Modo::Energia => 5,
+    }
+}
+/// Para onde a seta leva, sem sair da grade. Para baixo em uma linha incompleta, vai ao último.
+fn andar(de: usize, n: usize, col: usize, t: Tecla) -> usize {
+    let ultimo = n.saturating_sub(1);
+    match t {
+        Tecla::DIR => (de + 1).min(ultimo),
+        Tecla::ESQ => de.saturating_sub(1),
+        Tecla::BAIXO if de / col < ultimo / col => (de + col).min(ultimo),
+        Tecla::CIMA if de >= col => de - col,
+        Tecla::PGDN => (de + col * (LINHAS - 1)).min(ultimo),
+        Tecla::PGUP => de.checked_sub(col * (LINHAS - 1)).unwrap_or(de % col),
+        _ => de,
+    }
+}
 /// O alto segue quantos resultados há; vazio, sobra lugar para o recado.
 pub fn tamanho(e: &Estado) -> (f32, f32) {
-    let n = if e.iniciar.confirmar.is_some() || e.iniciar.menu.is_some() { LINHAS } else { e.iniciar.itens.len().clamp(3, LINHAS) };
+    let n = if e.iniciar.confirmar.is_some() || e.iniciar.menu.is_some() { LINHAS } else { e.iniciar.itens.len().div_ceil(colunas(e)).clamp(1, LINHAS) };
     (LARGURA, CAMPO + n as f32 * LINHA + 16.0 + PE)
 }
 
@@ -112,7 +135,7 @@ fn entrada(q: &mut Quadro, e: &mut Estado, r: Ret, modal: bool) {
         }
     }
     let dica = match e.iniciar.modo {
-        Modo::Tudo => t!("App, file, setting or math"),
+        Modo::Tudo => t!("App, setting or math"),
         Modo::Janelas => t!("Which window?"),
         Modo::Energia => t!("Lock, restart, shut down…"),
     };
@@ -140,52 +163,57 @@ fn lista(q: &mut Quadro, e: &mut Estado, r: Ret, modal: bool) {
         return vazio(q, e, r);
     }
     let k = id("achados");
+    let col = colunas(e);
     let mut esc = e.iniciar.escolhido.min(n - 1);
     if !modal {
         let antes = esc;
-        for (tecla, novo) in [
-            (Tecla::BAIXO, (esc + 1) % n),
-            (Tecla::CIMA, (esc + n - 1) % n),
-            (Tecla::PGDN, (esc + LINHAS - 1).min(n - 1)),
-            (Tecla::PGUP, esc.saturating_sub(LINHAS - 1)),
-        ] {
-            if q.tecla_crua(tecla, Mods::NADA) {
-                esc = novo;
+        for tecla in [Tecla::BAIXO, Tecla::CIMA, Tecla::ESQ, Tecla::DIR, Tecla::PGDN, Tecla::PGUP] {
+            // Com um só por linha, os lados ficam com o texto.
+            if (col > 1 || !matches!(tecla, Tecla::ESQ | Tecla::DIR)) && q.tecla_crua(tecla, Mods::NADA) {
+                esc = andar(esc, n, col, tecla);
             }
         }
         if esc != antes {
-            q.mostrar_na_rolagem(k, esc as f32 * LINHA, LINHA);
+            q.mostrar_na_rolagem(k, (esc / col) as f32 * LINHA, LINHA);
         }
         e.iniciar.escolhido = esc;
     }
+    let linhas = n.div_ceil(col);
     let mut d = r;
-    if n as f32 * LINHA > d.a + 0.5 {
+    if linhas as f32 * LINHA > d.a + 0.5 {
         d.dir(9.0);
     }
-    let y0 = q.rolar(k, d, n as f32 * LINHA);
+    let y0 = q.rolar(k, d, linhas as f32 * LINHA);
+    // Em pixels inteiros o ícone sai como veio, sem borrar.
+    let largo = (d.l / col as f32).floor();
+    let peca = |i: usize| ret(d.x + (i % col) as f32 * largo, (d.y - y0 + (i / col) as f32 * LINHA).round(), largo, LINHA);
     q.recortar(d);
-    let marca = q.mola(id("achado marca"), esc as f32 * LINHA, FIRME);
-    let raio = t.raio(10.0);
-    q.d.caixa(ret(d.x, d.y - y0 + marca, d.l, LINHA), raio, BRANCO);
+    let (mx, my) = (q.mola(id("achado x"), (esc % col) as f32, FIRME), q.mola(id("achado y"), (esc / col) as f32, FIRME));
+    let raio = t.raio(12.0);
+    q.d.caixa(ret(d.x + mx * largo, d.y - y0 + my * LINHA, largo, LINHA).recuar(2.0), raio, BRANCO);
     let mut feito = None;
-    let nota = Estilo::novo(13.0).direita();
-    for i in (y0 / LINHA) as usize..n.min(((y0 + d.a) / LINHA) as usize + 1) {
+    for i in (y0 / LINHA) as usize * col..n.min((((y0 + d.a) / LINHA) as usize + 1) * col) {
         let item = e.iniciar.itens[i].clone();
-        let l = ret(d.x, d.y - y0 + i as f32 * LINHA, d.l, LINHA);
-        let tipo = item.tipo();
-        let s = q.tocar(id(("achado", item.chave())), l, Papel::Item, &format!("{}, {}", item.nome(), tipo));
+        let l = peca(i);
+        let s = q.tocar(id(("achado", item.chave())), l, Papel::Item, &format!("{}, {}", item.nome(), item.tipo()));
         q.estado(s.id, winshell::ui::Estado::Escolhido(i == esc));
         if i != esc {
-            realce(q, &s, raio);
+            realce(q, &Resposta { ret: l.recuar(2.0), ..s }, raio);
         }
-        let perto = (1.0 - ((marca - i as f32 * LINHA).abs() / LINHA)).clamp(0.0, 1.0);
-        let (forte, fraco) = (t.texto.misturar(TINTA, perto), t.fraco.misturar(Cor::hex(0x3a3a46), perto));
-        busca::icone(q, e, &item, ret(l.x + 10.0, l.y + 8.0, 30.0, 30.0));
-        let copiou = i == esc && e.iniciar.copiou.is_some();
-        let tipo = if copiou { t!("Copied") } else { &tipo };
-        let lt = q.d.largura(tipo, &nota).min(l.l * 0.4) + 4.0;
-        q.d.texto(ret(l.direita() - 14.0 - lt, l.y, lt, l.a), tipo, &nota, fraco);
-        q.d.texto(ret(l.x + 54.0, l.y, l.l - 54.0 - lt - 30.0, l.a), item.nome(), &Estilo::novo(15.0).forte(), forte);
+        let longe = (mx - (i % col) as f32).abs().max((my - (i / col) as f32).abs());
+        let forte = t.texto.misturar(TINTA, (1.0 - longe).clamp(0.0, 1.0));
+        busca::icone(q, e, &item, ret((l.meio().0 - ICONE / 2.0).round(), l.y + 12.0, ICONE, ICONE));
+        let texto = ret(l.x + 8.0, l.y + 66.0, l.l - 16.0, 38.0);
+        q.recortar(texto);
+        // Nome de uma palavra comprida não quebra: ganha reticências.
+        let est = Estilo::novo(13.0).forte().centro();
+        let nome = item.nome();
+        if q.d.largura(nome, &est) <= texto.l || !nome.contains(' ') || q.d.altura(nome, &est.linhas(), texto.l) > texto.a {
+            q.d.texto(ret(texto.x, texto.y, texto.l, 20.0), nome, &est, forte);
+        } else {
+            q.d.texto(texto, nome, &est.linhas(), forte);
+        }
+        q.soltar();
         if s.clicou {
             feito = busca::acoes(e, &item).into_iter().next().map(|a| a.2);
         }
@@ -213,7 +241,8 @@ fn lista(q: &mut Quadro, e: &mut Estado, r: Ret, modal: bool) {
         }
     }
     if q.tecla_crua(Tecla::MENU, Mods::NADA) || q.tecla_crua(Tecla(121), shift) {
-        abrir_menu(q, e, &item, (d.x + 54.0, (d.y - y0 + (esc + 1) as f32 * LINHA).clamp(d.y, d.base())));
+        let l = peca(esc);
+        abrir_menu(q, e, &item, (l.x + 12.0, l.base().clamp(d.y, d.base())));
     }
     if e.iniciar.campo.selecao().is_empty() && q.tecla_crua(Tecla::de('C'), Mods::CTRL) {
         feito = atuais.iter().find(|x| matches!(x.2, Pedido::Copiar(_))).map(|x| x.2.clone());
@@ -229,7 +258,6 @@ fn abrir_menu(_: &Quadro, e: &mut Estado, item: &busca::Item, p: (f32, f32)) {
 fn vazio(q: &mut Quadro, e: &Estado, d: Ret) {
     let t = q.t;
     let (a, b) = match e.iniciar.modo {
-        _ if e.iniciar.procurando => (t!("Searching…"), ""),
         Modo::Janelas if e.janelas.is_empty() => (t!("No open windows"), ""),
         _ if e.iniciar.campo.texto().trim().is_empty() => (t!("No apps found"), ""),
         _ => (t!("Nothing with that name"), t!("Try another word, or just the beginning of it.")),
@@ -260,8 +288,14 @@ fn rodape(q: &mut Quadro, e: &mut Estado, r: Ret) {
             trocar(q, e, m);
         }
     }
-    let dica = match e.iniciar.itens.get(e.iniciar.escolhido).map(|i| busca::acoes(e, i)) {
-        Some(l) => l.iter().filter(|a| !a.1.is_empty()).take(2).map(|a| format!("{}  {}", a.1, a.0.to_lowercase())).collect::<Vec<_>>().join("     "),
+    let dica = match e.iniciar.itens.get(e.iniciar.escolhido) {
+        _ if e.iniciar.copiou.is_some() => t!("Copied").into(),
+        Some(i) => {
+            // Só o que não é programa precisa dizer o que é.
+            let tipo = Some(i.tipo()).filter(|_| !matches!(i, busca::Item::App(_) | busca::Item::Energia(_)));
+            let l = busca::acoes(e, i);
+            tipo.into_iter().chain(l.iter().filter(|a| !a.1.is_empty()).take(2).map(|a| format!("{}  {}", a.1, a.0.to_lowercase()))).collect::<Vec<_>>().join("     ")
+        }
         None => String::new(),
     };
     q.d.texto(d.recuar_xy(8.0, 0.0), &dica, &Estilo::novo(12.0).direita(), t.fraco);
@@ -286,5 +320,21 @@ fn confirmar(q: &mut Quadro, e: &mut Estado, x: Energia) {
         }
         Some(_) => e.iniciar.confirmar = None,
         None => {}
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    #[test]
+    fn as_setas_andam_pela_grade() {
+        // 14 itens em linhas de 6: a última tem 2.
+        let a = |de, t| andar(de, 14, 6, t);
+        assert_eq!((a(0, Tecla::DIR), a(5, Tecla::DIR), a(13, Tecla::DIR)), (1, 6, 13));
+        assert_eq!((a(6, Tecla::ESQ), a(0, Tecla::ESQ)), (5, 0));
+        assert_eq!((a(1, Tecla::BAIXO), a(7, Tecla::BAIXO), a(10, Tecla::BAIXO), a(12, Tecla::BAIXO)), (7, 13, 13, 12));
+        assert_eq!((a(13, Tecla::CIMA), a(3, Tecla::CIMA)), (7, 3));
+        assert_eq!((a(0, Tecla::PGDN), a(13, Tecla::PGUP)), (13, 1));
+        assert_eq!(andar(0, 1, 6, Tecla::BAIXO), 0);
     }
 }

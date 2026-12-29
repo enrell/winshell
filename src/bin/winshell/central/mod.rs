@@ -736,6 +736,7 @@ impl Central {
             n if n >= teclado::MEU => {
                 if let Some(m) = winshell::atalhos::Atalhos::ler().meus.get(n - teclado::MEU) {
                     apps::abrir(&m.alvo, None, false);
+                    self.com(|e| e.contar_uso(&m.alvo));
                 }
             }
             n if (teclado::OUTRA + 1..=teclado::OUTRA + 9).contains(&n) => {
@@ -873,6 +874,7 @@ pub fn correr(args: &[String]) -> Result<()> {
         c.vigia.borrow_mut().ligar(h);
         c.ligar_rolagem();
         c.da_frente();
+        c.seguir_parede();
         if tem("--menu") {
             c.tecla(teclado::MENU);
         }

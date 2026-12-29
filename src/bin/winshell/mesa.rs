@@ -9,6 +9,8 @@ use winshell::ui::*;
 
 struct Mesa {
     e: Estado,
+    /// A imagem de `--fundo`, no lugar do desenho.
+    fundo: Option<Imagem>,
 }
 impl App for Mesa {
     fn quadro(&mut self, q: &mut Quadro) {
@@ -16,7 +18,12 @@ impl App for Mesa {
         e.agora = q.agora;
         e.ap = q.t.ap;
         e.receber();
-        fundo(q);
+        match &self.fundo {
+            Some(i) => {
+                q.d.imagem(i, q.area, Ajuste::Cobrir, 0.0, 1.0);
+            }
+            None => fundo(q),
+        }
         e.monitor = (q.area.l, q.area.a);
         let esconde = q.mola(id("barra desce"), !e.visivel as u8 as f32, telas::CRESCE);
         if e.visao.is_some() {
@@ -91,7 +98,8 @@ pub fn correr(roteiro: &str) -> windows::core::Result<()> {
             e.visivel = false;
         }
     }
-    let mut m = Mesa { e };
+    let fundo = args.iter().position(|a| a == "--fundo").and_then(|i| args.get(i + 1)).and_then(|p| imagem::abrir_arquivo(std::path::Path::new(p), Some(1920)).ok()?.para_tela().ok());
+    let mut m = Mesa { e, fundo };
     let f = roteiro::correr(
         Opcoes { classe: "WinshellMesa", titulo: "", l: 1280.0, a: 800.0, tipo: Tipo::Flutuante { foco: true }, ..Default::default() },
         &mut m,

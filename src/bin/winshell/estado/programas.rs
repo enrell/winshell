@@ -109,16 +109,31 @@ impl Estado {
         self.montar();
         self.mudou = true;
     }
-    pub fn contar_uso(&mut self, abrir: &str) {
-        if !self.catalogo.iter().any(|e| e.abrir == abrir) {
-            return;
-        }
-        *self.usos.entry(abrir.into()).or_default() += 1;
-        let t = apps::usos_para_texto(&self.usos);
-        self.guardar("Usos", t);
+    /// Conta a abertura de um programa da lista. `alvo` é o que se abriu ou o executável: um preso na barra pode apontar para o atalho.
+    pub fn contar_uso(&mut self, alvo: &str) {
+        let chave = alvo.to_lowercase();
+        let Some(e) = self.catalogo.iter().find(|e| e.abrir == alvo).or_else(|| self.catalogo.iter().find(|e| e.chave == chave)) else { return };
+        let abrir = e.abrir.clone();
+        self.habito.abriu(&abrir, tempo::agora().data.dias());
+        self.guardar_habito();
+    }
+    pub(crate) fn guardar_habito(&mut self) {
+        let t = self.habito.para_texto(tempo::agora().data.dias());
+        self.guardar("Habito", t);
+    }
+    /// Todos os programas, dos mais abertos para os menos. Entre os que empatam vale a ordem alfabética, com manuais e desinstaladores no fim.
+    pub fn mais_usados(&self) -> Vec<(f32, &Entrada)> {
+        let hoje = tempo::agora().data.dias();
+        let mut v: Vec<_> = self.catalogo.iter().map(|e| (self.habito.uso(&e.abrir, hoje), e)).collect();
+        v.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| apps::acessorio(a.1).cmp(&apps::acessorio(b.1))));
+        v
+    }
+    pub fn contar_entrada(&mut self, e: &Entrada) {
+        let na_lista = self.catalogo.iter().any(|x| x.abrir == e.abrir);
+        self.contar_uso(if na_lista { &e.abrir } else { &e.chave });
     }
     pub fn abrir_app(&mut self, e: &Entrada, admin: bool) {
-        self.contar_uso(&e.abrir);
+        self.contar_entrada(e);
         self.agir(Acao::Abrir { alvo: e.abrir.clone(), admin });
     }
     /// Próxima janela do grupo, a partir da que está na frente.

@@ -1,6 +1,5 @@
 //! Aplicativos instalados (a mesma lista do menu Iniciar), busca, ícones, fixados e abertura.
 use super::Entrada;
-use std::collections::HashMap;
 use windows::{
     core::*,
     Win32::{
@@ -48,14 +47,24 @@ fn entrada(nome: String, id: &str, alvo: &str) -> Entrada {
 
 // Busca ------------------------------------------------------------------------------------------------------------------
 pub use winshell::procura::pontos;
-/// Sem acento e sem maiúsculas. Entre nomes que combinam igual, vence o que você mais abre.
-pub fn buscar<'a>(l: &'a [Entrada], q: &str, usos: &HashMap<String, u32>) -> Vec<(u32, &'a Entrada)> {
-    let q = simples(q.trim());
-    let uso = |e: &Entrada| usos.get(&e.abrir).copied().unwrap_or(0);
-    let mut v: Vec<(u32, u32, &Entrada)> =
-        l.iter().map(|e| (if q.is_empty() { 1 } else { pontos(&e.nome, &q) }, uso(e), e)).filter(|x| x.0 > 0).collect();
-    v.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
-    v.into_iter().map(|x| (x.0, x.2)).collect()
+/// Quanto o nome combina com `q`, já simplificado. Também vale escrever junto o que tem espaço: "lanmouse".
+pub fn combina(nome: &str, q: &str) -> u32 {
+    let n = pontos(nome, q);
+    if n > 0 || q.chars().count() < 4 || q.contains(' ') {
+        return n;
+    }
+    let junto: String = nome.chars().filter(|c| c.is_alphanumeric()).collect();
+    if winshell::procura::comeca(&junto, q) { 55 } else { 0 }
+}
+/// Veio junto com um programa mas não é ele: desinstalador, manual, página da internet. Ninguém abre o lançador atrás disso.
+pub fn acessorio(e: &Entrada) -> bool {
+    let c = &e.chave;
+    let arquivo = c.rsplit('\\').next().unwrap_or(c);
+    let nome = simples(&e.nome);
+    arquivo.starts_with("unins")
+        || ["uninstall", "desinstalar", "documentation for ", "sample "].iter().any(|x| nome.starts_with(x))
+        || ["http://", "https://"].iter().any(|x| c.starts_with(x))
+        || [".chm", ".url", ".pdf", ".html", ".htm", ".txt", ".ini", ".rtf"].iter().any(|x| c.ends_with(x))
 }
 
 // Ícones, nomes e alvos ----------------------------------------------------------------------------------------------------
@@ -208,38 +217,22 @@ pub fn guardar(l: &[Entrada]) {
         let _ = std::fs::remove_file(&novo);
     }
 }
-pub fn usos_para_texto(m: &HashMap<String, u32>) -> String {
-    let mut v: Vec<_> = m.iter().collect();
-    v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-    v.iter().take(100).map(|(k, n)| format!("{n}\t{k}")).collect::<Vec<_>>().join("\n")
-}
-pub fn usos_de_texto(s: &str) -> HashMap<String, u32> {
-    s.lines()
-        .filter_map(|l| {
-            let (n, k) = l.split_once('\t')?;
-            Some((k.into(), n.parse().ok()?))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod testes {
     use super::*;
-    fn e(n: &str) -> Entrada {
-        entrada(n.into(), n, "")
-    }
     #[test]
     fn busca_como_se_digita() {
-        let l = [e("Bloco de Notas"), e("Configurações"), e("Visual Studio Code"), e("Notion")];
-        let b = |q: &str| buscar(&l, q, &HashMap::new()).iter().map(|e| e.1.nome.clone()).collect::<Vec<_>>();
-        assert_eq!(b("configuracoes"), ["Configurações"]);
-        assert_eq!(b("not"), ["Notion", "Bloco de Notas"]);
-        assert_eq!(b("vsc"), ["Visual Studio Code"]);
-        assert_eq!(b("code visual"), ["Visual Studio Code"]);
-        assert!(b("xyz").is_empty());
-        assert_eq!(b("").len(), 4);
-        let usos = HashMap::from([(l[2].abrir.clone(), 3)]);
-        assert_eq!(buscar(&l, "", &usos)[0].1.nome, "Visual Studio Code");
+        assert_eq!((combina("Lan Mouse", "mouse"), combina("Lan Mouse", "lanmouse"), combina("Lan Mouse", "lanm")), (60, 55, 55));
+        assert_eq!((combina("Lan Mouse", "anmo"), combina("Lan Mouse", "xyz")), (0, 0));
+    }
+    #[test]
+    fn separa_o_que_nao_e_programa() {
+        for (n, id, alvo) in [("Uninstall CPU-Z", "x", r"C:\c\unins000.exe"), ("7-Zip Help", r"{6d}\7-zip\7-zip.chm", ""), ("Node.js website", "https://nodejs.org/", "")] {
+            assert!(acessorio(&entrada(n.into(), id, alvo)), "{n}");
+        }
+        for (n, id, alvo) in [("Steam", "x", r"C:\s\steam.exe"), ("Jogo", "steam://rungameid/1", ""), ("Services", r"{1a}\services.msc", ""), ("Universe", "u!App", "")] {
+            assert!(!acessorio(&entrada(n.into(), id, alvo)), "{n}");
+        }
     }
     #[test]
     fn guarda_e_le() {
@@ -249,8 +242,6 @@ mod testes {
         assert_eq!(v[1], l[1]);
         assert_eq!(v[1].chave, r"c:\f\f.exe");
         assert!(de_texto("lixo\n\n\t\t").is_empty());
-        let u = HashMap::from([("a".to_string(), 2)]);
-        assert_eq!(usos_de_texto(&usos_para_texto(&u)), u);
     }
     #[test]
     fn lista_deste_pc() {
@@ -278,9 +269,8 @@ mod medidas {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
         let l: Vec<Entrada> = nomes(600).into_iter().map(|n| entrada(n.replace('.', " "), &n, "")).collect();
-        let usos = HashMap::new();
         cronometrar("Launcher: filter 600 apps, five letters typed", || {
-            ["p", "pr", "pro", "proj", "proje"].iter().map(|q| buscar(&l, q, &usos).len()).sum::<usize>()
+            ["p", "pr", "pro", "proj", "proje"].iter().map(|q| l.iter().filter(|e| combina(&e.nome, q) > 0).count()).sum::<usize>()
         });
         cronometrar("Launcher: read the installed apps", instalados);
         let t = para_texto(&l);
