@@ -216,6 +216,7 @@ pub fn caso(s: &mut Estado, nome: &str) {
             s.brilho = None;
             s.canais.clear();
         }
+        "nova" => s.nova = Some(winshell::atualizacao::Versao(9, 0, 0)),
         "sem-rede" => {
             s.rede = Rede::default();
             if let Some(v) = &mut s.som {

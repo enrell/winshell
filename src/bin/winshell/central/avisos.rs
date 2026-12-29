@@ -1,6 +1,7 @@
 //! O que fazer com cada aviso do Windows: janelas que mudam, ícones da bandeja, minuto, bateria, aparência, monitor e Explorer.
 use super::*;
 use crate::motor::{ajudante, mover, ponteiro};
+use winshell::atualizacao;
 
 impl Central {
     pub(super) fn reler(&self) {
@@ -115,6 +116,26 @@ impl Central {
             self.cuidar_copias();
             self.guardar_lugar();
             self.em(RESERVA, 700);
+            self.procurar_versao();
+        }
+    }
+    /// No máximo uma vez por dia, em outra linha. Sem resposta, tenta de novo dali a um tempo: o PC pode ter acabado de ligar.
+    fn procurar_versao(&self) {
+        const DE_NOVO: u64 = 15 * 60;
+        if self.perguntou.get().is_some_and(|t| t.elapsed().as_secs() < DE_NOVO) || !atualizacao::na_hora() {
+            return;
+        }
+        self.perguntou.set(Some(Instant::now()));
+        // Quem acha avisa todas as nossas janelas, e esta relê.
+        let _ = std::thread::Builder::new().name("versao".into()).spawn(atualizacao::procurar);
+    }
+    pub(super) fn por_novidade(&self) {
+        if self.modo == Modo::Ensaio {
+            return;
+        }
+        let nova = atualizacao::oferecida();
+        if self.com(|e| std::mem::replace(&mut e.nova, nova) != nova) == Some(true) {
+            self.redesenhar();
         }
     }
     /// As cores do papel de parede, quando o tema é esse. Sem mudança na imagem, custa uma pergunta ao disco, em outra linha.
@@ -379,6 +400,7 @@ impl Central {
                 self.com(|e| e.montar_barra());
                 self.lugar();
             }
+            _ if m == atualizacao::aviso() => self.por_novidade(),
             _ if m == winshell::atalhos::aviso() => teclado::reler(),
             _ if m == winshell::rolagem::aviso() => {
                 teclado::reler();

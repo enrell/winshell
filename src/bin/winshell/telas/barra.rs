@@ -15,6 +15,8 @@ const AREA: f32 = 30.0;
 const LADO: f32 = 12.0;
 /// A barrinha de um medidor e o vão até o número.
 const MEDIDOR: f32 = 13.0;
+/// O botão da versão nova.
+const NOVA: &str = "#nova";
 const TITULO: Estilo = Estilo::novo(14.0).forte();
 const NUMERO: Estilo = Estilo::novo(14.0).forte();
 const NOME: Estilo = Estilo::novo(14.5).negrito();
@@ -79,6 +81,7 @@ fn largura(q: &Quadro, e: &Estado, m: &str) -> f32 {
         }
         "uso" => 2.0 * LADO + 2.0 * MEDIDOR + 12.0 + q.d.largura(&format!("{}%", e.uso.0), &NUMERO) + q.d.largura(&format!("{}%", e.uso.1), &NUMERO),
         "copias" if e.copias.a_mostra => VAGA,
+        NOVA => 2.0 * LADO + 26.0 + q.d.largura(t!("Update"), &NUMERO),
         "bandeja" => {
             let (v, o) = e.icones_da_bandeja();
             (v.len() + !o.is_empty() as usize) as f32 * ICONE
@@ -128,7 +131,11 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, o: (f32, f32), some: f32) -> Ret
     if fundo.apertou && e.painel.is_some() {
         e.fechar_painel();
     }
-    let lados = e.barra.lados.clone();
+    let mut lados = e.barra.lados.clone();
+    // Não é um módulo seu: aparece antes dos da direita, e só enquanto houver o que atualizar.
+    if e.nova.is_some() {
+        lados[2].insert(0, NOVA.into());
+    }
     let med: Vec<Vec<(String, f32)>> =
         lados.iter().map(|l| l.iter().map(|m| (m.clone(), largura(q, e, m))).filter(|x| x.1 > 0.0).collect()).collect();
     let soma = |l: &[(String, f32)]| l.iter().map(|x| x.1).sum::<f32>();
@@ -216,6 +223,7 @@ fn modulo(q: &mut Quadro, e: &mut Estado, m: &str, b: Ret, ob: &mut Obra) {
         "uso" => uso(q, e, b, ob),
         "bandeja" => bandeja(q, e, b, &mut ob.anc, &mut ob.ids, &mut ob.dica),
         "copias" => copias(q, e, b, ob),
+        NOVA => nova(q, e, b, ob),
         "estado" => estado(q, e, b, &mut ob.anc, &mut ob.ids, &mut ob.dica),
         _ => {
             if let Some(p) = m.strip_prefix(PLUGIN) {
@@ -478,6 +486,27 @@ fn copias(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
     }
     if s.sobre {
         ob.dica = Some(("#copias".into(), Some(if parou { t!("Clipboard history isn't open") } else { t!("What you copied") }.into()), b));
+    }
+}
+
+/// Há uma versão nova. Um clique abre a janela que pergunta; nada é baixado antes.
+fn nova(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
+    let Some(v) = e.nova else { return };
+    let t = q.t;
+    let frase = tf!("winshell {v} is here", v);
+    let s = q.tocar(id("versao nova"), b, Papel::Botao, &frase);
+    ob.ids.push(s.id);
+    marca(q, e, &s, b);
+    fundo_botao(q, &s, b, false);
+    let desce = q.mola(id("versao nova desce"), if s.sobre { 2.0 } else { 0.0 }, SALTO);
+    q.d.icone_em(ic::BAIXAR, ret(b.x + LADO, b.y + desce, 18.0, b.a), 18.0, t.destaque, 2.4, 1.0);
+    q.d.texto(ret(b.x + LADO + 26.0, b.y, b.l - 2.0 * LADO - 24.0, b.a), t!("Update"), &NUMERO, t.texto);
+    ob.anc.por(NOVA, b);
+    if s.clicou {
+        e.agir(Acao::Atualizar);
+    }
+    if s.sobre {
+        ob.dica = Some((NOVA.into(), Some(frase), b));
     }
 }
 

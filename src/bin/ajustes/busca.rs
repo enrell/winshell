@@ -72,6 +72,8 @@ const NOSSOS: &[(Pagina, &str, &str, &str)] = &[
     (Pc, "ligado", marca!("Uptime"), "uptime ha quanto tempo reiniciado how long restarted"),
     (Pc, "energia", marca!("Power and sleep"), "bateria suspender hibernar dormir apagar tela economia tampa plano de energia carga battery sleep hibernate turn off screen saver lid power plan charge"),
     (Pc, "copiar", marca!("Copy PC information"), "especificacoes configuracao suporte resumo specs specifications configuration support summary"),
+    (Pc, "versao-winshell", marca!("winshell version"), "atualizar winshell nova versao instalada procurar update winshell new installed check release"),
+    (Pc, "novidades", marca!("New winshell versions"), "avisar atualizacao winshell aviso versao nova automatico notify update winshell automatic github"),
     (Aplicativos, "tipos", marca!("Default apps"), "abrir com padrao programa que abre arquivo associacao extensao open with default program that opens file association"),
     (Aplicativos, "site", marca!("Default browser"), "browser firefox chrome edge links http internet web"),
     (Aplicativos, "foto", marca!("What opens photos"), "imagem jpg png visualizador image viewer picture"),

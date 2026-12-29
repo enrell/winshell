@@ -10,7 +10,7 @@
 - **As janelas do seu jeito.** Roláveis como no niri, lado a lado como no Hyprland, com Dock e barra de menus como no macOS, ou soltas como no Windows. Troque quando quiser, sem fechar nada.
 - **As cores do seu papel de parede,** ou 16 temas. Catppuccin, Tokyo Night, Gruvbox, Nord, Dracula, Rosé Pine e outros. Um clique muda todos os programas de uma vez.
 - **Leve.** Código nativo, uma dependência (a biblioteca [`windows`](https://crates.io/crates/windows), da própria Microsoft) e nada de navegador embutido. Parada, a barra usa 0% do processador.
-- **Privado.** Sem telemetria, sem conta, sem atualização automática.
+- **Privado.** Sem telemetria, sem conta. Pergunta ao GitHub uma vez por dia se há versão nova, e só instala se você aceitar. Dá para desligar.
 - **Reversível.** O Windows continua por baixo. Ao desinstalar, cada configuração mudada volta ao que era.
 - **No seu idioma.** Segue o Windows. Hoje, português do Brasil e inglês; [outro idioma é um arquivo de texto](docs/translating.md).
 

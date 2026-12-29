@@ -38,6 +38,8 @@ pub enum Acao {
     Energia(Energia),
     Gerenciador,
     Ajustes(&'static str),
+    /// A janela que conta da versão nova e pergunta.
+    Atualizar,
     AreaDeTrabalho,
     Sair,
     /// Esconder a barra sozinha, ou deixá-la fixa.
@@ -88,6 +90,7 @@ impl Acao {
             Acao::Energia(e) => e.nome(),
             Acao::Gerenciador => "gerenciador de tarefas",
             Acao::Ajustes(_) => "ajustes",
+            Acao::Atualizar => "janela de atualização",
             Acao::AreaDeTrabalho => "área de trabalho",
             Acao::Sair => "sair do winshell",
             Acao::Esconder(_) => "esconder sozinha",
@@ -150,6 +153,9 @@ pub fn executar(e: &Rc<RefCell<Estado>>, a: Acao, _: Punho) {
         Acao::Energia(x) => sistema::energia(x),
         Acao::Gerenciador => apps::gerenciador(),
         Acao::Ajustes(p) => apps::ajustes(p),
+        Acao::Atualizar => {
+            winshell::atualizacao::abrir_janela();
+        }
         Acao::AreaDeTrabalho => sistema::area_de_trabalho(),
         Acao::Sair => crate::central::sair(),
         Acao::Esconder(sim) => aparencia(|a| a.barra_esconde = sim),

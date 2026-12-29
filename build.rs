@@ -25,7 +25,7 @@ const PROGRAMAS: [(&str, &str); 13] = [
 const TARDIAS: [(&str, &[&str]); 8] = [
     ("winshell-player", &["mfplat", "mfreadwrite"]),
     ("winshell-captura", &[]),
-    ("winshell", &["version"]),
+    ("winshell", &["version", "winhttp"]),
     ("winshell-copias", &["cabinet", "crypt32", "version"]),
     ("winshell-arquivos", &["mfplay"]),
     ("winshell-imagens", &["shlwapi"]),

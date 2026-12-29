@@ -1,6 +1,6 @@
 # Installing and removing
 
-The installer is a single file. Its window runs without administrator rights; a second, windowless copy does the actual work after you answer the Windows prompt. Everything it installs is inside it and checked before anything is written. It never goes online.
+The installer is a single file. Its window runs without administrator rights; a second, windowless copy does the actual work after you answer the Windows prompt. Everything it installs is inside it and checked before anything is written. Installing never goes online; only `--update` does.
 
 ## Command line
 
@@ -35,4 +35,8 @@ Your settings (`HKCU\Software\winshell`), plugins (`~\.config\winshell`) and cli
 
 ## Updating
 
-Run the new installer. Only files that changed are replaced, and windows already open keep working until you close them. If one file can't be replaced, none are.
+Once a day the bar asks GitHub which version is the latest. If there is a newer one, an **Update** button shows up in the bar. It opens a window (`winshell-setup.exe --update`) where you can update, read what changed or skip that version. Only after you say yes is the installer downloaded, to `%LOCALAPPDATA%\winshell\atualizacao`, and compared with the SHA-256 published next to it; then Windows asks for permission as usual. The request carries nothing about you or the PC; GitHub sees your IP address, as any site does.
+
+To turn it off, or to check right away: Settings, **System**, **winshell**.
+
+You can also run a new installer by hand. Only files that changed are replaced, and windows already open keep working until you close them. If one file can't be replaced, none are.

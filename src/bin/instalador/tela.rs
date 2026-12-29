@@ -18,6 +18,8 @@ pub struct Tela {
     escolhas: Escolhas,
     andamento: Andamento,
     serve: bool,
+    /// Você já disse sim na janela da versão anterior: começa sozinho.
+    ja: bool,
 }
 impl Tela {
     pub fn nova(remover: bool, args: &[String]) -> Tela {
@@ -31,7 +33,9 @@ impl Tela {
             escolhas: if instalado { o.escolhas() } else { Escolhas::default() },
             andamento: Default::default(),
             serve: crate::windows_serve(),
+            ja: false,
         };
+        t.ja = t.serve && t.completo && instalado && !remover && args.iter().any(|a| a == crate::novidade::JA);
         // Para as fotos: `--caso novo`, `fazendo`, `pronto`, `aviso`, `falhou`, `removido` e `antigo`. Não entra na versão final.
         if cfg!(debug_assertions) {
             if let Some(c) = args.iter().position(|a| a == "--caso").and_then(|i| args.get(i + 1)) {
@@ -70,7 +74,7 @@ impl Tela {
     }
 
     /// A seta e o cursor. Parado, o cursor espera; trabalhando, ele é a barra de andamento; pronto, fica verde.
-    fn sinal(&self, q: &mut Quadro, r: Ret, f: &Fase) {
+    fn sinal(q: &mut Quadro, r: Ret, f: &Fase) {
         q.d.ret(r, MARINHO);
         let cheio = r.l - 72.0;
         let (l, cor) = match f {
@@ -88,7 +92,7 @@ impl Tela {
         q.d.linha((x + 8.0, b), (x + 8.0 + (l - 16.0).max(1.0), b), CORAL.misturar(VERDE, v), 24.0);
         q.d.texto(ret(x, r.base() - 58.0, cheio, 22.0), concat!("winshell ", env!("CARGO_PKG_VERSION")), &Estilo::novo(14.0).forte(), BRANCO);
     }
-    fn titulo(&self, q: &Quadro, r: &mut Ret, titulo: &str, texto: &str) {
+    pub fn titulo(q: &Quadro, r: &mut Ret, titulo: &str, texto: &str) {
         let t = q.t;
         let e = Estilo::novo(28.0).negrito().linhas();
         let a = q.d.altura(titulo, &e, r.l);
@@ -113,7 +117,7 @@ impl Tela {
         }
     }
     /// Os botões, da direita para a esquerda. Devolve o que foi clicado.
-    fn botoes(q: &mut Quadro, r: Ret, nomes: &[(&str, Botao)]) -> Option<usize> {
+    pub fn botoes(q: &mut Quadro, r: Ret, nomes: &[(&str, Botao)]) -> Option<usize> {
         let mut d = r.x + r.l;
         let mut c = None;
         for (i, (n, tipo)) in nomes.iter().enumerate() {
@@ -127,16 +131,29 @@ impl Tela {
         c
     }
 
+    /// O sinal, a faixa da janela e o que sobra: o lugar do texto e o dos botões.
+    pub fn moldura(q: &mut Quadro, f: &Fase) -> (Ret, Ret) {
+        let mut area = q.area;
+        Self::sinal(q, area.esq(290.0), f);
+        let topo = area.topo(44.0);
+        q.titulo(ret(0.0, 0.0, q.area.l, 44.0));
+        q.botoes_janela(topo.recuar_xy(6.0, 0.0), q.t.texto);
+        let mut r = area.recuar_xy(36.0, 0.0);
+        let pe = r.baixo(72.0);
+        r.topo(18.0);
+        (r, ret(pe.x, pe.y + 8.0, pe.l, 40.0))
+    }
+
     fn perguntar(&mut self, q: &mut Quadro, mut r: Ret, mut pe: Ret) {
         if !self.serve && self.pedido == Pedido::Instalar {
-            self.titulo(q, &mut r, t!("winshell needs Windows 11"), t!("This PC has an older version of Windows, where winshell was never tested. Nothing was changed."));
+            Self::titulo(q, &mut r, t!("winshell needs Windows 11"), t!("This PC has an older version of Windows, where winshell was never tested. Nothing was changed."));
             if Self::botoes(q, pe, &[(t!("Close"), Botao::Principal)]).is_some() {
                 q.punho.fechar();
             }
             return;
         }
         if self.pedido == Pedido::Remover {
-            self.titulo(q, &mut r, t!("Remove winshell?"), t!("The Windows bar, folders, Task Manager and Notepad go back to how they were. Your settings and what you copied stay in your user folder, in case you come back."));
+            Self::titulo(q, &mut r, t!("Remove winshell?"), t!("The Windows bar, folders, Task Manager and Notepad go back to how they were. Your settings and what you copied stay in your user folder, in case you come back."));
             match Self::botoes(q, pe, &[(t!("Remove"), Botao::Perigo), (t!("Cancel"), Botao::Comum)]) {
                 Some(0) => self.comecar(q),
                 Some(_) => q.punho.fechar(),
@@ -151,7 +168,7 @@ impl Tela {
             Some(v) if v == env!("CARGO_PKG_VERSION") => (t!("winshell is already here"), t!("This version is installed. You can put the files back or change the choices.").into(), t!("Reinstall")),
             Some(v) => (t!("Update winshell"), if v.is_empty() { t!("Your settings stay. Open windows keep working until you close them.").into() } else { tf!("From {v} to {nova}. Your settings stay. Open windows keep working until you close them.", v, nova) }, t!("Update")),
         };
-        self.titulo(q, &mut r, titulo, &texto);
+        Self::titulo(q, &mut r, titulo, &texto);
         let e = &mut self.escolhas;
         Self::escolha(q, &mut r, t!("Start with Windows"), t!("The bar and the launcher open when you sign in"), &mut e.iniciar);
         Self::escolha(q, &mut r, t!("Open folders in winshell"), t!("Folders and drives you double-click open in winshell Files"), &mut e.pastas);
@@ -175,9 +192,9 @@ impl Tela {
     fn pronto(&self, q: &mut Quadro, mut r: Ret, pe: Ret, avisos: &[String]) {
         let t = q.t;
         if self.pedido == Pedido::Remover {
-            self.titulo(q, &mut r, t!("winshell was removed"), t!("Windows is back to how it was. If something was open, its file goes away the next time the PC starts."));
+            Self::titulo(q, &mut r, t!("winshell was removed"), t!("Windows is back to how it was. If something was open, its file goes away the next time the PC starts."));
         } else {
-            self.titulo(q, &mut r, t!("Ready"), t!("Three keys to get started. The rest is in Settings, Shortcuts."));
+            Self::titulo(q, &mut r, t!("Ready"), t!("Three keys to get started. The rest is in Settings, Shortcuts."));
             for (i, (tecla, faz)) in [("Win", t!("Search and open anything")), ("Win + E", t!("Your files")), ("Win + I", t!("Settings, colors and shortcuts"))].into_iter().enumerate() {
                 let v = q.entrada(id(("tecla", i)), i as f32 * 0.07);
                 let l = r.topo(52.0).mover(24.0 * (1.0 - v), 0.0);
@@ -205,22 +222,17 @@ impl App for Tela {
         !matches!(self.fase(), Fase::Fazendo(..))
     }
     fn quadro(&mut self, q: &mut Quadro) {
-        let mut area = q.area;
+        if std::mem::take(&mut self.ja) {
+            self.comecar(q);
+        }
         let f = self.fase();
-        self.sinal(q, area.esq(290.0), &f);
-        let topo = area.topo(44.0);
-        q.titulo(ret(0.0, 0.0, q.area.l, 44.0));
-        q.botoes_janela(topo.recuar_xy(6.0, 0.0), q.t.texto);
-        let mut r = area.recuar_xy(36.0, 0.0);
-        let pe = r.baixo(72.0);
-        let pe = ret(pe.x, pe.y + 8.0, pe.l, 40.0);
-        r.topo(18.0);
+        let (mut r, pe) = Self::moldura(q, &f);
         match &f {
             Fase::Perguntando | Fase::Recusado => self.perguntar(q, r, pe),
-            Fase::Fazendo(_, t) => self.titulo(q, &mut r, if self.pedido == Pedido::Remover { t!("Removing") } else { t!("Almost there") }, t),
+            Fase::Fazendo(_, t) => Self::titulo(q, &mut r, if self.pedido == Pedido::Remover { t!("Removing") } else { t!("Almost there") }, t),
             Fase::Pronto(a) => self.pronto(q, r, pe, a),
             Fase::Falhou(e) => {
-                self.titulo(q, &mut r, t!("It didn't work"), e);
+                Self::titulo(q, &mut r, t!("It didn't work"), e);
                 match Self::botoes(q, pe, &[(t!("Try again"), Botao::Principal), (t!("Close"), Botao::Comum)]) {
                     Some(0) => self.comecar(q),
                     Some(_) => q.punho.fechar(),

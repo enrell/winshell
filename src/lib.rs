@@ -3,6 +3,7 @@
 pub mod idioma;
 pub mod arquivo;
 pub mod atalhos;
+pub mod atualizacao;
 pub mod barra;
 pub mod canal;
 pub mod comando;

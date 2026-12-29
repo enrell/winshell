@@ -295,6 +295,16 @@ impl Ajustes {
             let t = pc::resumo(&e, self.d.telas.as_deref().unwrap_or_default());
             self.pedir(Acao::Copiar(t, t!("Information copied")));
         }
+        l.grupo(q, "winshell", "");
+        let c = q.largura_botao(t!("Check now"));
+        let li = l.linha(q, "versao-winshell", &tf!("Version {}"; winshell::atualizacao::Versao::atual()), t!("Asks GitHub which one is the latest"), c);
+        if l.botao(q, &li, t!("Check now")) {
+            self.pedir(Acao::ProcurarVersao);
+        }
+        let li = l.linha(q, "novidades", t!("Tell me about new versions"), t!("Checks GitHub once a day and shows a button in the bar. Nothing is downloaded until you say yes."), 54.0);
+        if l.chave(q, &li, t!("Tell me about new versions"), self.avisa_versao) {
+            self.pedir(Acao::AvisarVersao(!self.avisa_versao));
+        }
     }
     fn linhas_disco(&mut self, q: &mut Quadro, l: &mut Linhas, e: &Pc) {
         l.grupo(q, t!("Disks"), "");

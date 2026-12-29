@@ -28,6 +28,7 @@ The executables have Portuguese names, as does the code: `arquivos` files, `ajus
 - **Windows draw on the GPU, the bar on the CPU.** The video driver costs 40 to 60 MB per process. That's fine for a window that opens and closes, not for a bar that stays all day. The card can be chosen in Settings and is saved by maker and model, because the number Windows gives it changes at every start. If it's gone, Windows chooses.
 - **The player decodes with Media Foundation.** It comes with Windows, uses the GPU and adds nothing to the download; a bundled mpv would make it many times bigger. The engine draws on its own GPU device and hands over a shared texture, so a slow video never holds up the controls. Subtitles are ours: Media Foundation doesn't read the ones inside `.mkv`.
 - **Screen capture freezes first, asks later.** It copies the screen with GDI, once, and everything after that happens on the copy. Nothing is kept on disk unless you save it.
+- **Updates ask first.** The bar only learns the number of the latest version, from where `releases/latest` redirects (`src/atualizacao.rs`). Asking, downloading and checking belong to the installer, which already had a window and the permission prompt. Offline, nothing happens.
 - **One dependency.** `windows`, from Microsoft. `unsafe` is confined, and each file that uses it says why at the top.
 
 ## Administrator

@@ -131,6 +131,8 @@ pub struct Central {
     devolvidas: RefCell<Vec<rolagem::Devolvida>>,
     /// Quantas vezes seguidas o histórico de cópias precisou ser aberto.
     copias_caiu: Cell<u8>,
+    /// Quando se perguntou ao GitHub pela última versão, com ou sem resposta.
+    perguntou: Cell<Option<Instant>>,
     shell: u32,
     renasceu: u32,
     aparencia: u32,
@@ -239,6 +241,7 @@ impl Central {
             encaixe: RefCell::default(),
             devolvidas: RefCell::default(),
             copias_caiu: Cell::new(0),
+            perguntou: Cell::new(None),
             shell: m(w!("SHELLHOOK")),
             renasceu: m(w!("TaskbarCreated")),
             aparencia: m(w!("winshell.aparencia")),
@@ -898,6 +901,7 @@ fn viver(c: &Rc<Central>) {
     c.lugar();
     c.reler();
     c.e.borrow().correio.entregar_em(c.h);
+    c.por_novidade();
     c.em(MINUTO, tempo::ate_o_minuto());
     c.em(RECOLHER, 3000);
     if c.com(|e| e.bateria.is_some()) == Some(true) {

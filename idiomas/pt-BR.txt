@@ -6645,3 +6645,72 @@ Conferindo se a placa responde antes de trocar
 
 The card you chose stopped responding. Windows chooses until the PC restarts.
 A placa que você escolheu parou de responder. O Windows escolhe até o PC reiniciar.
+
+winshell {v} is here
+Chegou o winshell {v}
+
+Looking for a new version
+Procurando uma versão nova
+
+Asking GitHub which one is the latest.
+Perguntando ao GitHub qual é a última.
+
+You have the latest version
+Você já tem a última versão
+
+winshell {} is the newest one there is.
+O winshell {} é o mais novo que existe.
+
+You have {}. The new one comes from GitHub and is checked before it opens. Windows then asks for your permission to install it.
+Você tem o {}. O novo vem do GitHub e é conferido antes de abrir. Depois o Windows pede sua permissão para instalar.
+
+Your settings stay, and open windows keep working until you close them. The bar goes away for a moment and comes back.
+Seus ajustes continuam, e as janelas abertas seguem funcionando até você fechá-las. A barra some por um instante e volta.
+
+What's new
+O que mudou
+
+Skip this version
+Pular esta versão
+
+Downloading
+Baixando
+
+{}% so far. Closing this window cancels it.
+{}% até agora. Fechar esta janela cancela.
+
+Couldn't reach GitHub. Check your connection and try again.
+Não consegui falar com o GitHub. Confira sua conexão e tente de novo.
+
+Couldn't download it from GitHub. Check your connection and try again.
+Não consegui baixar do GitHub. Confira sua conexão e tente de novo.
+
+The file arrived damaged, so it wasn't opened. Try again.
+O arquivo chegou estragado, então não foi aberto. Tente de novo.
+
+Check now
+Procurar agora
+
+Version {}
+Versão {}
+
+Asks GitHub which one is the latest
+Pergunta ao GitHub qual é a última
+
+Tell me about new versions
+Avisar sobre versões novas
+
+Checks GitHub once a day and shows a button in the bar. Nothing is downloaded until you say yes.
+Olha o GitHub uma vez por dia e mostra um botão na barra. Nada é baixado antes de você aceitar.
+
+The winshell installer isn't next to the other programs. Install winshell again.
+O instalador do winshell não está junto dos outros programas. Instale o winshell de novo.
+
+winshell version
+Versão do winshell
+
+New winshell versions
+Versões novas do winshell
+
+Opening the new installer.
+Abrindo o instalador novo.

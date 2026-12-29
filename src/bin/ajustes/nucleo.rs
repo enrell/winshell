@@ -149,6 +149,9 @@ pub enum Acao {
     Aparencia(winshell::ui::Aparencia),
     /// Qual placa de vídeo desenha. `None`: automática.
     Placa(winshell::ui::gpu::Uso, Option<String>),
+    /// Olhar uma vez por dia se saiu uma versão do winshell.
+    AvisarVersao(bool),
+    ProcurarVersao,
     /// `None`: o do Windows.
     Idioma(Option<winshell::idioma::Idioma>),
     /// Pede confirmação antes de fazer: título, texto, botão e o que fazer.

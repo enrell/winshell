@@ -2,6 +2,10 @@
 
 ## 0.5.1
 
+**New**
+
+- winshell tells you when there is a new version. Once a day it asks GitHub, and an **Update** button shows up in the bar. You choose: update, read what changed or skip that version. If you say yes, it downloads, checks and installs it for you, keeping your settings. Nothing is downloaded before that, and you can turn it off in Settings, **System**
+
 **Fixed**
 
 - Plain letters could act as shortcuts: `A` opened the quick panel, `E` opened Files and `W` closed the window. It happened when winshell missed the release of the `Win` key, for example because another program was holding the keyboard. Now it checks with Windows on every key

@@ -10,7 +10,7 @@
 - **Your way of using windows.** Scrolling like niri, tiling like Hyprland, a Dock and menu bar like macOS, or floating like Windows. Switch any time, without closing anything.
 - **Colors from your wallpaper,** or 16 themes. Catppuccin, Tokyo Night, Gruvbox, Nord, Dracula, Rosé Pine and more. One click changes every program at once.
 - **Light.** Native code, one dependency (Microsoft's own [`windows`](https://crates.io/crates/windows) crate), no web view. Idle, the bar uses 0% CPU.
-- **Private.** No telemetry, no account, no automatic updates.
+- **Private.** No telemetry, no account. It asks GitHub once a day if there is a new version, and only installs it if you say yes. You can turn that off.
 - **Reversible.** Windows stays underneath. Uninstalling puts back every setting it changed.
 - **In your language.** Follows Windows. English and Brazilian Portuguese today; [adding another is one text file](docs/translating.md).
 

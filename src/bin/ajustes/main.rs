@@ -81,6 +81,8 @@ pub struct Ajustes {
     ap_vista: Option<Aparencia>,
     /// As placas de vídeo escolhidas: a de todos os programas e a do player.
     pub placas: [Option<String>; 2],
+    /// Avisar na barra quando sair uma versão do winshell.
+    pub avisa_versao: bool,
     /// Esperando a placa provar que responde.
     pub testando_placa: Option<gpu::Uso>,
     /// Placas que não responderam desde que o PC ligou.
@@ -133,6 +135,7 @@ impl Ajustes {
             d: Dados::default(),
             ap: Aparencia::default(),
             ap_vista: None,
+            avisa_versao: modo != Modo::Real || winshell::atualizacao::avisa(),
             placas: if modo == Modo::Real { [gpu::Uso::Tudo, gpu::Uso::Player].map(gpu::escolhida) } else { [None, None] },
             testando_placa: None,
             mudas: vec![],
@@ -318,6 +321,18 @@ impl Ajustes {
                         gpu::escolher(u, Some(&chave));
                     }
                     canal.mandar(Novidade::Placa(u, bom.then_some(chave)));
+                });
+            }
+            Acao::AvisarVersao(sim) => {
+                self.avisa_versao = sim;
+                if self.modo == Modo::Real && escrita::permitido().is_ok() {
+                    q.depois("aviso de versão nova", move |_| winshell::atualizacao::por_avisa(sim));
+                }
+            }
+            Acao::ProcurarVersao => {
+                let real = self.modo == Modo::Real;
+                q.depois("procurar versão nova", move |_| {
+                    contar(if !real || winshell::atualizacao::abrir_janela() { Ok(()) } else { Err(t!("The winshell installer isn't next to the other programs. Install winshell again.").into()) });
                 });
             }
             Acao::Idioma(i) => {

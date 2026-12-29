@@ -232,6 +232,8 @@ pub struct Estado {
     // Relógio
     pub hora: String,
     pub hoje: Data,
+    /// Há uma versão nova, e você ainda não a pulou.
+    pub nova: Option<winshell::atualizacao::Versao>,
     pub avisos: Vec<Aviso>,
     pub acesso: Acesso,
     /// Mês à vista no calendário, em relação ao atual.
@@ -349,6 +351,7 @@ impl Estado {
             bateria: None,
             hora: String::new(),
             hoje: Data { ano: 2026, mes: 1, dia: 1 },
+            nova: None,
             avisos: vec![],
             acesso: Acesso::Lendo,
             mes: 0,
