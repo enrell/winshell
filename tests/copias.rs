@@ -1,9 +1,10 @@
 //! Truncar, estragar e interromper: o histórico íntegro tem de sobreviver.
 use std::{
     fs,
-    io::Write,
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::mpsc,
     time::Duration,
 };
 use winshell::copias::{
@@ -256,7 +257,8 @@ fn morte_subita_durante_a_gravacao() {
     if let Ok(d) = std::env::var("GC_FILHO") {
         let mut c = Cofre::abrir(Path::new(&d)).unwrap();
         let mut o = std::io::stdout();
-        for i in 0u64.. {
+        // Continua de onde o anterior morreu: uma cópia igual à última não é guardada de novo.
+        for i in c.entradas.len() as u64.. {
             let x = if i % 4 == 3 { imagem(i as u32) } else { Copia::de_texto(&format!("{i} {}", "y".repeat(3000))) };
             let id = c.guardar(&x, "t", 1000 + i).unwrap().unwrap();
             writeln!(o, "\nOK {id}").unwrap();
@@ -270,23 +272,34 @@ fn morte_subita_durante_a_gravacao() {
             .args(["morte_subita_durante_a_gravacao", "--exact", "--nocapture"])
             .env("GC_FILHO", &p.0)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        std::thread::sleep(Duration::from_millis(150 + r * 37));
-        f.kill().unwrap();
-        let s = String::from_utf8_lossy(&f.wait_with_output().unwrap().stdout).into_owned();
-        let mut l: Vec<&str> = s.split_inclusive('\n').collect();
-        if !s.ends_with('\n') {
-            l.pop();
-        }
-        total.extend(l.iter().filter_map(|l| l.trim().strip_prefix("OK ")?.parse::<u64>().ok()));
+        let mut saida = BufReader::new(f.stdout.take().unwrap());
+        let (manda, chega) = mpsc::channel();
+        let leitor = std::thread::spawn(move || {
+            let mut l = String::new();
+            // Uma linha cortada pela morte não confirma nada.
+            while saida.read_line(&mut l).is_ok() && l.ends_with('\n') {
+                if let Some(id) = l.trim().strip_prefix("OK ").and_then(|x| x.parse::<u64>().ok()) {
+                    let _ = manda.send(id);
+                }
+                l.clear();
+            }
+        });
+        // O tempo só conta depois da primeira confirmação: em um disco lento, abrir e gravar demoram mais que qualquer espera fixa.
+        let primeiro = chega.recv_timeout(Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(r * 37));
+        let _ = f.kill();
+        f.wait().unwrap();
+        leitor.join().unwrap();
+        total.insert(primeiro.unwrap_or_else(|e| panic!("nada gravado na rodada {r}: {e}")));
+        total.extend(chega.try_iter());
         let c = Cofre::abrir(&p.0).unwrap();
         for id in &total {
             assert!(c.ler(*id).is_some(), "item confirmado sumiu na rodada {r}")
         }
     }
-    assert!(total.len() > 20, "gravou pouco: {}", total.len());
+    assert!(total.len() >= 12, "gravou pouco: {}", total.len());
     eprintln!("{} itens confirmados, nenhum perdido em 12 mortes", total.len());
 }
 #[test]
