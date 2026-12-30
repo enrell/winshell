@@ -95,7 +95,8 @@ impl Idioma {
     }
 }
 
-fn lista_do_windows() -> Option<String> {
+/// A sua lista de idiomas no Windows, separada por `\0`, na ordem de preferência.
+pub fn lista_do_windows() -> Option<String> {
     let mut b = [0u16; 512];
     let mut n = size_of_val(&b) as u32;
     let lugar = w!(r"Control Panel\International\User Profile");

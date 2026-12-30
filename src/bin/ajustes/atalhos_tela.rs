@@ -282,6 +282,7 @@ impl Ajustes {
                 Fixo::Avisos => t!("The ones under the clock on the bar"),
                 Fixo::Todas => t!("Every window side by side. Click one to go to it"),
                 Fixo::Copias => t!("Search and paste again. Ctrl + Shift + V pastes text only in any program"),
+                Fixo::Ditar => t!("Hold them to speak and release to write. Works with Voice typing on"),
                 Fixo::FecharJanela => t!("The one in use. The program may still ask if you want to save"),
                 _ => t!("The one from winshell"),
             };

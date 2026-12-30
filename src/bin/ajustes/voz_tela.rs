@@ -1,0 +1,309 @@
+//! Página Digitar falando: ligar, baixar o modelo, as teclas, as línguas, o microfone e quem faz as contas. O palco mostra o gesto: as teclas
+//! que você segura e a faixa que aparece enquanto fala.
+use crate::{atalhos_tela::Qual, pecas::*, *};
+use winshell::{
+    atalhos::Fixo,
+    ui::*,
+    voz::{self, nome_da_lingua, nomes, pacotes, Onde, Situacao, Voz, ESPERAS},
+};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pedido {
+    Por(Box<Voz>),
+    /// `None`: o pacote em uso.
+    Baixar(Option<String>),
+    Apagar,
+}
+/// O que a linha de execução do download conta.
+pub enum Passo {
+    Baixando(f32),
+    /// O pacote pedido, ou por que não deu.
+    Fim(Option<String>, Result<(), String>),
+}
+pub struct Mesa {
+    pub cfg: Voz,
+    situacao: Situacao,
+    pronto: bool,
+    falta: usize,
+    ocupa: u64,
+    pub baixando: Option<f32>,
+}
+impl Default for Mesa {
+    fn default() -> Self {
+        let mut m = Mesa { cfg: Voz::ler(), situacao: Situacao::ler(), pronto: false, falta: 0, ocupa: 0, baixando: None };
+        m.conferir();
+        m
+    }
+}
+impl Mesa {
+    /// `VOZ_EXEMPLO`: novo, baixando ou erro; sem ela, tudo pronto.
+    pub fn exemplo() -> Mesa {
+        let caso = std::env::var("VOZ_EXEMPLO").unwrap_or_default();
+        let novo = caso == "novo" || caso == "baixando";
+        let cfg = Voz { ligado: !novo, pacote: Some("en-es-it-pt".into()), ..Default::default() };
+        let falhou = (caso == "erro").then(|| "1".to_string());
+        let placa = falhou.is_none().then(|| "Intel(R) UHD Graphics 770".to_string());
+        Mesa { cfg, situacao: Situacao { placa, driver: None, falhou }, pronto: !novo, falta: 38_016_698, ocupa: 44_155_000, baixando: (caso == "baixando").then_some(0.42) }
+    }
+    fn conferir(&mut self) {
+        let (d, p) = (voz::pasta(), self.cfg.pacote().0);
+        (self.pronto, self.falta, self.ocupa) = (p.pronto(&d), p.falta(&d), voz::ocupa());
+    }
+}
+fn mega(b: usize) -> usize {
+    b.div_ceil(1_000_000)
+}
+
+impl Ajustes {
+    pub fn resumo_voz(&self) -> String {
+        let m = &self.voz;
+        if m.baixando.is_some() {
+            t!("Downloading…").into()
+        } else if m.cfg.ligado && m.pronto {
+            self.atalhos.cfg.fixos[Fixo::Ditar as usize].map_or(t!("No shortcut").into(), |c| c.nome())
+        } else {
+            t!("Off|voice").into()
+        }
+    }
+    /// O disco e o registro são lidos ao entrar na página e ao voltar para a janela, não a cada quadro.
+    pub fn ler_voz(&mut self) {
+        if self.modo == Modo::Real {
+            self.voz = Mesa { baixando: self.voz.baixando, ..Default::default() };
+        }
+    }
+    fn gravar_voz(&mut self, q: &mut Quadro) {
+        let c = self.voz.cfg.clone();
+        if self.modo != Modo::Real || escrita::permitido().is_err() {
+            return;
+        }
+        self.voz.conferir();
+        q.depois("gravar voz", move |_| {
+            c.gravar();
+            voz::recado::avisar();
+        });
+    }
+    pub fn fazer_voz(&mut self, q: &mut Quadro, p: Pedido) {
+        match p {
+            Pedido::Por(c) => {
+                // Pedir a placa é dizer "tenta de novo".
+                if c.onde == Onde::Placa && self.voz.cfg.onde != Onde::Placa && self.voz.situacao.falhou.take().is_some() && self.modo == Modo::Real {
+                    let s = self.voz.situacao.clone();
+                    q.depois("esquecer a falha", move |_| s.gravar());
+                }
+                self.voz.cfg = *c;
+                self.gravar_voz(q);
+            }
+            Pedido::Baixar(nome) => {
+                if self.voz.baixando.is_some() {
+                    return;
+                }
+                self.voz.baixando = Some(0.0);
+                let Some(m) = self.motor.as_ref().filter(|_| self.modo == Modo::Real && escrita::permitido().is_ok()) else { return };
+                let pacote = nome.as_deref().and_then(pacotes::achar).unwrap_or(self.voz.cfg.pacote().0);
+                m.canal.rodar(move |c| {
+                    let ultimo = std::cell::Cell::new(-1);
+                    let r = pacote.baixar(&voz::pasta(), &|q| {
+                        // Um aviso por centésimo basta.
+                        if ultimo.replace((q * 100.0) as i32) != (q * 100.0) as i32 {
+                            c.mandar(Novidade::Voz(Passo::Baixando(q)));
+                        }
+                    });
+                    c.mandar(Novidade::Voz(Passo::Fim(nome, r)));
+                });
+            }
+            Pedido::Apagar => {
+                self.voz.cfg.ligado = false;
+                self.gravar_voz(q);
+                if self.modo == Modo::Real && escrita::permitido().is_ok() {
+                    if let Err(e) = voz::apagar() {
+                        return self.dizer(q.agora, e.to_string(), None);
+                    }
+                    self.voz.conferir();
+                }
+                self.dizer(q.agora, t!("The voice model was removed"), None);
+            }
+        }
+    }
+    pub fn passo_da_voz(&mut self, q: &mut Quadro, p: Passo) {
+        match p {
+            Passo::Baixando(v) => self.voz.baixando = Some(v),
+            Passo::Fim(nome, r) => {
+                self.voz.baixando = None;
+                if let Err(e) = r {
+                    self.voz.conferir();
+                    return self.dizer(q.agora, e, None);
+                }
+                if nome.is_some() {
+                    self.voz.cfg.pacote = nome;
+                    self.voz.cfg.lingua = None;
+                }
+                self.voz.cfg.ligado = true;
+                self.gravar_voz(q);
+                let como = self.atalhos.cfg.fixos[Fixo::Ditar as usize].map(|c| c.nome());
+                self.dizer(q.agora, como.map_or(t!("Voice typing is on. Choose the keys below").into(), |c| tf!("Voice typing is on: hold {c} and speak", c)), None);
+            }
+        }
+    }
+
+    // Palco ----------------------------------------------------------------------------------------------------------
+    pub fn palco_voz(&mut self, q: &mut Quadro, r: Ret) {
+        let z = (r.l / 860.0).min(r.a / 318.0).max(0.5);
+        let (meio, _) = livre(r, 420.0 * z);
+        let viva = q.liga(id("voz viva"), self.voz.cfg.ligado && self.voz.pronto, FIRME).clamp(0.0, 1.0);
+        let partes = self.atalhos.cfg.fixos[Fixo::Ditar as usize].map(|c| c.partes()).unwrap_or_else(|| vec!["?".into()]);
+        let e = Estilo::novo(22.0 * z).forte();
+        let largos: Vec<f32> = partes.iter().map(|p| (q.d.largura(p, &e) + 44.0 * z).max(72.0 * z)).collect();
+        let (vao, alto) = (12.0 * z, 72.0 * z);
+        let total = largos.iter().sum::<f32>() + vao * (partes.len() - 1) as f32;
+        let y = r.meio().1 - alto - 2.0 * z;
+        let area = ret(meio - total / 2.0, y, total, alto);
+        let s = q.tocar(id("teclas da voz"), area, Papel::Botao, t!("Change the keys"));
+        q.dica(&s, t!("Change the keys"));
+        q.marca_foco(&s, q.t.raio(12.0));
+        // Apertadas enquanto o mouse está em cima: é o gesto.
+        let desce = q.liga(id("teclas da voz g"), s.sobre, SALTO);
+        let mut x = area.x;
+        for (p, l) in partes.iter().zip(&largos) {
+            let c = ret(x, y, *l, alto);
+            q.d.caixa(c.mover(0.0, 6.0 * z), 12.0 * z, TINTA.alfa(0.20 + 0.45 * viva));
+            let c = c.mover(0.0, 5.0 * z * desce);
+            q.d.caixa(c, 12.0 * z, TINTA.alfa(0.14).misturar(TINTA, viva));
+            q.d.texto(c, p, &e.centro(), TINTA.misturar(BRANCO, viva));
+            x += l + vao;
+        }
+        if s.clicou {
+            self.pedir(Acao::Atalho(atalhos_tela::Pedido::Gravar(Qual::Fixo(Fixo::Ditar))));
+            self.ir(Pagina::Voz, "atalho-ditar");
+        }
+        // A faixa, como ela aparece no pé da tela.
+        let dito = Estilo::novo(16.0 * z).meio();
+        let t = match self.voz.baixando {
+            Some(v) => tf!("Downloading: {}%"; (v * 100.0) as u32),
+            None => t!("Speak, and the text goes where the cursor is.").into(),
+        };
+        let l = (q.d.largura(&t, &dito) + 84.0 * z).min(r.l - 48.0);
+        let f = ret(meio - l / 2.0, y + alto + 34.0 * z, l, 54.0 * z);
+        q.d.caixa(f, 16.0 * z, TINTA);
+        if let Some(v) = self.voz.baixando {
+            let v = q.mola(id("voz baixada"), v, FIRME).clamp(0.0, 1.0);
+            q.recortar(ret(f.x, f.y, f.l * v, f.a));
+            q.d.caixa(f, 16.0 * z, BRANCO.alfa(0.22));
+            q.soltar();
+        }
+        let c = (f.x + 30.0 * z, f.meio().1);
+        q.d.circulo(c, 17.0 * z, AMARELO);
+        let icone = if self.voz.baixando.is_some() { ic::BAIXAR } else { ic::MICROFONE };
+        q.d.icone(icone, ret(c.0 - 17.0 * z, c.1 - 17.0 * z, 34.0 * z, 34.0 * z), 18.0 * z, TINTA);
+        q.d.texto(ret(f.x + 60.0 * z, f.y, f.l - 72.0 * z, f.a), &t, &dito, BRANCO);
+    }
+
+    // Linhas ---------------------------------------------------------------------------------------------------------
+    pub fn linhas_voz(&mut self, q: &mut Quadro, l: &mut Linhas) {
+        let c = self.voz.cfg.clone();
+        let mudar = |f: &dyn Fn(&mut Voz)| {
+            let mut n = c.clone();
+            f(&mut n);
+            Acao::Voz(Pedido::Por(Box::new(n)))
+        };
+        let (pacote, minha) = c.pacote();
+        let teclas = self.atalhos.cfg.fixos[Fixo::Ditar as usize].map(|c| c.nome());
+
+        // Ligar, ou baixar antes.
+        let nome = t!("Voice typing");
+        if let Some(v) = self.voz.baixando {
+            let li = l.linha(q, "ligar", nome, &tf!("Downloading the voice model: {}%. You can keep using the PC"; (v * 100.0) as u32), 180.0);
+            if let Some(v) = l.vista() {
+                v.foca = 0;
+            }
+            q.progresso(li.ctl.centro(li.ctl.l, 6.0), v);
+        } else if self.voz.pronto {
+            let como = teclas.as_ref().map_or(t!("Choose the keys below to start").into(), |t| tf!("Hold {t}, speak and release: the text goes where the cursor is. What you say never leaves this PC", t));
+            let li = l.linha(q, "ligar", nome, &como, 54.0);
+            if l.chave(q, &li, nome, c.ligado) {
+                self.pedir(mudar(&|v| v.ligado = !v.ligado));
+            }
+        } else {
+            let b = tf!("Download {} MB"; mega(self.voz.falta));
+            let w = q.largura_botao(&b);
+            let li = l.linha(q, "ligar", nome, t!("Needs a voice model, downloaded once from Hugging Face. After that it works offline: what you say never leaves this PC"), w);
+            if l.botao(q, &li, &b) {
+                self.pedir(Acao::Voz(Pedido::Baixar(None)));
+            }
+        }
+        self.linha_atalho(q, l, Qual::Fixo(Fixo::Ditar), t!("Hold them to speak and release to write. Esc throws it away"));
+
+        l.grupo(q, t!("What it understands"), "");
+        let v = if pacote.linguas.len() > 4 { tf!("{} and {} more"; nome_da_lingua(minha), pacote.linguas.len() - 1) } else { nomes(pacote.linguas) };
+        let w = q.largura_seletor(&v);
+        let li = l.linha(q, "modelo", t!("Languages"), if c.pacote.is_none() { t!("Chosen from your Windows language. Another group is another download") } else { t!("You chose this group. Another one is another download") }, w);
+        if l.seletor(q, &li, t!("Languages"), &v) && self.voz.baixando.is_none() {
+            let do_windows = pacotes::do_windows().0;
+            let mut m: Vec<(String, &pacotes::Pacote)> = pacotes::TODOS.iter().map(|p| (nomes(p.linguas), p)).collect();
+            m.sort_by_key(|x| (x.1 != do_windows, x.0.to_lowercase()));
+            let i = |(n, p): (String, &pacotes::Pacote)| {
+                let n = if n.chars().count() > 60 { tf!("{} and {} more"; nome_da_lingua(p.linguas[0]), p.linguas.len() - 1) } else { n };
+                let a = if p == pacote { mudar(&|_| {}) } else { Acao::Voz(Pedido::Baixar(Some(p.nome.into()))) };
+                ItemMenu::novo(&n, a).marcado(p == pacote)
+            };
+            self.menu = Some(Menu::de_botao(m.into_iter().map(i).collect(), li.ctl.centro(li.ctl.l, 40.0)));
+        }
+        if pacote.linguas.len() > 1 {
+            let auto = nomes(&pacote.automaticas(minha));
+            let fixa = c.lingua.as_deref().filter(|x| pacote.linguas.contains(x));
+            let v = fixa.map_or(t!("Automatic").to_string(), nome_da_lingua);
+            let w = q.largura_seletor(&v);
+            let sub = if fixa.is_some() { t!("Only this one. It gets short phrases right more often").to_string() } else { tf!("{auto}: it finds out which one you're speaking", auto) };
+            let li = l.linha(q, "lingua", t!("Language you speak"), &sub, w);
+            if l.seletor(q, &li, t!("Language you speak"), &v) {
+                let mut m = vec![ItemMenu::novo(&tf!("Automatic: {auto}", auto), mudar(&|v| v.lingua = None)).marcado(fixa.is_none())];
+                m.extend(pacote.linguas.iter().map(|x| ItemMenu::novo(&nome_da_lingua(x), mudar(&|v| v.lingua = Some(x.to_string()))).marcado(fixa == Some(*x))));
+                self.menu = Some(Menu::de_botao(m, li.ctl.centro(li.ctl.l, 40.0)));
+            }
+        }
+        let entradas = self.d.som.as_ref().map(|s| s.entradas.clone()).unwrap_or_default();
+        let escolhida = entradas.iter().find(|a| Some(&a.id) == c.microfone.as_ref());
+        let v = escolhida.map_or(t!("Same as Windows").to_string(), |a| a.nome.clone());
+        let w = q.largura_seletor(&v);
+        let li = l.linha(q, "microfone", t!("Microphone"), t!("Open only while you hold the keys"), w);
+        if l.seletor(q, &li, t!("Microphone"), &v) {
+            let mut m = vec![ItemMenu::novo(t!("Same as Windows"), mudar(&|v| v.microfone = None)).marcado(escolhida.is_none())];
+            m.extend(entradas.iter().map(|a| ItemMenu::novo(&a.nome, mudar(&|v| v.microfone = Some(a.id.clone()))).marcado(escolhida.is_some_and(|e| e.id == a.id))));
+            self.menu = Some(Menu::de_botao(m, li.ctl.centro(li.ctl.l, 40.0)));
+        }
+
+        l.grupo(q, t!("How it works"), "");
+        let o = [t!("Automatic"), t!("Graphics"), t!("Processor")];
+        let s = &self.voz.situacao;
+        let falhou = s.falhou.is_some() && c.onde == Onde::Automatico && pacote.na_placa;
+        let sub = if !pacote.na_placa {
+            t!("The model for these languages only runs on the processor").to_string()
+        } else if falhou {
+            t!("The graphics driver stopped responding, so the processor took over. Choose Graphics to try again").into()
+        } else if c.onde == Onde::Processador {
+            t!("A little faster on a strong processor, using more of it").into()
+        } else if let Some(p) = &s.placa {
+            tf!("Using {p}, which leaves the processor free", p)
+        } else {
+            t!("Uses Intel integrated graphics when there is one, which leaves the processor free").into()
+        };
+        let w = q.largura_segmentos(&o);
+        let li = l.por(q, "onde", Ficha { titulo: t!("Where it runs"), sub: &sub, controle: w, erro: falhou, ..Default::default() });
+        if let Some(i) = l.segmentos(q, &li, &o, c.onde as usize) {
+            self.pedir(mudar(&|v| v.onde = [Onde::Automatico, Onde::Placa, Onde::Processador][i]));
+        }
+        let o = ESPERAS.map(|n| if n == 0 { t!("Never").to_string() } else { tf!("{n} min", n) });
+        let o: Vec<&str> = o.iter().map(String::as_str).collect();
+        let w = q.largura_segmentos(&o);
+        let li = l.linha(q, "espera", t!("Free the memory after"), t!("The model takes about 100 MB while loaded. It comes back as you start to speak"), w);
+        if let Some(i) = l.segmentos(q, &li, &o, ESPERAS.iter().position(|n| *n == c.espera).unwrap_or(1)) {
+            self.pedir(mudar(&|v| v.espera = ESPERAS[i]));
+        }
+        if self.voz.ocupa > 0 && self.voz.baixando.is_none() {
+            let w = q.largura_botao(t!("Remove"));
+            let li = l.linha(q, "apagar", t!("Voice model"), &tf!("{} on this PC. You can download it again"; tamanho(self.voz.ocupa as f64)), w);
+            if l.botao(q, &li, t!("Remove")) {
+                self.pedir(Acao::Voz(Pedido::Apagar));
+            }
+        }
+    }
+}

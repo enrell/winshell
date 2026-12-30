@@ -1,6 +1,7 @@
 //! Cria e abre arquivos .zip, inclusive com mais de 4 GB e com acentos nos nomes. Nomes de dentro do .zip são tratados
 //! como suspeitos: nada é gravado fora da pasta de destino, e a marca de "veio da internet" passa para cada arquivo.
-use super::{deflate::*, enderecos::nome_livre, fundo::*, itens::*, listar};
+use winshell::deflate::*;
+use super::{enderecos::nome_livre, fundo::*, itens::*, listar};
 use std::{
     fs::{self, File},
     io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},

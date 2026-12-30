@@ -114,6 +114,7 @@ impl Central {
         self.seguir_parede();
         if self.manda() {
             self.cuidar_copias();
+            self.cuidar_voz();
             self.guardar_lugar();
             self.em(RESERVA, 700);
             self.procurar_versao();
@@ -375,6 +376,7 @@ impl Central {
                     PEDIR => self.pedir_icones(),
                     CONFERIR => self.conferir_icones(),
                     COPIAS => self.cuidar_copias(),
+                    VOZ => self.cuidar_voz(),
                     RESERVA => self.conferir_reserva(),
                     DEVOLVER => self.conferir_devolvidas(),
                     ENCAIXE => self.encaixe_arrastando(),
@@ -402,6 +404,11 @@ impl Central {
             }
             _ if m == atualizacao::aviso() => self.por_novidade(),
             _ if m == winshell::atalhos::aviso() => teclado::reler(),
+            _ if m == voz::recado::aviso() => {
+                teclado::reler();
+                self.voz_caiu.set(0);
+                self.em(VOZ, 300);
+            }
             _ if m == winshell::rolagem::aviso() => {
                 teclado::reler();
                 self.ligar_rolagem();

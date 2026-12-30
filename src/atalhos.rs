@@ -17,6 +17,7 @@ pub struct Combo {
 }
 /// Print Screen: a única tecla sozinha, fora F13 a F24, que não faz falta em programa nenhum.
 pub const IMPRIMIR: u8 = 0x2C;
+pub const ESPACO: u8 = 0x20;
 impl Combo {
     pub const fn win(tecla: u8) -> Combo {
         Combo { win: true, ctrl: false, alt: false, shift: false, tecla }
@@ -72,6 +73,8 @@ impl Combo {
         match (self.ctrl, self.alt, self.shift) {
             (false, false, false) if k == IMPRIMIR || k >= 0x7C && funcao => Ok(()),
             (false, false, _) => Err(t!("Add Win, Ctrl or Alt, or the key would stop working in your programs.")),
+            // Quase só programas de escrever código usam esta, para completar palavras.
+            (true, false, false) if k == ESPACO => Ok(()),
             (true, false, false) | (false, true, false) if !funcao => Err(t!("Many programs use that one. Add another key: Shift, Alt or Win.")),
             _ => Ok(()),
         }
@@ -203,6 +206,8 @@ pub enum Fixo {
     Capturar,
     CapturarTecla,
     CapturarTela,
+    /// Vale enquanto as teclas estão apertadas, e só com a voz ligada nos Ajustes.
+    Ditar,
     // Daqui em diante, as janelas que o winshell arruma.
     Rolaveis,
     Esquerda,
@@ -229,7 +234,7 @@ pub enum Fixo {
 }
 /// Uma lógica só: Win e uma tecla de direção (setas, Page Up e Down, números) vai até lá; com Shift, leva a janela junto; com Ctrl, muda o tamanho. Win e
 /// uma letra faz uma coisa. Onde o Windows já tinha uma letra para o mesmo assunto, ela continua a mesma.
-const FIXOS: [(Fixo, &str, &str, Option<Combo>); 36] = {
+const FIXOS: [(Fixo, &str, &str, Option<Combo>); 37] = {
     use Fixo::*;
     const fn win(k: u8) -> Option<Combo> {
         Some(Combo::win(k))
@@ -255,6 +260,7 @@ const FIXOS: [(Fixo, &str, &str, Option<Combo>); 36] = {
         (Capturar, "Capturar", marca!("Capture part of the screen"), shift(b'S')),
         (CapturarTecla, "CapturarTecla", marca!("Capture part of the screen, second shortcut"), Some(Combo { win: false, ..Combo::win(IMPRIMIR) })),
         (CapturarTela, "CapturarTela", marca!("Capture the whole screen"), win(IMPRIMIR)),
+        (Ditar, "Ditar", marca!("Hold to speak"), Some(Combo { win: false, ctrl: true, ..Combo::win(ESPACO) })),
         (Rolaveis, "Rolaveis", marca!("Let the windows float, or go back"), win(b'O')),
         (Esquerda, "Esquerda", marca!("Window to the left"), win(0x25)),
         (Direita, "Direita", marca!("Window to the right"), win(0x27)),
@@ -281,11 +287,11 @@ const FIXOS: [(Fixo, &str, &str, Option<Combo>); 36] = {
 };
 impl Fixo {
     /// Os primeiros valem sempre; os outros, só quando o winshell arruma as janelas (menos o que as solta).
-    pub const GERAIS: usize = 14;
-    pub const TODOS: [Fixo; 36] = {
-        let mut t = [Fixo::Arquivos; 36];
+    pub const GERAIS: usize = 15;
+    pub const TODOS: [Fixo; 37] = {
+        let mut t = [Fixo::Arquivos; 37];
         let mut i = 0;
-        while i < 36 {
+        while i < 37 {
             t[i] = FIXOS[i].0;
             i += 1;
         }
@@ -323,7 +329,7 @@ pub struct Atalhos {
     pub menu: bool,
     /// Win + 1 a 9.
     pub numeros: bool,
-    pub fixos: [Option<Combo>; 36],
+    pub fixos: [Option<Combo>; 37],
     pub meus: Vec<Meu>,
 }
 impl Default for Atalhos {
@@ -417,10 +423,10 @@ mod testes {
     }
     #[test]
     fn o_que_nao_pode() {
-        for x in [c("", b'A'), c("s", b'A'), c("c", b'C'), c("a", b'F'), c("a", 0x73), c("w", b'L'), c("w", b'1'), c("ws", b'3'), c("ca", 0x2E), c("a", 0x09), c("w", 0x5B), c("cs", 0x1B)] {
+        for x in [c("", b'A'), c("s", b'A'), c("c", b'C'), c("a", b'F'), c("a", 0x73), c("w", b'L'), c("w", b'1'), c("ws", b'3'), c("ca", 0x2E), c("a", 0x09), c("w", 0x5B), c("cs", 0x1B), c("a", 0x20), c("s", 0x20)] {
             assert!(x.serve().is_err(), "{x:?}");
         }
-        for x in [c("w", b'Y'), c("ca", b'T'), c("cs", b'M'), c("a", 0x70), c("", 0x7C), c("wc", b'1'), c("as", 0x25)] {
+        for x in [c("w", b'Y'), c("ca", b'T'), c("cs", b'M'), c("a", 0x70), c("", 0x7C), c("wc", b'1'), c("as", 0x25), c("c", 0x20)] {
             assert!(x.serve().is_ok(), "{x:?}");
         }
     }

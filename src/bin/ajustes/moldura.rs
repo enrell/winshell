@@ -125,6 +125,7 @@ impl Ajustes {
             Pagina::Pc => self.linhas_pc(q, &mut l),
             Pagina::Aplicativos => self.linhas_padroes(q, &mut l),
             Pagina::Atalhos => self.linhas_atalhos(q, &mut l),
+            Pagina::Voz => self.linhas_voz(q, &mut l),
             Pagina::Windows => self.linhas_janelas(q, &mut l),
         }
         q.soltar();
@@ -176,6 +177,7 @@ impl Ajustes {
                 Pagina::Pc => self.palco_pc(q, cena),
                 Pagina::Aplicativos => self.palco_padroes(q, cena),
                 Pagina::Atalhos => self.palco_atalhos(q, cena),
+                Pagina::Voz => self.palco_voz(q, cena),
                 Pagina::Windows => self.palco_janelas(q, cena),
             }
             q.d.fim_transformar();
@@ -398,6 +400,7 @@ impl Ajustes {
             Pagina::Pc => self.resumo_pc(),
             Pagina::Aplicativos => self.resumo_padroes(),
             Pagina::Atalhos => self.resumo_atalhos(),
+            Pagina::Voz => self.resumo_voz(),
             Pagina::Windows => self.resumo_janelas(),
         }
     }

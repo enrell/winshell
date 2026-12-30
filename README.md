@@ -1,6 +1,6 @@
 # winshell
 
-**A colorful desktop shell for Windows 11, written in Rust.** A bar, a launcher, three ways to arrange windows, 16 themes, a file manager, settings, clipboard history, a task manager and more, all sharing one look.
+**A colorful desktop shell for Windows 11, written in Rust.** A bar, a launcher, three ways to arrange windows, 16 themes, a file manager, settings, clipboard history, voice typing, a task manager and more, all sharing one look.
 
 *[Leia em português](README.pt-BR.md)*
 
@@ -9,8 +9,8 @@
 - **Flat, high contrast, with motion.** Solid colors, vector shapes, springs. Glass is optional.
 - **Your way of using windows.** Scrolling like niri, tiling like Hyprland, a Dock and menu bar like macOS, or floating like Windows. Switch any time, without closing anything.
 - **Colors from your wallpaper,** or 16 themes. Catppuccin, Tokyo Night, Gruvbox, Nord, Dracula, Rosé Pine and more. One click changes every program at once.
-- **Light.** Native code, one dependency (Microsoft's own [`windows`](https://crates.io/crates/windows) crate), no web view. Idle, the bar uses 0% CPU.
-- **Private.** No telemetry, no account. It asks GitHub once a day if there is a new version, and only installs it if you say yes. You can turn that off.
+- **Light.** Native code, one outside dependency (Microsoft's own [`windows`](https://crates.io/crates/windows) crate), no web view. Idle, the bar uses 0% CPU.
+- **Private.** No telemetry, no account. It asks GitHub once a day if there is a new version, and only installs it if you say yes. You can turn that off. What you dictate is recognized on your PC.
 - **Reversible.** Windows stays underneath. Uninstalling puts back every setting it changed.
 - **In your language.** Follows Windows. English and Brazilian Portuguese today; [adding another is one text file](docs/translating.md).
 
@@ -33,6 +33,7 @@ To change your choices or remove it, go to Windows Settings, **Apps**, **Install
 | `Win` `E` | Files |
 | `Win` `I` | Settings |
 | `Win` `V` | What you copied |
+| Hold `Ctrl` `Space` | Type with your voice, once turned on in Settings |
 | `Print Screen`, or `Win` `Shift` `S` | Capture part of the screen; with `Win` `Print Screen`, all of it |
 | `Win` `A` / `Win` `N` | Quick settings / notifications |
 | `Win` `Tab` | See every open window at once |
@@ -107,7 +108,7 @@ Picks a view for what's in the folder: details, by date, photos, album or drives
 ![Files](docs/images/files.png)
 
 ### Settings
-Theme, bar, window layout, sound, display, network, startup, system, default apps and shortcuts. What Windows doesn't let other programs change opens the right Windows page.
+Theme, bar, window layout, sound, display, network, startup, system, default apps, shortcuts and voice typing. What Windows doesn't let other programs change opens the right Windows page.
 
 ![Settings](docs/images/settings.png)
 
@@ -120,6 +121,9 @@ Processor, memory, graphics, disk, network and temperatures. Who opened what, se
 Text, links, colors and images, encrypted on disk with a key only your account on this PC can open. What the source program marks as private is never saved, and you decide which programs may read what you copy. [How it works and its limits](docs/clipboard.md).
 
 ![Clipboard](docs/images/clipboard.png)
+
+### Voice typing
+Hold `Ctrl` `Space`, speak, release: the text goes where the cursor is, in any program, offline. It follows your Windows language (37 models, more than 60 languages) and tells yours from English by itself. With Intel integrated graphics the processor stays almost free. Off until you turn it on. [How it works, numbers and limits](docs/voice.md).
 
 ### Player
 Videos and music, with subtitles, audio tracks, speed, a queue made from the folder and a picture of each moment on the timeline. It continues where you stopped, and music takes on the color of its cover.

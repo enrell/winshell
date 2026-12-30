@@ -11,7 +11,6 @@ mod busca;
 mod cabecalhos;
 mod celulas;
 mod compactar;
-mod deflate;
 mod detalhes;
 mod dialogos;
 mod discos;

@@ -41,6 +41,10 @@ name = "winshell-player"
 path = "src/bin/player/main.rs"
 
 [[bin]]
+name = "winshell-voz"
+path = "src/bin/voz/main.rs"
+
+[[bin]]
 name = "winshell-inicio"
 path = "src/bin/inicio.rs"
 test = false
@@ -63,10 +67,12 @@ path = "src/bin/sensores.rs"
 name = "winshell-tarefas"
 path = "src/bin/tarefas/main.rs"
 
-# Única dependência: a API oficial do Windows, mantida pela Microsoft. Cobre também COM (tarefas e WMI).
+# Única dependência de fora: a API oficial do Windows, mantida pela Microsoft. Cobre também COM (tarefas e WMI).
 [dependencies]
 # Já faz parte de `windows`; precisa aparecer aqui para o macro que cria objetos COM.
 windows-core = "0.101"
+# O reconhecimento de voz, só usado pelo `winshell-voz`: o código está aqui dentro e não depende de mais nada.
+tinyasr = { path = "terceiros/tinyasr" }
 
 [dependencies.windows]
 version = "0.101"
@@ -87,6 +93,9 @@ features = [
 debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
+# Sem otimização, um segundo de fala levaria minutos.
+[profile.dev.package.tinyasr]
+opt-level = 3
 
 [profile.release]
 lto = true

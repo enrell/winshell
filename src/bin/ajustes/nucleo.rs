@@ -41,6 +41,8 @@ pub enum Novidade {
     Falhou(String),
     /// A placa foi testada. `None`: não respondeu, e nada mudou.
     Placa(winshell::ui::gpu::Uso, Option<String>),
+    /// O download do modelo de voz andou ou acabou.
+    Voz(voz_tela::Passo),
 }
 
 /// Por onde cada linha de execução manda notícias. Barato de clonar.
@@ -135,6 +137,7 @@ pub enum Acao {
     LerWindows,
     Atalho(atalhos_tela::Pedido),
     Barra(barra_tela::Pedido),
+    Voz(voz_tela::Pedido),
     /// Quem abre um tipo de arquivo dentro do winshell.
     Padrao(&'static str, winshell::padroes::Escolha),
     EscolherPrograma(&'static str),
@@ -171,10 +174,11 @@ pub enum Pagina {
     Pc,
     Aplicativos,
     Atalhos,
+    Voz,
     Windows,
 }
 impl Pagina {
-    pub const TODAS: [Pagina; 11] = [
+    pub const TODAS: [Pagina; 12] = [
         Pagina::Aparencia,
         Pagina::Barra,
         Pagina::Janelas,
@@ -185,14 +189,15 @@ impl Pagina {
         Pagina::Pc,
         Pagina::Aplicativos,
         Pagina::Atalhos,
+        Pagina::Voz,
         Pagina::Windows,
     ];
     pub fn nome(self) -> &'static str {
-        [t!("Appearance"), t!("Bar"), t!("Window layout"), t!("Sound"), t!("Display"), t!("Network"), t!("Startup"), t!("System"), t!("Default apps|short"), t!("Shortcuts"), "Windows"][self as usize]
+        [t!("Appearance"), t!("Bar"), t!("Window layout"), t!("Sound"), t!("Display"), t!("Network"), t!("Startup"), t!("System"), t!("Default apps|short"), t!("Shortcuts"), t!("Voice typing"), "Windows"][self as usize]
     }
     /// Nome aceito na linha de comando e pela barra.
     pub fn chave(self) -> &'static str {
-        ["aparencia", "barra", "janelas", "som", "tela", "rede", "inicializacao", "sistema", "aplicativos", "atalhos", "windows"][self as usize]
+        ["aparencia", "barra", "janelas", "som", "tela", "rede", "inicializacao", "sistema", "aplicativos", "atalhos", "voz", "windows"][self as usize]
     }
     pub fn de(t: &str) -> Option<Pagina> {
         let t = busca::simples(t);
@@ -201,7 +206,7 @@ impl Pagina {
     /// Cor do palco. O amarelo é a cor de destaque de fábrica, por isso as linhas ficam sempre sobre o fundo escuro.
     pub fn cor(self) -> winshell::ui::Cor {
         use winshell::ui::*;
-        [VIOLETA, Cor::hex(0x7fdcff), Cor::hex(0x5ee0c0), CORAL, AZUL, VERDE, AMARELO, LARANJA, Cor::hex(0xf4f4f8), Cor::hex(0xff9ad5), MARINHO][self as usize]
+        [VIOLETA, Cor::hex(0x7fdcff), Cor::hex(0x5ee0c0), CORAL, AZUL, VERDE, AMARELO, LARANJA, Cor::hex(0xf4f4f8), Cor::hex(0xff9ad5), Cor::hex(0xb9ee5a), MARINHO][self as usize]
     }
 }
 

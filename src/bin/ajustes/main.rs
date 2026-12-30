@@ -1,5 +1,5 @@
 //! winshell-ajustes: os ajustes do winshell e do Windows, uma página por assunto. Cada uma abre com um desenho que se manipula.
-//! Uso: `winshell-ajustes [página]`, com aparencia, som, tela, rede, inicializacao, sistema, aplicativos, windows ou qualquer
+//! Uso: `winshell-ajustes [página]`, com aparencia, som, tela, rede, inicializacao, sistema, aplicativos, voz, windows ou qualquer
 //! palavra que a busca ache. Só existe uma janela: abrir de novo traz a que já está aberta, na página pedida.
 #![windows_subsystem = "windows"]
 #[macro_use]
@@ -39,6 +39,7 @@ mod som;
 mod som_tela;
 mod unica;
 mod visual;
+mod voz_tela;
 mod wifi;
 mod wmi;
 use nucleo::*;
@@ -125,6 +126,7 @@ pub struct Ajustes {
     pub atalhos: atalhos_tela::Mesa,
     pub barra: barra_tela::Mesa,
     pub rolagem: rolagem_tela::Mesa,
+    pub voz: voz_tela::Mesa,
 }
 
 impl Ajustes {
@@ -173,6 +175,7 @@ impl Ajustes {
             atalhos: Default::default(),
             rolagem: rolagem_tela::Mesa::default(),
             barra: if modo == Modo::Real { Default::default() } else { barra_tela::Mesa::exemplo() },
+            voz: if modo == Modo::Real { Default::default() } else { voz_tela::Mesa::exemplo() },
         }
     }
     pub fn pedir(&mut self, a: Acao) {
@@ -245,6 +248,7 @@ impl Ajustes {
                 Novidade::Papel(c, p) => self.figuras.chegou_papel(c, p),
                 Novidade::Feito(t, d) => self.dizer(q.agora, t, d),
                 Novidade::Falhou(t) => self.dizer(q.agora, t, None),
+                Novidade::Voz(p) => self.passo_da_voz(q, p),
                 Novidade::Placa(u, c) => {
                     self.testando_placa = None;
                     match c {
@@ -281,6 +285,7 @@ impl Ajustes {
             Acao::Reler => self.recarregar = true,
             Acao::Atalho(p) => self.fazer_atalho(q, p),
             Acao::Barra(p) => self.fazer_barra(q, p),
+            Acao::Voz(p) => self.fazer_voz(q, p),
             Acao::Padrao(k, e) => self.por_padrao(q, k, e),
             Acao::EscolherPrograma(k) => {
                 let Some(c) = self.motor.as_ref().map(|m| m.canal.clone()) else { return };
@@ -452,6 +457,7 @@ impl Ajustes {
                 Pagina::Pc => self.pedidos.push(Acao::LerPc),
                 Pagina::Aplicativos => self.pedidos.push(Acao::LerPadroes),
                 Pagina::Atalhos => {}
+                Pagina::Voz => self.ler_voz(),
                 Pagina::Janelas => self.ler_rolagem(),
                 Pagina::Barra => self.ler_plugins(),
                 Pagina::Windows => self.pedidos.push(Acao::LerWindows),

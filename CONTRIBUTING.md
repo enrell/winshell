@@ -6,8 +6,8 @@ Bug reports, translations and fixes are welcome. For something big, open an issu
 
 ## Rules
 
-- `windows` is the only dependency. A new one needs a very good reason.
-- No telemetry, no silent updates. The only thing that goes online by itself is the daily question about a new version (`src/atualizacao.rs`): it sends nothing about the person or the PC, and it can be turned off.
+- `windows` is the only outside dependency. A new one needs a very good reason. The speech engine is a copy inside the repository (`terceiros/tinyasr`), changed for winshell.
+- No telemetry, no silent updates. The only thing that goes online by itself is the daily question about a new version (`src/atualizacao.rs`): it sends nothing about the person or the PC, and it can be turned off. The voice model is only downloaded when someone asks for it.
 - Nothing with a window runs as administrator.
 - `unsafe` stays confined, and the top of the file says why it's there.
 - Logic and failures get tests. Tests never touch the real registry, clipboard, mouse or keyboard.

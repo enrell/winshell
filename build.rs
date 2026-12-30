@@ -3,11 +3,12 @@
 use std::{env, fs, path::Path};
 
 /// Programa e o nome que o Windows mostra no Gerenciador de Tarefas e em "Abrir com".
-const PROGRAMAS: [(&str, &str); 13] = [
+const PROGRAMAS: [(&str, &str); 14] = [
     ("winshell-player", "winshell Player"),
     ("winshell", "winshell"),
     ("winshell-setup", "winshell Setup"),
     ("winshell-copias", "winshell Clipboard"),
+    ("winshell-voz", "winshell Voice Typing"),
     ("winshell-arquivos", "winshell Files"),
     ("winshell-ajustes", "winshell Settings"),
     ("winshell-imagens", "winshell Images"),
@@ -22,14 +23,15 @@ const PROGRAMAS: [(&str, &str); 13] = [
 /// Bibliotecas do Windows que só um canto de cada programa usa: são abertas na hora do uso, não junto com a janela. Além de abrir mais
 /// rápido, o programa abre onde elas não existem: Windows N, sem os recursos de mídia, e Windows Server.
 /// `dxva2`, do brilho dos monitores, fica de fora: aberta depois da placa de vídeo, o driver gasta até 40 MB a mais.
-const TARDIAS: [(&str, &[&str]); 8] = [
+const TARDIAS: [(&str, &[&str]); 9] = [
     ("winshell-player", &["mfplat", "mfreadwrite"]),
     ("winshell-captura", &[]),
     ("winshell", &["version", "winhttp"]),
     ("winshell-copias", &["cabinet", "crypt32", "version"]),
+    ("winshell-voz", &["version", "winhttp"]),
     ("winshell-arquivos", &["mfplay"]),
     ("winshell-imagens", &["shlwapi"]),
-    ("winshell-ajustes", &["crypt32", "iphlpapi", "pdh", "powrprof", "secur32", "shlwapi", "version", "wevtapi", "wintrust", "wlanapi", "wscapi", "wtsapi32"]),
+    ("winshell-ajustes", &["crypt32", "iphlpapi", "pdh", "powrprof", "secur32", "shlwapi", "version", "wevtapi", "winhttp", "wintrust", "wlanapi", "wscapi", "wtsapi32"]),
     ("winshell-tarefas", &["crypt32", "iphlpapi", "pdh", "version", "wintrust"]),
 ];
 
@@ -60,7 +62,7 @@ fn main() {
     let raiz = env::var("CARGO_MANIFEST_DIR").unwrap(); let raiz = Path::new(&raiz); let saida = env::var("OUT_DIR").unwrap();
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED"); println!("cargo:rustc-link-arg-bins=/MANIFESTUAC:NO"); /* Sem a hora dentro do arquivo: o que não mudou sai igual, e a instalação não precisa fechá-lo. */ println!("cargo:rustc-link-arg-bins=/Brepro"); println!("cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}", raiz.join("winshell.manifest").display());
     // As do desenho abrem junto com a placa de vídeo, em outra linha de execução: veja `gpu::adiantar`.
-    for programa in ["winshell", "winshell-copias", "winshell-arquivos", "winshell-ajustes", "winshell-imagens", "winshell-captura", "winshell-player", "winshell-tarefas"] {
+    for programa in ["winshell", "winshell-copias", "winshell-voz", "winshell-arquivos", "winshell-ajustes", "winshell-imagens", "winshell-captura", "winshell-player", "winshell-tarefas"] {
         for d in ["d2d1", "d3d11", "dwrite", "uiautomationcore"] { println!("cargo:rustc-link-arg-bin={programa}=/DELAYLOAD:{d}.dll"); }
     }
     for (programa, dlls) in TARDIAS {

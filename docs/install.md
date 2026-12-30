@@ -31,7 +31,7 @@ Before replacing a value that belongs to Windows, the installer saves the origin
 
 Windows Settings, **Apps**, **Installed apps**, **winshell**, **Uninstall**. Each saved value goes back. If another program changed one of them in the meantime, it's left as that program set it. A file still in use is deleted the next time the PC starts.
 
-Your settings (`HKCU\Software\winshell`), plugins (`~\.config\winshell`) and clipboard history (`~\.winshell`) stay. Delete them by hand if you don't want them.
+Your settings (`HKCU\Software\winshell`), plugins (`~\.config\winshell`) and clipboard history (`~\.winshell`) stay. Delete them by hand if you don't want them. The voice model (`%LOCALAPPDATA%\winshell\voz`), which is only a download, goes.
 
 ## Updating
 

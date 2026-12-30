@@ -9,9 +9,10 @@ Like changing the shell on Linux while keeping the compositor: DWM and the kerne
 | Programs | `src/bin/<program>/` | One executable each, with its own screen structure |
 | System reading | `src/*.rs` | Registry, inventory, processes and text, shared by the programs |
 | Clipboard | `src/copias/`, `src/bin/copias/` | Vault, encryption and gatekeeper; then the program that uses them |
+| Voice typing | `src/voz/`, `src/bin/voz/`, `terceiros/tinyasr/` | Choices, models and messages; the program that listens and types; the recognition engine. Numbers in [voice.md](voice.md) |
 | Installer | `src/bin/instalador/` | Installs, updates, changes choices and removes. `src/pacote.rs` is the archive at its end |
 
-The executables have Portuguese names, as does the code: `arquivos` files, `ajustes` settings, `imagens` images, `notas` notes, `tarefas` tasks, `inicio` startup, `captura` screen capture, `player` player, `copias` clipboard, `janelas` window helper, `sensores` sensor helper.
+The executables have Portuguese names, as does the code: `arquivos` files, `ajustes` settings, `imagens` images, `notas` notes, `tarefas` tasks, `inicio` startup, `captura` screen capture, `player` player, `copias` clipboard, `voz` voice typing, `janelas` window helper, `sensores` sensor helper.
 
 `build.rs` puts the icon, name, version and manifest in each executable without extra tools. `cargo run --example icones` redraws the icons.
 
@@ -20,7 +21,9 @@ The executables have Portuguese names, as does the code: `arquivos` files, `ajus
 - **Explorer runs underneath, unseen.** It still handles the desktop, notifications and startup programs. Replacing that too (`Winlogon\Shell`) is a future step.
 - **The native bar always comes back.** A second process waits for winshell to end, even by a crash, and restores it, along with any window left off screen.
 - **The tray is relayed.** Our `Shell_TrayWnd` receives the icons and forwards everything to Explorer, so nothing is lost on exit.
-- **One keyboard hook.** There's no other documented way to replace the Windows key menu. It only reacts to that key, its combinations and the paste ones, stores nothing and doesn't enter other programs.
+- **One keyboard hook.** There's no other documented way to replace the Windows key menu. It only reacts to that key, its combinations, the paste ones and, when voice typing is on, the keys you hold to speak. It stores nothing and doesn't enter other programs.
+- **Voice typing is two processes of one program.** The one that waits holds no model: the bar tells it when the keys go down and up, and it opens the microphone, shows the strip and types. The other (`--motor`) loads the model and recognizes, talks only through the pipes of who opened it, and leaves after a while without use, which gives Windows all the memory back, video driver included. If it crashes or the driver hangs, the sound of that phrase goes to a new one that uses only the processor.
+- **The recognition engine lives in the repository.** `terceiros/tinyasr` is a copy, with changes, of a library with no dependencies that isn't on crates.io. Its graphics part speaks OpenCL to the driver already on the PC, loaded when used, and proves its results against the processor before taking the work.
 - **Clipboard history is its own program.** It keeps running when the bar restarts, and its memory is closed to other programs without administrator rights.
 - **Arranging windows is math, then movement.** `motor/rolar.rs` (scrolling) and `motor/ladrilho.rs` (tiling) implement `Arranjo` and compute the layout without touching a window; `motor/mover.rs` moves them. When turned off, each window returns to where it was. The layout in use lives in `src/rolagem.rs`; changing it broadcasts a message, so the bar and every open program switch at once.
 - **A theme changes colors in one place.** Code asks for winshell's own colors, and `src/ui/temas.rs` swaps them as they reach the screen. A color that isn't ours, such as one in a photo, passes untouched.
@@ -29,7 +32,7 @@ The executables have Portuguese names, as does the code: `arquivos` files, `ajus
 - **The player decodes with Media Foundation.** It comes with Windows, uses the GPU and adds nothing to the download; a bundled mpv would make it many times bigger. The engine draws on its own GPU device and hands over a shared texture, so a slow video never holds up the controls. Subtitles are ours: Media Foundation doesn't read the ones inside `.mkv`.
 - **Screen capture freezes first, asks later.** It copies the screen with GDI, once, and everything after that happens on the copy. Nothing is kept on disk unless you save it.
 - **Updates ask first.** The bar only learns the number of the latest version, from where `releases/latest` redirects (`src/atualizacao.rs`). Asking, downloading and checking belong to the installer, which already had a window and the permission prompt. Offline, nothing happens.
-- **One dependency.** `windows`, from Microsoft. `unsafe` is confined, and each file that uses it says why at the top.
+- **One outside dependency.** `windows`, from Microsoft. `unsafe` is confined, and each file that uses it says why at the top.
 
 ## Administrator
 

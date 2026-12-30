@@ -288,6 +288,10 @@ impl Obra {
         if self.real {
             conta(0.85, t!("Starting winshell"));
             let trocou = |n: &str| mudou.iter().any(|m| m == n);
+            // Só é visto enquanto você fala: se não fechar, a versão nova entra no próximo início.
+            if trocou("winshell-voz.exe") {
+                maquina::fechar(&self.casa, "winshell-voz.exe");
+            }
             if trocou("winshell-copias.exe") && !maquina::fechar(&self.casa, "winshell-copias.exe") || trocou("winshell.exe") && !maquina::fechar(&self.casa, "winshell.exe") {
                 avisos.push(t!("The version that was open didn't close. Sign out and back in to finish.").into());
             }
@@ -311,6 +315,9 @@ impl Obra {
             conta(0.1, t!("Bringing the Windows bar back"));
             maquina::fechar(&self.casa, "winshell-copias.exe");
             maquina::fechar(&self.casa, "winshell.exe");
+            maquina::fechar(&self.casa, "winshell-voz.exe");
+            // O modelo de voz não é seu, é só um download.
+            let _ = winshell::voz::apagar();
         }
         conta(0.4, t!("Putting everything back as it was"));
         fez(t!("Task Manager and Notepad"), self.nativos(false).map(|_| ()));

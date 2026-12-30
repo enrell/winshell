@@ -44,6 +44,7 @@ use winshell::{
     copias::recado,
     tela,
     ui::{self, Aparencia, Opcoes, Punho, Quadro, Ret, Tipo},
+    voz,
 };
 
 /// A tecla Windows ou outro `winshell.exe` pedindo o menu. O número é o da barra antiga: uma versão sabe falar com a outra.
@@ -77,6 +78,8 @@ const RECOLHER_DOCA: usize = 12;
 const DEVOLVER: usize = 13;
 /// Você está arrastando uma janela solta: só toca enquanto o botão está apertado.
 const ENCAIXE: usize = 14;
+/// O programa de voz saiu, ou você mudou algo nele.
+const VOZ: usize = 15;
 /// Quantas vezes insistir quando a do Explorer não sai da frente.
 const INSISTIR: u8 = 20;
 
@@ -131,6 +134,7 @@ pub struct Central {
     devolvidas: RefCell<Vec<rolagem::Devolvida>>,
     /// Quantas vezes seguidas o histórico de cópias precisou ser aberto.
     copias_caiu: Cell<u8>,
+    voz_caiu: Cell<u8>,
     /// Quando se perguntou ao GitHub pela última versão, com ou sem resposta.
     perguntou: Cell<Option<Instant>>,
     shell: u32,
@@ -151,6 +155,7 @@ fn atual() -> Option<Rc<Central>> {
 pub fn sair() {
     if let Some(c) = atual() {
         recado::mandar(recado::COPIAS, WM_CLOSE, 0, 0);
+        voz::recado::mandar(WM_CLOSE);
         c.postar(WM_CLOSE, 0, 0);
     }
 }
@@ -241,6 +246,7 @@ impl Central {
             encaixe: RefCell::default(),
             devolvidas: RefCell::default(),
             copias_caiu: Cell::new(0),
+            voz_caiu: Cell::new(0),
             perguntou: Cell::new(None),
             shell: m(w!("SHELLHOOK")),
             renasceu: m(w!("TaskbarCreated")),
@@ -638,6 +644,27 @@ impl Central {
             self.redesenhar();
         }
     }
+    /// O programa de voz também é outro, e só existe com a voz ligada nos Ajustes.
+    fn cuidar_voz(&self) {
+        if !self.manda() {
+            return;
+        }
+        // Desligada, ele mesmo sai ao receber o aviso.
+        if !voz::Voz::ler().pronto() || voz::recado::mandar(voz::recado::OI) {
+            self.voz_caiu.set(0);
+            return;
+        }
+        let n = self.voz_caiu.get();
+        if n < 3 {
+            self.voz_caiu.set(n + 1);
+            self.abrir_voz("--ligar");
+        }
+    }
+    fn abrir_voz(&self, como: &str) {
+        if let Some(p) = apps::nosso(voz::recado::PROGRAMA) {
+            let _ = std::process::Command::new(p).arg(como).spawn();
+        }
+    }
     fn abrir_historico(&self, como: &str) {
         if let Some(p) = apps::nosso(recado::PROGRAMA) {
             unsafe {
@@ -691,6 +718,17 @@ impl Central {
                 self.com(|e| e.alternar_painel(if w == teclado::RAPIDO { Painel::Rapido } else { Painel::Relogio }));
             }
             teclado::COPIAS => return self.copias(),
+            teclado::DITAR => {
+                if !voz::recado::mandar(voz::recado::COMECAR) {
+                    self.voz_caiu.set(0);
+                    self.abrir_voz("--comecar");
+                }
+                return;
+            }
+            teclado::DITOU | teclado::DITAR_NAO => {
+                voz::recado::mandar(if w == teclado::DITOU { voz::recado::TERMINAR } else { voz::recado::DESISTIR });
+                return;
+            }
             teclado::TODAS => return self.alternar_visao(),
             teclado::BANDEJA if self.com(|e| !e.icones_da_bandeja().1.is_empty()) == Some(true) => {
                 self.com(|e| e.alternar_painel(Painel::Bandeja));
@@ -870,6 +908,7 @@ pub fn correr(args: &[String]) -> Result<()> {
             nativa::esconder();
             teclado::vigiar(h, MENU);
             c.cuidar_copias();
+            c.cuidar_voz();
             // Esconder a barra do Windows mexe na ordem das janelas; os ícones só são pedidos depois que ela assenta.
             c.em(PEDIR, 1500);
         }

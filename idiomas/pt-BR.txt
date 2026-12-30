@@ -6714,3 +6714,174 @@ Versões novas do winshell
 
 Opening the new installer.
 Abrindo o instalador novo.
+
+Voice typing
+Digitar falando
+
+Hold to speak
+Segurar para falar
+
+Shortcut for voice typing
+Atalho para digitar falando
+
+Where voice typing runs
+Quem reconhece a sua voz
+
+Hold the keys while you speak
+Segure as teclas enquanto fala
+
+Hold them to speak and release to write. Esc throws it away
+Segure para falar e solte para escrever. Esc joga fora
+
+Hold them to speak and release to write. Works with Voice typing on
+Segure para falar e solte para escrever. Vale com Digitar falando ligado
+
+Hold {t}, speak and release: the text goes where the cursor is. What you say never leaves this PC
+Segure {t}, fale e solte: o texto entra onde está o cursor. O que você diz nunca sai deste PC
+
+Needs a voice model, downloaded once from Hugging Face. After that it works offline: what you say never leaves this PC
+Precisa de um modelo de voz, baixado uma vez do Hugging Face. Depois funciona sem internet: o que você diz nunca sai deste PC
+
+Choose the keys below to start
+Escolha as teclas abaixo para começar
+
+Download {} MB
+Baixar {} MB
+
+Downloading the voice model: {}%. You can keep using the PC
+Baixando o modelo de voz: {}%. Pode continuar usando o PC
+
+Downloading: {}%
+Baixando: {}%
+
+Downloading…
+Baixando…
+
+Off|voice
+Desligado
+
+Voice typing is on. Choose the keys below
+Digitar falando está ligado. Escolha as teclas abaixo
+
+Voice typing is on: hold {c} and speak
+Digitar falando está ligado: segure {c} e fale
+
+What it understands
+O que ele entende
+
+Languages
+Idiomas
+
+Chosen from your Windows language. Another group is another download
+Escolhidos pelo idioma do seu Windows. Outro grupo é outro download
+
+You chose this group. Another one is another download
+Você escolheu este grupo. Outro é outro download
+
+Language you speak
+Idioma em que você fala
+
+Only this one. It gets short phrases right more often
+Só este. Acerta mais em frases curtas
+
+{auto}: it finds out which one you're speaking
+{auto}: ele descobre qual você está falando
+
+Automatic: {auto}
+Automático: {auto}
+
+{} and {u}
+{0} e {u}
+
+{} and {} more
+{0} e mais {1}
+
+Open only while you hold the keys
+Aberto só enquanto você segura as teclas
+
+How it works
+Como funciona
+
+Where it runs
+Onde roda
+
+The model for these languages only runs on the processor
+O modelo destes idiomas só roda no processador
+
+The graphics driver stopped responding, so the processor took over. Choose Graphics to try again
+O driver de vídeo parou de responder, e o processador assumiu. Escolha Vídeo para tentar de novo
+
+A little faster on a strong processor, using more of it
+Um pouco mais rápido em um processador forte, usando mais dele
+
+Using {p}, which leaves the processor free
+Usando {p}, que deixa o processador livre
+
+Uses Intel integrated graphics when there is one, which leaves the processor free
+Usa o vídeo integrado da Intel, quando existe, e deixa o processador livre
+
+Free the memory after
+Soltar a memória depois de
+
+The model takes about 100 MB while loaded. It comes back as you start to speak
+O modelo ocupa cerca de 100 MB enquanto está carregado. Ele volta assim que você começa a falar
+
+Never
+Nunca
+
+{n} min
+{n} min
+
+Voice model
+Modelo de voz
+
+{} on this PC. You can download it again
+{} neste PC. Dá para baixar de novo
+
+The voice model was removed
+O modelo de voz foi removido
+
+Speak, and the text goes where the cursor is.
+Fale, e o texto entra onde está o cursor.
+
+Listening…
+Ouvindo…
+
+Writing…
+Escrevendo…
+
+Didn't hear anything
+Não ouvi nada
+
+There was nowhere to type, so the text was copied
+Não havia onde escrever, então o texto foi copiado
+
+Voice typing didn't open
+O ditado não abriu
+
+Voice typing stopped working. Try again; if it happens again, remove the voice model in Settings and download it once more.
+O ditado parou de funcionar. Tente de novo; se acontecer outra vez, remova o modelo de voz nos Ajustes e baixe de novo.
+
+The voice model isn't on this PC yet. Get it in Settings, Voice typing.
+O modelo de voz ainda não está neste PC. Baixe em Ajustes, Digitar falando.
+
+The voice model couldn't be opened: {e}. Remove it in Settings, Voice typing, and download it again.
+O modelo de voz não abriu: {e}. Remova em Ajustes, Digitar falando, e baixe de novo.
+
+Couldn't download the voice model. Check your connection and try again.
+Não deu para baixar o modelo de voz. Confira a conexão e tente de novo.
+
+The voice model arrived damaged, so it wasn't kept. Try again.
+O modelo de voz chegou danificado e não foi guardado. Tente de novo.
+
+Windows isn't letting programs use the microphone. Allow it in Windows Settings, Privacy, Microphone.
+O Windows não está deixando os programas usarem o microfone. Permita nas Configurações do Windows, Privacidade, Microfone.
+
+Another program is using the microphone alone
+Outro programa está usando o microfone sozinho
+
+The microphone didn't open
+O microfone não abriu
+
+Only plain WAV files, please: 16-bit or floating point.
+Só arquivos WAV comuns: de 16 bits ou ponto flutuante.
