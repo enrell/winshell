@@ -3,10 +3,13 @@
 use crate::{central, estado::Estado, tela};
 use std::time::Instant;
 use windows::core::*;
-use winshell::ui::{medidas::*, *};
+use winshell::{
+    atalhos::Fixo,
+    ui::{medidas::*, *},
+};
 
 fn por(e: &mut Estado, caso: &str) {
-    e.comecar();
+    e.comecar((caso == "toque").then(|| Fixo::DitarToque.padrao().map_or(String::new(), |c| c.nome())));
     match caso {
         "texto" => {
             e.ouvir(Some("pt".into()), t!("Speak, and the text goes where the cursor is.").into());

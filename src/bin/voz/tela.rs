@@ -42,10 +42,15 @@ pub fn faixa(q: &mut Quadro, e: &Estado, r: Ret) -> Option<Ret> {
     let lingua = e.lingua.as_deref().filter(|_| recado.is_none()).map(nome_da_lingua).unwrap_or_default();
     let fim = if lingua.is_empty() { 24.0 } else { q.d.largura(&lingua, &LINGUA) + 42.0 };
     let cabe = r.l - 72.0 - fim;
+    // Quem não está segurando nada precisa saber como acaba.
+    let ouvindo = match e.solto.as_ref().filter(|t| !t.is_empty()) {
+        Some(t) => tf!("Listening. {t} again to write, Esc to throw away", t),
+        None => t!("Listening…").into(),
+    };
     let (dito, cor) = match (recado, e.texto.is_empty()) {
         (Some(t), _) => (t, q.t.texto),
         (None, true) if e.fase == Fase::Escrevendo => (t!("Writing…"), t.fraco),
-        (None, true) => (t!("Listening…"), t.fraco),
+        (None, true) => (ouvindo.as_str(), t.fraco),
         (None, false) => (e.texto.as_str(), t.texto),
     };
     let mostra = cauda(dito, cabe, |t| q.d.largura(t, &TEXTO));

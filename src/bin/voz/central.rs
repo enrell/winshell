@@ -19,7 +19,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
-        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
+        UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
 use winshell::{
@@ -27,7 +27,7 @@ use winshell::{
     lugares::{self, Tela},
     ui::{self, *},
     voz::{
-        recado::{self, COMECAR, DESISTIR, OI, TERMINAR},
+        recado::{self, ALTERNAR, COMECAR, DESISTIR, OI, TERMINAR},
         Situacao, Voz,
     },
 };
@@ -44,8 +44,8 @@ const PRAZO: usize = 3;
 const DIGITAR: usize = 4;
 const RECADO: usize = 5;
 const PRAZO_MS: u32 = 15_000;
-/// Ninguém fala tanto de uma vez: as teclas ficaram presas.
-const LIMITE: f64 = 300.0;
+/// O número do Esc entre os atalhos desta janela.
+const ESC: i32 = 1;
 
 enum Item {
     Motor(u32, Noticia),
@@ -79,6 +79,10 @@ pub struct Central {
     recorte: Cell<RECT>,
     voz: RefCell<Voz>,
     combo: Cell<Option<Combo>>,
+    /// As de falar sem segurar.
+    toque: Cell<Option<Combo>>,
+    /// O Esc é nosso agora.
+    esc: Cell<bool>,
     caixa: Arc<Caixa>,
     servidor: RefCell<Option<Servidor>>,
     /// De qual motor são as notícias: as de um que já foi trocado não valem.
@@ -107,7 +111,7 @@ impl Central {
         Some(f(&mut e))
     }
     fn fase(&self) -> Fase {
-        self.com(|e| e.fase.clone()).unwrap_or_default()
+        self.com(|e| e.vale()).unwrap_or_default()
     }
     fn postar(&self, m: u32) {
         unsafe {
@@ -126,7 +130,9 @@ impl Central {
     }
     fn reler(&self) {
         *self.voz.borrow_mut() = Voz::ler();
-        self.combo.set(Atalhos::ler().fixos[Fixo::Ditar as usize]);
+        let a = Atalhos::ler();
+        self.combo.set(a.fixos[Fixo::Ditar as usize]);
+        self.toque.set(a.fixos[Fixo::DitarToque as usize]);
     }
 
     // O motor -------------------------------------------------------------------------------------------------------------
@@ -209,7 +215,16 @@ impl Central {
         self.microfone.take();
         self.parar(VIGIA);
     }
-    fn comecar(self: &Rc<Self>) {
+    /// Um toque: começa, ou acaba o que estiver ouvindo, tenha ele começado como for.
+    fn alternar(self: &Rc<Self>) {
+        if self.fase() == Fase::Ouvindo {
+            self.terminar();
+        } else {
+            self.comecar(true);
+        }
+    }
+    /// `solto`: sem ninguém segurando nada.
+    fn comecar(self: &Rc<Self>, solto: bool) {
         if self.microfone.borrow().is_some() {
             if self.fase() == Fase::Ouvindo {
                 return;
@@ -231,7 +246,8 @@ impl Central {
         }
         self.pedir(Pedido::Comecar);
         self.ouvir();
-        self.com(Estado::comecar);
+        let tecla = solto.then(|| self.toque.get().map(Combo::nome).unwrap_or_default());
+        self.com(|e| e.comecar(tecla));
         self.em(VIGIA, 150);
         self.atualizar();
     }
@@ -240,7 +256,12 @@ impl Central {
             return;
         }
         self.parar(VIGIA);
+        let solto = self.com(|e| e.maos_livres()) == Some(true);
         if self.com(Estado::terminar) != Some(true) {
+            if solto {
+                // Dois toques seguidos: você mudou de ideia.
+                return self.desistir();
+            }
             self.fechar_som();
             self.pedir(Pedido::Desistir);
             return self.recado(t!("Hold the keys while you speak"));
@@ -261,16 +282,17 @@ impl Central {
         self.com(Estado::fechar);
         self.atualizar();
     }
-    /// A barra pode perder a subida das teclas, como quando a tela é trancada.
+    /// A barra pode perder a subida das teclas, como quando a tela é trancada; e quem não segura nada pode esquecer o microfone aberto.
     fn vigiar(self: &Rc<Self>) {
         if self.fase() != Fase::Ouvindo {
             return;
         }
-        let presa = self.combo.get().is_none_or(digitar::segurando);
-        if !presa || self.com(|e| e.agora - e.desde).unwrap_or(0.0) > LIMITE {
+        let solto = self.com(|e| e.maos_livres()) == Some(true);
+        let presa = solto || self.combo.get().is_none_or(digitar::segurando);
+        if !presa || self.com(|e| e.esquecido()) == Some(true) {
             self.terminar();
         } else {
-            self.em(VIGIA, 150);
+            self.em(VIGIA, if solto { 1000 } else { 150 });
         }
     }
     fn recado(self: &Rc<Self>, t: &str) {
@@ -334,6 +356,12 @@ impl Central {
         self.esperando.set(falta);
         if falta == 0 {
             self.parar(PRAZO);
+            // Quinze minutos de fala são 60 MB: só `clear` os deixaria presos aqui.
+            if self.fase() != Fase::Ouvindo {
+                if let Ok(mut s) = self.som.lock() {
+                    *s = vec![];
+                }
+            }
         }
         let escrevendo = self.fase() == Fase::Escrevendo;
         if t.is_empty() {
@@ -374,7 +402,8 @@ impl Central {
     // A faixa -------------------------------------------------------------------------------------------------------------
     /// A janela segue o estado.
     pub fn atualizar(self: &Rc<Self>) {
-        let Some(aberto) = self.com(|e| e.aberto()) else { return self.postar(ATUALIZAR) };
+        let Some((aberto, solto)) = self.com(|e| (e.aberto(), e.maos_livres())) else { return self.postar(ATUALIZAR) };
+        self.tomar_esc(solto);
         if self.nascendo.get() {
             return self.postar(ATUALIZAR);
         }
@@ -387,6 +416,17 @@ impl Central {
                 p.fechar();
             }
             (false, None) => {}
+        }
+    }
+    /// Segurando as teclas, quem vê o Esc é a barra. Com as mãos livres ela não sabe que estamos ouvindo: o Windows nos entrega o Esc, e
+    /// só enquanto a faixa ouve.
+    fn tomar_esc(&self, sim: bool) {
+        if self.ensaio || self.esc.replace(sim) == sim {
+            return;
+        }
+        unsafe {
+            // Se outro programa já o tomou, resta tocar de novo e apagar.
+            let _ = if sim { RegisterHotKey(Some(self.h), ESC, MOD_NOREPEAT, VK_ESCAPE.0 as u32) } else { UnregisterHotKey(Some(self.h), ESC) };
         }
     }
     /// No pé do monitor principal, acima da barra do Windows ou da Dock.
@@ -420,7 +460,10 @@ impl Central {
             return Some(0);
         }
         match m {
-            COMECAR => self.comecar(),
+            COMECAR => self.comecar(false),
+            ALTERNAR => self.alternar(),
+            // Pela fila, que espera o quadro em andamento.
+            WM_HOTKEY => self.postar(DESISTIR),
             TERMINAR => self.terminar(),
             DESISTIR => self.desistir(),
             OI => {}
@@ -539,6 +582,8 @@ pub fn nova(classe: PCWSTR, ensaio: bool) -> Result<Rc<Central>> {
         recorte: Cell::new(RECT::default()),
         voz: Default::default(),
         combo: Cell::new(None),
+        toque: Cell::new(None),
+        esc: Cell::new(false),
         caixa: Default::default(),
         servidor: Default::default(),
         vez: Cell::new(0),
@@ -578,7 +623,9 @@ pub fn correr(args: &[String]) -> Result<()> {
     }
     // As teclas já estavam apertadas quando a barra precisou nos abrir.
     if tem("--comecar") {
-        c.comecar();
+        c.comecar(false);
+    } else if tem("--tocar") {
+        c.alternar();
     }
     laco();
     acabar();

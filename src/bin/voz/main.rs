@@ -1,4 +1,4 @@
-//! winshell-voz: você segura as teclas, fala, e o texto entra onde está o cursor.
+//! winshell-voz: você segura as teclas, ou toca numa só, fala, e o texto entra onde está o cursor.
 //!
 //! A barra o abre e avisa quando as teclas descem e sobem. `--transcrever ARQUIVO.wav` escreve o texto de um áudio, `--sair` encerra o que
 //! estiver em uso. `--motor` é de uso interno.

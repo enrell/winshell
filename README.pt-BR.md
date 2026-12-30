@@ -100,7 +100,7 @@ No PC de quem o fez, em relação à 0.1.0. A [tabela completa e como rodar as m
 - **Ajustes:** aparência, barra, janelas, som, tela, rede, inicialização, sistema, aplicativos padrão, atalhos e digitar falando.
 - **Tarefas:** processador, memória, vídeo, disco, rede e temperaturas, com quem abriu o quê.
 - **Cópias:** texto, links, cores e imagens, cifrados no disco. Você decide quais programas podem ler o que copia. [Como funciona e os limites](docs/clipboard.md).
-- **Digitar falando:** segure `Ctrl` `Espaço`, fale e solte: o texto entra onde está o cursor, em qualquer programa e sem internet. Segue o idioma do seu Windows e distingue sozinho o seu do inglês. Com o vídeo integrado da Intel, o processador fica quase livre. Vem desligado. [Como funciona, números e limites](docs/voice.md).
+- **Digitar falando:** segure `Ctrl` `Espaço`, fale e solte: o texto entra onde está o cursor, em qualquer programa e sem internet. Ou toque no `Alt` direito para começar e de novo para acabar, sem segurar nada. Segue o idioma do seu Windows e distingue sozinho o seu do inglês. Com o vídeo integrado da Intel, o processador fica quase livre. Vem desligado. [Como funciona, números e limites](docs/voice.md).
 - **Player:** vídeos e músicas, com legendas, faixas de áudio, velocidade, fila feita da pasta e a cena de cada momento na linha do tempo. Continua de onde você parou.
 - **Captura de tela:** a tela congela, você escolhe um pedaço, uma janela ou tudo, e recorta, desenha, escreve, numera ou esconde. Já sai copiada.
 - **Imagens, Notas e Inicialização:** ver e editar fotos, escrever texto e saber tudo que inicia com o PC.

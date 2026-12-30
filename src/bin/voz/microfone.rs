@@ -1,4 +1,4 @@
-//! O microfone, aberto só enquanto você segura as teclas: 16 kHz, um canal, já convertido pelo Windows.
+//! O microfone, aberto só enquanto a faixa está ouvindo: 16 kHz, um canal, já convertido pelo Windows.
 //! `unsafe` aqui: objetos COM do Core Audio, criados, usados e soltos na mesma linha de execução.
 use std::sync::{
     atomic::{AtomicU8, Ordering::Relaxed},

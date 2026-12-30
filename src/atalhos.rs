@@ -18,9 +18,14 @@ pub struct Combo {
 /// Print Screen: a única tecla sozinha, fora F13 a F24, que não faz falta em programa nenhum.
 pub const IMPRIMIR: u8 = 0x2C;
 pub const ESPACO: u8 = 0x20;
+pub const CTRL_DIREITO: u8 = 0xA3;
+pub const ALT_DIREITO: u8 = 0xA5;
 impl Combo {
     pub const fn win(tecla: u8) -> Combo {
         Combo { win: true, ctrl: false, alt: false, shift: false, tecla }
+    }
+    pub const fn sozinha(tecla: u8) -> Combo {
+        Combo { win: false, ..Combo::win(tecla) }
     }
     fn mods(self) -> u8 {
         self.alt as u8 | (self.ctrl as u8) << 1 | (self.shift as u8) << 2 | (self.win as u8) << 3
@@ -32,11 +37,18 @@ impl Combo {
     fn escrever(self) -> String {
         format!("{} {}", self.mods(), self.tecla)
     }
-    fn ler(t: &str) -> Option<Combo> {
+    fn de_texto(t: &str) -> Option<Combo> {
         let (m, k) = t.trim().split_once(' ')?;
         let m: u8 = m.parse().ok().filter(|m| *m < 16)?;
-        let c = Combo { alt: m & 1 != 0, ctrl: m & 2 != 0, shift: m & 4 != 0, win: m & 8 != 0, tecla: k.parse().ok()? };
-        c.serve().is_ok().then_some(c)
+        Some(Combo { alt: m & 1 != 0, ctrl: m & 2 != 0, shift: m & 4 != 0, win: m & 8 != 0, tecla: k.parse().ok()? })
+    }
+    fn ler(t: &str) -> Option<Combo> {
+        Combo::de_texto(t).filter(|c| c.serve().is_ok())
+    }
+    /// Uma tecla que, tocada sozinha, não faz nada nos programas. Só as da direita: as da esquerda se apertam e se largam o tempo todo.
+    /// Vale apenas onde `Fixo::aceita_toque` deixa, porque quem percebe um toque é o gancho da barra.
+    pub fn toque(self) -> bool {
+        self.mods() == 0 && matches!(self.tecla, CTRL_DIREITO | ALT_DIREITO)
     }
     /// "Win", "Shift", "E": uma para cada tecla.
     pub fn partes(self) -> Vec<String> {
@@ -126,6 +138,8 @@ pub fn nome_da_tecla(k: u8) -> String {
         0x5D => "Menu",
         0x90 => "Num Lock",
         0x91 => "Scroll Lock",
+        CTRL_DIREITO => t!("Right Ctrl"),
+        ALT_DIREITO => t!("Right Alt"),
         0xAD => t!("Mute|key"),
         0xAE => t!("Volume −"),
         0xAF => t!("Volume +"),
@@ -152,7 +166,7 @@ pub fn nome_da_tecla(k: u8) -> String {
 }
 /// O que o Windows faz com essa combinação, quando é conhecida: ao escolhê-la, passa a ser sua.
 pub fn no_windows(c: Combo) -> Option<&'static str> {
-    if c == (Combo { win: false, ..Combo::win(IMPRIMIR) }) {
+    if c == Combo::sozinha(IMPRIMIR) {
         return Some(t!("captures part of the screen"));
     }
     if !c.win || c.ctrl || c.alt {
@@ -208,6 +222,8 @@ pub enum Fixo {
     CapturarTela,
     /// Vale enquanto as teclas estão apertadas, e só com a voz ligada nos Ajustes.
     Ditar,
+    /// Um toque começa e outro acaba, também só com a voz ligada.
+    DitarToque,
     // Daqui em diante, as janelas que o winshell arruma.
     Rolaveis,
     Esquerda,
@@ -234,7 +250,7 @@ pub enum Fixo {
 }
 /// Uma lógica só: Win e uma tecla de direção (setas, Page Up e Down, números) vai até lá; com Shift, leva a janela junto; com Ctrl, muda o tamanho. Win e
 /// uma letra faz uma coisa. Onde o Windows já tinha uma letra para o mesmo assunto, ela continua a mesma.
-const FIXOS: [(Fixo, &str, &str, Option<Combo>); 37] = {
+const FIXOS: [(Fixo, &str, &str, Option<Combo>); 38] = {
     use Fixo::*;
     const fn win(k: u8) -> Option<Combo> {
         Some(Combo::win(k))
@@ -258,9 +274,10 @@ const FIXOS: [(Fixo, &str, &str, Option<Combo>); 37] = {
         (Copias, "Copias", marca!("See what you copied"), win(b'V')),
         (Todas, "Todas", marca!("See every window at once"), win(0x09)),
         (Capturar, "Capturar", marca!("Capture part of the screen"), shift(b'S')),
-        (CapturarTecla, "CapturarTecla", marca!("Capture part of the screen, second shortcut"), Some(Combo { win: false, ..Combo::win(IMPRIMIR) })),
+        (CapturarTecla, "CapturarTecla", marca!("Capture part of the screen, second shortcut"), Some(Combo::sozinha(IMPRIMIR))),
         (CapturarTela, "CapturarTela", marca!("Capture the whole screen"), win(IMPRIMIR)),
-        (Ditar, "Ditar", marca!("Hold to speak"), Some(Combo { win: false, ctrl: true, ..Combo::win(ESPACO) })),
+        (Ditar, "Ditar", marca!("Hold to speak"), Some(Combo { ctrl: true, ..Combo::sozinha(ESPACO) })),
+        (DitarToque, "DitarToque", marca!("Tap to speak"), Some(Combo::sozinha(ALT_DIREITO))),
         (Rolaveis, "Rolaveis", marca!("Let the windows float, or go back"), win(b'O')),
         (Esquerda, "Esquerda", marca!("Window to the left"), win(0x25)),
         (Direita, "Direita", marca!("Window to the right"), win(0x27)),
@@ -287,11 +304,11 @@ const FIXOS: [(Fixo, &str, &str, Option<Combo>); 37] = {
 };
 impl Fixo {
     /// Os primeiros valem sempre; os outros, só quando o winshell arruma as janelas (menos o que as solta).
-    pub const GERAIS: usize = 15;
-    pub const TODOS: [Fixo; 37] = {
-        let mut t = [Fixo::Arquivos; 37];
+    pub const GERAIS: usize = 16;
+    pub const TODOS: [Fixo; 38] = {
+        let mut t = [Fixo::Arquivos; 38];
         let mut i = 0;
-        while i < 37 {
+        while i < 38 {
             t[i] = FIXOS[i].0;
             i += 1;
         }
@@ -299,6 +316,10 @@ impl Fixo {
     };
     pub fn da_rolagem(self) -> bool {
         self as usize > Fixo::Rolaveis as usize
+    }
+    /// Pode ser uma tecla só, tocada sozinha (veja `Combo::toque`).
+    pub fn aceita_toque(self) -> bool {
+        self == Fixo::DitarToque
     }
     pub fn chave(self) -> &'static str {
         FIXOS[self as usize].1
@@ -329,7 +350,7 @@ pub struct Atalhos {
     pub menu: bool,
     /// Win + 1 a 9.
     pub numeros: bool,
-    pub fixos: [Option<Combo>; 37],
+    pub fixos: [Option<Combo>; 38],
     pub meus: Vec<Meu>,
 }
 impl Default for Atalhos {
@@ -345,7 +366,7 @@ impl Atalhos {
         a.numeros = p.numero("Numeros") != Some(0);
         for f in Fixo::TODOS {
             if let Some(t) = p.texto(f.chave()) {
-                a.fixos[f as usize] = Combo::ler(&t);
+                a.fixos[f as usize] = Combo::de_texto(&t).filter(|c| c.serve().is_ok() || f.aceita_toque() && c.toque());
             }
         }
         a.meus = p.texto("Meus").map(|t| de_texto(&t)).unwrap_or_default();
@@ -391,7 +412,7 @@ pub fn avisar() {
 }
 /// Outro programa já tomou essa combinação? Só dá para saber sem a tecla Windows: pega por um instante e solta.
 pub fn ocupada(c: Combo) -> bool {
-    if c.win || c.tecla == IMPRIMIR {
+    if c.win || c.tecla == IMPRIMIR || c.toque() {
         return false;
     }
     unsafe {
@@ -420,6 +441,23 @@ mod testes {
         }
         assert_eq!(c("wcs", b'E').nome(), "Win + Ctrl + Shift + E");
         assert_eq!(c("c", 0x74).nome(), "Ctrl + F5");
+    }
+    #[test]
+    fn uma_tecla_sozinha() {
+        let alt = Combo::sozinha(ALT_DIREITO);
+        assert!(alt.toque() && Combo::sozinha(CTRL_DIREITO).toque());
+        assert_eq!(alt.nome(), "Alt direito");
+        // Só no lugar que a aceita: um atalho comum nunca fica com ela, nem vindo do registro.
+        assert!(alt.serve().is_err() && Combo::ler(&alt.escrever()).is_none());
+        assert_eq!(Combo::de_texto(&alt.escrever()), Some(alt));
+        assert_eq!(Fixo::TODOS.into_iter().filter(|f| f.aceita_toque()).collect::<Vec<_>>(), [Fixo::DitarToque]);
+        // As da esquerda, e as da direita com companhia, não.
+        for x in [c("", 0xA4), c("", 0xA2), c("", 0xA1), c("", 0x5C), c("s", ALT_DIREITO), c("", b'A')] {
+            assert!(!x.toque(), "{x:?}");
+        }
+        for f in Fixo::TODOS {
+            assert!(f.padrao().is_none_or(|p| p.serve().is_ok() || f.aceita_toque() && p.toque()), "{f:?}");
+        }
     }
     #[test]
     fn o_que_nao_pode() {

@@ -6721,6 +6721,18 @@ Digitar falando
 Hold to speak
 Segurar para falar
 
+Tap to speak
+Tocar para falar
+
+Right Alt
+Alt direito
+
+Right Ctrl
+Ctrl direito
+
+Shortcut to speak without holding
+Atalho para falar sem segurar
+
 Shortcut for voice typing
 Atalho para digitar falando
 
@@ -6735,6 +6747,27 @@ Segure para falar e solte para escrever. Esc joga fora
 
 Hold them to speak and release to write. Works with Voice typing on
 Segure para falar e solte para escrever. Vale com Digitar falando ligado
+
+One tap starts and another writes, without holding anything. Esc throws it away
+Um toque começa e outro escreve, sem segurar nada. Esc joga fora
+
+One tap starts and another writes. Works with Voice typing on
+Um toque começa e outro escreve. Vale com Digitar falando ligado
+
+Hold
+Segure
+
+Tap|key
+Toque
+
+or|keys
+ou
+
+Hold {a}, or tap {b}, and speak: the text goes where the cursor is. What you say never leaves this PC
+Segure {a}, ou toque em {b}, e fale: o texto entra onde está o cursor. O que você diz nunca sai deste PC
+
+Tap {t}, speak and tap again: the text goes where the cursor is. What you say never leaves this PC
+Toque em {t}, fale e toque de novo: o texto entra onde está o cursor. O que você diz nunca sai deste PC
 
 Hold {t}, speak and release: the text goes where the cursor is. What you say never leaves this PC
 Segure {t}, fale e solte: o texto entra onde está o cursor. O que você diz nunca sai deste PC
@@ -6766,6 +6799,9 @@ Digitar falando está ligado. Escolha as teclas abaixo
 Voice typing is on: hold {c} and speak
 Digitar falando está ligado: segure {c} e fale
 
+Voice typing is on: tap {c} and speak
+Digitar falando está ligado: toque em {c} e fale
+
 What it understands
 O que ele entende
 
@@ -6796,8 +6832,8 @@ Automático: {auto}
 {} and {} more
 {0} e mais {1}
 
-Open only while you hold the keys
-Aberto só enquanto você segura as teclas
+Open only while it's listening
+Aberto só enquanto está ouvindo
 
 How it works
 Como funciona
@@ -6846,6 +6882,9 @@ Fale, e o texto entra onde está o cursor.
 
 Listening…
 Ouvindo…
+
+Listening. {t} again to write, Esc to throw away
+Ouvindo. {t} de novo para escrever, Esc para jogar fora
 
 Writing…
 Escrevendo…

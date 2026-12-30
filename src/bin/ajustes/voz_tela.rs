@@ -1,8 +1,8 @@
-//! Página Digitar falando: ligar, baixar o modelo, as teclas, as línguas, o microfone e quem faz as contas. O palco mostra o gesto: as teclas
-//! que você segura e a faixa que aparece enquanto fala.
+//! Página Digitar falando: ligar, baixar o modelo, as teclas, as línguas, o microfone e quem faz as contas. O palco mostra os gestos: as
+//! teclas que você segura, a que você toca e a faixa que aparece enquanto fala.
 use crate::{atalhos_tela::Qual, pecas::*, *};
 use winshell::{
-    atalhos::Fixo,
+    atalhos::{Combo, Fixo},
     ui::*,
     voz::{self, nome_da_lingua, nomes, pacotes, Onde, Situacao, Voz, ESPERAS},
 };
@@ -60,10 +60,16 @@ impl Ajustes {
         if m.baixando.is_some() {
             t!("Downloading…").into()
         } else if m.cfg.ligado && m.pronto {
-            self.atalhos.cfg.fixos[Fixo::Ditar as usize].map_or(t!("No shortcut").into(), |c| c.nome())
+            let (segurar, tocar) = self.teclas_da_voz();
+            segurar.or(tocar).map_or(t!("No shortcut").into(), Combo::nome)
         } else {
             t!("Off|voice").into()
         }
+    }
+    /// As de segurar e as de tocar.
+    fn teclas_da_voz(&self) -> (Option<Combo>, Option<Combo>) {
+        let f = &self.atalhos.cfg.fixos;
+        (f[Fixo::Ditar as usize], f[Fixo::DitarToque as usize])
     }
     /// O disco e o registro são lidos ao entrar na página e ao voltar para a janela, não a cada quadro.
     pub fn ler_voz(&mut self) {
@@ -139,8 +145,12 @@ impl Ajustes {
                 }
                 self.voz.cfg.ligado = true;
                 self.gravar_voz(q);
-                let como = self.atalhos.cfg.fixos[Fixo::Ditar as usize].map(|c| c.nome());
-                self.dizer(q.agora, como.map_or(t!("Voice typing is on. Choose the keys below").into(), |c| tf!("Voice typing is on: hold {c} and speak", c)), None);
+                let como = match self.teclas_da_voz() {
+                    (Some(c), _) => tf!("Voice typing is on: hold {c} and speak", c = c.nome()),
+                    (None, Some(c)) => tf!("Voice typing is on: tap {c} and speak", c = c.nome()),
+                    (None, None) => t!("Voice typing is on. Choose the keys below").into(),
+                };
+                self.dizer(q.agora, como, None);
             }
         }
     }
@@ -148,32 +158,63 @@ impl Ajustes {
     // Palco ----------------------------------------------------------------------------------------------------------
     pub fn palco_voz(&mut self, q: &mut Quadro, r: Ret) {
         let z = (r.l / 860.0).min(r.a / 318.0).max(0.5);
-        let (meio, _) = livre(r, 420.0 * z);
         let viva = q.liga(id("voz viva"), self.voz.cfg.ligado && self.voz.pronto, FIRME).clamp(0.0, 1.0);
-        let partes = self.atalhos.cfg.fixos[Fixo::Ditar as usize].map(|c| c.partes()).unwrap_or_else(|| vec!["?".into()]);
-        let e = Estilo::novo(22.0 * z).forte();
-        let largos: Vec<f32> = partes.iter().map(|p| (q.d.largura(p, &e) + 44.0 * z).max(72.0 * z)).collect();
-        let (vao, alto) = (12.0 * z, 72.0 * z);
-        let total = largos.iter().sum::<f32>() + vao * (partes.len() - 1) as f32;
-        let y = r.meio().1 - alto - 2.0 * z;
-        let area = ret(meio - total / 2.0, y, total, alto);
-        let s = q.tocar(id("teclas da voz"), area, Papel::Botao, t!("Change the keys"));
-        q.dica(&s, t!("Change the keys"));
-        q.marca_foco(&s, q.t.raio(12.0));
-        // Apertadas enquanto o mouse está em cima: é o gesto.
-        let desce = q.liga(id("teclas da voz g"), s.sobre, SALTO);
-        let mut x = area.x;
-        for (p, l) in partes.iter().zip(&largos) {
-            let c = ret(x, y, *l, alto);
-            q.d.caixa(c.mover(0.0, 6.0 * z), 12.0 * z, TINTA.alfa(0.20 + 0.45 * viva));
-            let c = c.mover(0.0, 5.0 * z * desce);
-            q.d.caixa(c, 12.0 * z, TINTA.alfa(0.14).misturar(TINTA, viva));
-            q.d.texto(c, p, &e.centro(), TINTA.misturar(BRANCO, viva));
-            x += l + vao;
+        let (segurar, tocar) = self.teclas_da_voz();
+        // Um grupo de teclas por jeito de falar, com o gesto escrito em cima.
+        let mut grupos: Vec<(Fixo, &str, &str, Vec<String>)> = vec![];
+        for (f, gesto, linha, c) in [(Fixo::Ditar, t!("Hold"), "atalho-ditar", segurar), (Fixo::DitarToque, t!("Tap|key"), "atalho-ditartoque", tocar)] {
+            grupos.extend(c.map(|c| (f, gesto, linha, c.partes())));
         }
-        if s.clicou {
-            self.pedir(Acao::Atalho(atalhos_tela::Pedido::Gravar(Qual::Fixo(Fixo::Ditar))));
-            self.ir(Pagina::Voz, "atalho-ditar");
+        if grupos.is_empty() {
+            grupos.push((Fixo::Ditar, "", "atalho-ditar", vec!["?".into()]));
+        }
+        // As teclas encolhem juntas se a janela for estreita.
+        let ou = t!("or|keys");
+        let largo = |q: &mut Quadro, p: &str, k: f32| (q.d.largura(p, &Estilo::novo(22.0 * k).forte()) + 44.0 * k).max(72.0 * k);
+        let mut medir = |k: f32| {
+            let v: Vec<Vec<f32>> = grupos.iter().map(|g| g.3.iter().map(|p| largo(q, p, k)).collect()).collect();
+            let entre = q.d.largura(ou, &Estilo::novo(16.0 * k).forte()) + 44.0 * k;
+            let total = v.iter().map(|l| l.iter().sum::<f32>() + 12.0 * k * (l.len() - 1) as f32).sum::<f32>() + entre * (v.len() - 1) as f32;
+            (v, entre, total)
+        };
+        let total = medir(z).2;
+        let (meio, cabe) = livre(r, total);
+        let k = z * (cabe / total).min(1.0);
+        let (largos, entre, total) = medir(k);
+        let (vao, alto) = (12.0 * k, 72.0 * k);
+        let y = r.meio().1 - alto + 10.0 * z;
+        let e = Estilo::novo(22.0 * k).forte();
+        let mut x = meio - total / 2.0;
+        let mut mudar = None;
+        for (i, ((f, gesto, linha, partes), largos)) in grupos.iter().zip(&largos).enumerate() {
+            if i > 0 {
+                q.d.texto(ret(x, y, entre, alto), ou, &Estilo::novo(16.0 * k).forte().centro(), TINTA);
+                x += entre;
+            }
+            let l = largos.iter().sum::<f32>() + vao * (partes.len() - 1) as f32;
+            q.d.texto(ret(x - entre / 2.0, y - 32.0 * k, l + entre, 24.0 * k), gesto, &Estilo::novo(16.0 * k).forte().centro(), TINTA);
+            let nome = format!("{}: {}", f.nome(), t!("Change the keys"));
+            let s = q.tocar(id(("teclas da voz", *linha)), ret(x, y, l, alto), Papel::Botao, &nome);
+            q.dica(&s, t!("Change the keys"));
+            q.marca_foco(&s, q.t.raio(12.0));
+            // Apertadas enquanto o mouse está em cima: é o gesto.
+            let desce = q.liga(id(("teclas da voz g", *linha)), s.sobre, SALTO);
+            for (p, l) in partes.iter().zip(largos) {
+                let c = ret(x, y, *l, alto);
+                q.d.caixa(c.mover(0.0, 6.0 * k), 12.0 * k, TINTA.alfa(0.20 + 0.45 * viva));
+                let c = c.mover(0.0, 5.0 * k * desce);
+                q.d.caixa(c, 12.0 * k, TINTA.alfa(0.14).misturar(TINTA, viva));
+                q.d.texto(c, p, &e.centro(), TINTA.misturar(BRANCO, viva));
+                x += l + vao;
+            }
+            x -= vao;
+            if s.clicou {
+                mudar = Some((*f, *linha));
+            }
+        }
+        if let Some((f, linha)) = mudar {
+            self.pedir(Acao::Atalho(atalhos_tela::Pedido::Gravar(Qual::Fixo(f))));
+            self.ir(Pagina::Voz, linha);
         }
         // A faixa, como ela aparece no pé da tela.
         let dito = Estilo::novo(16.0 * z).meio();
@@ -206,7 +247,6 @@ impl Ajustes {
             Acao::Voz(Pedido::Por(Box::new(n)))
         };
         let (pacote, minha) = c.pacote();
-        let teclas = self.atalhos.cfg.fixos[Fixo::Ditar as usize].map(|c| c.nome());
 
         // Ligar, ou baixar antes.
         let nome = t!("Voice typing");
@@ -217,7 +257,13 @@ impl Ajustes {
             }
             q.progresso(li.ctl.centro(li.ctl.l, 6.0), v);
         } else if self.voz.pronto {
-            let como = teclas.as_ref().map_or(t!("Choose the keys below to start").into(), |t| tf!("Hold {t}, speak and release: the text goes where the cursor is. What you say never leaves this PC", t));
+            let (segurar, tocar) = self.teclas_da_voz();
+            let como = match (segurar.map(Combo::nome), tocar.map(Combo::nome)) {
+                (Some(a), Some(b)) => tf!("Hold {a}, or tap {b}, and speak: the text goes where the cursor is. What you say never leaves this PC", a, b),
+                (Some(t), None) => tf!("Hold {t}, speak and release: the text goes where the cursor is. What you say never leaves this PC", t),
+                (None, Some(t)) => tf!("Tap {t}, speak and tap again: the text goes where the cursor is. What you say never leaves this PC", t),
+                (None, None) => t!("Choose the keys below to start").into(),
+            };
             let li = l.linha(q, "ligar", nome, &como, 54.0);
             if l.chave(q, &li, nome, c.ligado) {
                 self.pedir(mudar(&|v| v.ligado = !v.ligado));
@@ -231,6 +277,7 @@ impl Ajustes {
             }
         }
         self.linha_atalho(q, l, Qual::Fixo(Fixo::Ditar), t!("Hold them to speak and release to write. Esc throws it away"));
+        self.linha_atalho(q, l, Qual::Fixo(Fixo::DitarToque), t!("One tap starts and another writes, without holding anything. Esc throws it away"));
 
         l.grupo(q, t!("What it understands"), "");
         let v = if pacote.linguas.len() > 4 { tf!("{} and {} more"; nome_da_lingua(minha), pacote.linguas.len() - 1) } else { nomes(pacote.linguas) };
@@ -264,7 +311,7 @@ impl Ajustes {
         let escolhida = entradas.iter().find(|a| Some(&a.id) == c.microfone.as_ref());
         let v = escolhida.map_or(t!("Same as Windows").to_string(), |a| a.nome.clone());
         let w = q.largura_seletor(&v);
-        let li = l.linha(q, "microfone", t!("Microphone"), t!("Open only while you hold the keys"), w);
+        let li = l.linha(q, "microfone", t!("Microphone"), t!("Open only while it's listening"), w);
         if l.seletor(q, &li, t!("Microphone"), &v) {
             let mut m = vec![ItemMenu::novo(t!("Same as Windows"), mudar(&|v| v.microfone = None)).marcado(escolhida.is_none())];
             m.extend(entradas.iter().map(|a| ItemMenu::novo(&a.nome, mudar(&|v| v.microfone = Some(a.id.clone()))).marcado(escolhida.is_some_and(|e| e.id == a.id))));

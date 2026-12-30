@@ -2,7 +2,8 @@
 //! esses: nada é guardado e nada entra em outros programas. O resto segue direto para o Windows. A única coisa enviada ao
 //! Windows é uma tecla sem função, para ele não abrir também o menu dele. Atalhos sem a tecla Windows não passam pelo gancho:
 //! quem cuida deles é o próprio Windows, com `RegisterHotKey`. A exceção é o de falar, que vale enquanto está apertado: só o gancho vê
-//! a tecla subir. Ele só existe com a voz ligada nos Ajustes.
+//! a tecla subir. O de falar com um toque pode ser uma tecla sozinha, como o Alt direito, e isso também só o gancho percebe. Os dois só
+//! existem com a voz ligada nos Ajustes.
 use super::arrasto;
 use std::{
     cell::{Cell, RefCell},
@@ -53,6 +54,8 @@ pub const VAZIA: usize = 198;
 pub const DITAR: usize = 34;
 pub const DITOU: usize = 35;
 pub const DITAR_NAO: usize = 36;
+/// O toque que começa ou acaba.
+pub const DITAR_TOQUE: usize = 37;
 /// Era do Windows e aqui não faz sentido: some.
 pub const NADA: usize = 199;
 /// `ENCAIXA + i`: as teclas do encaixe do Windows, na ordem de `encaixe::tecla`.
@@ -198,6 +201,23 @@ fn falar(mut f: Fala, c: Combo, agora: Combo, desce: bool) -> (Fala, Ouviu) {
     };
     (f, Ouviu { avisa, engole })
 }
+/// Mais que isto, em milissegundos, a tecla foi segurada: você ia escrever um "ç" com o AltGr e desistiu.
+const TOQUE: u32 = 400;
+/// O Ctrl que o Windows inventa junto com o AltGr vem com esta marca no lugar da tecla.
+const INVENTADO: u32 = 0x200;
+/// Uma tecla que desce e sobe sem mais nenhuma no meio. Guarda desde quando ela está sozinha.
+type Toque = Option<u32>;
+/// `nova`: desceu agora, não é a repetição. `so`: nenhuma outra tecla de atalho está apertada. Devolve se foi um toque.
+fn tocar(t: Toque, alvo: u8, k: u8, desce: bool, nova: bool, so: bool, quando: u32) -> (Toque, bool) {
+    match (k == alvo, desce) {
+        (true, true) if nova => (so.then_some(quando), false),
+        (true, true) => (t, false),
+        (true, false) => (None, t.is_some_and(|d| quando.wrapping_sub(d) <= TOQUE)),
+        // Qualquer outra tecla no meio: é o AltGr de sempre.
+        (false, true) => (None, false),
+        (false, false) => (t, false),
+    }
+}
 /// As combinações com a tecla Windows, e o que cada uma avisa.
 #[derive(Default)]
 struct Tabela {
@@ -208,6 +228,8 @@ struct Tabela {
     imprimir: Vec<(Combo, usize)>,
     /// Falar para digitar, com a voz ligada.
     ditar: Option<Combo>,
+    /// A tecla que, tocada sozinha, começa ou acaba um ditado.
+    toque: Option<u8>,
 }
 /// As combinações com que o Windows arruma janelas. Enquanto o winshell roda elas são dele: as que você não usa em outro atalho fazem o
 /// equivalente no jeito em uso, ou nada. `codigo` traduz um atalho nosso.
@@ -248,9 +270,15 @@ fn tabela(a: &Atalhos, modo: Modo, voz: bool) -> Tabela {
         Fixo::Todas => TODAS,
         Fixo::Capturar | Fixo::CapturarTecla => CAPTURAR,
         Fixo::CapturarTela => CAPTURAR_TELA,
+        Fixo::DitarToque => DITAR_TOQUE,
         f => ROLAR + f as usize - Fixo::GERAIS,
     };
-    let fixos = Fixo::TODOS.into_iter().filter(|f| *f != Fixo::Ditar && (rolaveis || !f.da_rolagem())).filter_map(|f| Some((a.fixos[f as usize]?, codigo(f))));
+    let vale = |f: &Fixo| match f {
+        Fixo::Ditar => false,
+        Fixo::DitarToque => voz,
+        f => rolaveis || !f.da_rolagem(),
+    };
+    let fixos = Fixo::TODOS.into_iter().filter(vale).filter_map(|f| Some((a.fixos[f as usize]?, codigo(f)))).filter(|x| !x.0.toque());
     let meus = a.meus.iter().enumerate().filter_map(|(i, m)| Some((m.combo?, MEU + i)));
     let (mut com_win, sem_win): (Vec<_>, Vec<_>) = fixos.chain(meus).partition(|x| x.0.win);
     let (imprimir, sem_win) = sem_win.into_iter().partition(|x| x.0.tecla == IMPRIMIR);
@@ -273,7 +301,8 @@ fn tabela(a: &Atalhos, modo: Modo, voz: bool) -> Tabela {
     let ditar = a.fixos[Fixo::Ditar as usize].filter(|_| voz);
     // O que você segura para falar vem antes do que o Windows fazia com as mesmas teclas.
     com_win.retain(|x| Some(x.0) != ditar);
-    Tabela { menu: a.menu, com_win, sem_win, imprimir, ditar }
+    let toque = a.fixos[Fixo::DitarToque as usize].filter(|c| voz && c.toque()).map(|c| c.tecla);
+    Tabela { menu: a.menu, com_win, sem_win, imprimir, ditar, toque }
 }
 thread_local!(static TABELA: RefCell<Tabela> = RefCell::default());
 fn buscar(c: Combo) -> Option<usize> {
@@ -302,6 +331,23 @@ unsafe extern "system" fn gancho(c: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let baixa = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
             let desce = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
             let combo = Combo { win: true, ctrl: baixa(VK_CONTROL), alt: baixa(VK_MENU), shift: baixa(VK_SHIFT), tecla: k.vkCode as u8 };
+            // O Ctrl inventado desce antes do AltGr e sobe antes dele: não conta como outra tecla.
+            let inventado = k.vkCode == VK_LCONTROL.0 as u32 && k.scanCode & INVENTADO != 0;
+            if let Some(alvo) = TABELA.with_borrow(|t| t.toque).filter(|_| !inventado) {
+                thread_local!(static SOZINHA: Cell<Toque> = const { Cell::new(None) });
+                let outras = [VK_SHIFT, VK_LWIN, VK_RWIN, VK_LMENU, VK_RMENU, VK_RCONTROL];
+                // Com o AltGr, o Ctrl da esquerda parece apertado.
+                let so = outras.into_iter().all(|v| v.0 as u8 == alvo || !baixa(v)) && (alvo == VK_RMENU.0 as u8 || !baixa(VK_LCONTROL));
+                let (t, tocou) = tocar(SOZINHA.get(), alvo, combo.tecla, desce, !baixa(VIRTUAL_KEY(alvo as u16)), so, k.time);
+                SOZINHA.set(t);
+                if tocou {
+                    if alvo == VK_RMENU.0 as u8 {
+                        // Num teclado sem AltGr, soltar o Alt sozinho abriria o menu do programa.
+                        SendInput(&[tecla(0xE8, KEYBD_EVENT_FLAGS(0)), tecla(0xE8, KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32);
+                    }
+                    let _ = PostMessageW(Some(HWND(JANELA.load(Relaxed) as _)), AVISO.load(Relaxed) as u32, WPARAM(DITAR_TOQUE), LPARAM(0));
+                }
+            }
             if let Some(c) = TABELA.with_borrow(|t| t.ditar) {
                 thread_local!(static FALA: Cell<Fala> = const { Cell::new(Fala { ativa: false, presa: false }) });
                 let agora = Combo { win: baixa(VK_LWIN) || baixa(VK_RWIN), ..combo };
@@ -442,14 +488,14 @@ pub fn vigiar(h: HWND, aviso: u32) {
 #[cfg(test)]
 mod testes {
     use super::{
-        falar, passo, tabela,
+        falar, passo, tabela, tocar,
         Acao::{self, *},
-        Estado, Fala, Ouviu,
+        Estado, Fala, Ouviu, Toque, TOQUE,
         Tecla::{self, *},
-        AREA, ARQUIVOS, DITAR, DITAR_NAO, DITOU, LEVA, MEU, OUTRA, PROGRAMA, ROLAR,
+        AREA, ARQUIVOS, DITAR, DITAR_NAO, DITAR_TOQUE, DITOU, LEVA, MEU, OUTRA, PROGRAMA, ROLAR,
     };
     use winshell::{
-        atalhos::{Atalhos, Combo, Fixo, Meu},
+        atalhos::{Atalhos, Combo, Fixo, Meu, ALT_DIREITO, CTRL_DIREITO},
         rolagem::Modo,
     };
     const E: Tecla = Nossa(10);
@@ -622,6 +668,58 @@ mod testes {
         // Com outra tecla junto é outra combinação.
         let c = Combo { win: false, ctrl: true, ..Combo::win(ESPACO) };
         assert_eq!(falar(Fala::default(), c, Combo { shift: true, ..c }, true).1, Ouviu { avisa: None, engole: false });
+    }
+    /// O Alt direito, como a barra vê: a tecla, se desce, se já estava apertada e quando. Devolve quantos toques foram.
+    fn toques(l: &[(u8, bool, bool, u32)]) -> usize {
+        let mut t: Toque = None;
+        l.iter()
+            .filter(|(k, desce, ja, quando)| {
+                let r = tocar(t, ALT_DIREITO, *k, *desce, !ja, true, *quando);
+                t = r.0;
+                r.1
+            })
+            .count()
+    }
+    const ALTGR: u8 = ALT_DIREITO;
+    #[test]
+    fn um_toque_no_alt_direito() {
+        assert_eq!(toques(&[(ALTGR, true, false, 1000), (ALTGR, false, true, 1090)]), 1);
+        // Um para começar e outro para acabar.
+        assert_eq!(toques(&[(ALTGR, true, false, 0), (ALTGR, false, true, 90), (ALTGR, true, false, 5000), (ALTGR, false, true, 5080)]), 2);
+        // O relógio do Windows dá a volta a cada 49 dias.
+        assert_eq!(toques(&[(ALTGR, true, false, u32::MAX - 20), (ALTGR, false, true, 60)]), 1);
+    }
+    #[test]
+    fn o_altgr_continua_escrevendo() {
+        // AltGr + C escreve "ç", com a letra solta antes ou depois dele.
+        assert_eq!(toques(&[(ALTGR, true, false, 0), (b'C', true, true, 80), (b'C', false, true, 120), (ALTGR, false, true, 160)]), 0);
+        assert_eq!(toques(&[(ALTGR, true, false, 0), (b'C', true, true, 80), (ALTGR, false, true, 120), (b'C', false, false, 160)]), 0);
+        // Segurou e desistiu, com ou sem a repetição do teclado.
+        assert_eq!(toques(&[(ALTGR, true, false, 0), (ALTGR, false, true, TOQUE + 1)]), 0);
+        assert_eq!(toques(&[(ALTGR, true, false, 0), (ALTGR, true, true, 300), (ALTGR, true, true, 330), (ALTGR, false, true, 900)]), 0);
+        // A repetição depois da letra não faz a tecla parecer sozinha.
+        assert_eq!(toques(&[(ALTGR, true, false, 0), (b'C', true, true, 50), (b'C', false, true, 90), (ALTGR, true, true, 100), (ALTGR, false, true, 150)]), 0);
+        // Uma subida que veio sem a descida, e outra tecla que não é a escolhida.
+        assert_eq!(toques(&[(ALTGR, false, true, 10), (CTRL_DIREITO, true, false, 20), (CTRL_DIREITO, false, false, 60)]), 0);
+        // Com Shift ou Win já apertados é outra coisa.
+        let (t, _) = tocar(None, ALTGR, ALTGR, true, true, false, 0);
+        assert!(!tocar(t, ALTGR, ALTGR, false, false, false, 50).1);
+    }
+    #[test]
+    fn o_toque_so_com_a_voz_ligada() {
+        let mut a = Atalhos::default();
+        for ligada in [false, true] {
+            let t = tabela(&a, Modo::Soltas, ligada);
+            assert_eq!(t.toque, ligada.then_some(ALT_DIREITO));
+            // O Windows não aceita um Alt sozinho como atalho: nem se pede.
+            assert!(t.sem_win.iter().chain(&t.com_win).chain(&t.imprimir).all(|x| x.1 != DITAR_TOQUE && !x.0.toque()));
+        }
+        // Uma combinação comum segue o caminho das outras.
+        for c in [Combo { ctrl: true, shift: true, ..Combo::sozinha(b'D') }, Combo::win(b'H')] {
+            a.fixos[Fixo::DitarToque as usize] = Some(c);
+            let tem = |t: super::Tabela| t.toque.is_none() && t.sem_win.iter().chain(&t.com_win).any(|x| *x == (c, DITAR_TOQUE));
+            assert!(tem(tabela(&a, Modo::Soltas, true)) && !tem(tabela(&a, Modo::Soltas, false)));
+        }
     }
     #[test]
     fn falar_so_com_a_voz_ligada() {

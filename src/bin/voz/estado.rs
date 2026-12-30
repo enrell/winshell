@@ -3,6 +3,12 @@ use std::time::Instant;
 
 /// Menos que isto foi um toque nas teclas, não um ditado.
 pub const TOQUE: f64 = 0.35;
+/// Ninguém segura as teclas tanto tempo: a barra perdeu a subida delas.
+const LIMITE: f64 = 300.0;
+/// Sem segurar nada dá para falar bem mais. O som fica na memória até o fim: 4 MB por minuto.
+const LIMITE_SOLTO: f64 = 900.0;
+/// Sem segurar nada, um minuto sem nenhuma palavra nova: você esqueceu o microfone aberto.
+const CALADO: f64 = 60.0;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Fase {
@@ -22,6 +28,10 @@ pub struct Estado {
     pub lingua: Option<String>,
     /// De 0 a 1: o quanto o microfone está ouvindo.
     pub nivel: f32,
+    /// Começou com um toque: nada está sendo segurado, e estas são as teclas que acabam.
+    pub solto: Option<String>,
+    /// Quando ouviu a última palavra nova.
+    pub mudou: f64,
     pub desde: f64,
     pub agora: f64,
     pub fechando: bool,
@@ -29,7 +39,7 @@ pub struct Estado {
 }
 impl Default for Estado {
     fn default() -> Self {
-        Estado { fase: Fase::Parado, texto: String::new(), lingua: None, nivel: 0.0, desde: 0.0, agora: 0.0, fechando: false, nasceu: Instant::now() }
+        Estado { fase: Fase::Parado, texto: String::new(), lingua: None, nivel: 0.0, solto: None, mudou: 0.0, desde: 0.0, agora: 0.0, fechando: false, nasceu: Instant::now() }
     }
 }
 impl Estado {
@@ -39,11 +49,20 @@ impl Estado {
     pub fn aberto(&self) -> bool {
         self.fase != Fase::Parado
     }
+    /// A fase para quem decide o que fazer: a faixa que está sumindo ainda mostra a dela, mas já acabou.
+    pub fn vale(&self) -> Fase {
+        if self.fechando {
+            Fase::Parado
+        } else {
+            self.fase.clone()
+        }
+    }
     fn entrar(&mut self, f: Fase) {
         (self.fase, self.desde, self.fechando, self.nivel) = (f, self.agora, false, 0.0);
     }
-    pub fn comecar(&mut self) {
+    pub fn comecar(&mut self, solto: Option<String>) {
         self.entrar(Fase::Ouvindo);
+        (self.solto, self.mudou) = (solto, self.agora);
         self.texto.clear();
         self.lingua = None;
     }
@@ -69,7 +88,22 @@ impl Estado {
     /// A prévia atrasada de um ditado que já acabou não interessa.
     pub fn ouvir(&mut self, lingua: Option<String>, texto: String) {
         if self.fase == Fase::Ouvindo && !texto.is_empty() {
+            if texto != self.texto {
+                self.mudou = self.agora;
+            }
             (self.lingua, self.texto) = (lingua, texto);
+        }
+    }
+    /// O microfone está aberto sem ninguém segurando nada.
+    pub fn maos_livres(&self) -> bool {
+        self.vale() == Fase::Ouvindo && self.solto.is_some()
+    }
+    /// Passou da conta: as teclas ficaram presas, ou você esqueceu o microfone aberto.
+    pub fn esquecido(&self) -> bool {
+        let desde = self.agora - self.desde;
+        match self.solto {
+            Some(_) => self.agora - self.mudou > CALADO || desde > LIMITE_SOLTO,
+            None => desde > LIMITE,
         }
     }
     /// Quanto tempo um recado fica: o de ler.
@@ -90,9 +124,40 @@ pub fn volume(v: &[f32]) -> f32 {
 mod testes {
     use super::*;
     #[test]
+    fn microfone_esquecido() {
+        let mut e = Estado::default();
+        e.comecar(Some("Alt direito".into()));
+        assert!(e.maos_livres());
+        // Quem continua falando não é interrompido.
+        for i in 0..10 {
+            e.agora += 50.0;
+            assert!(!e.esquecido(), "{i}");
+            e.ouvir(None, format!("palavra {i}"));
+        }
+        // A mesma prévia de novo não é uma palavra nova.
+        e.agora += 40.0;
+        e.ouvir(None, "palavra 9".into());
+        e.agora += 21.0;
+        assert!(e.esquecido());
+        // Jogado fora: enquanto a faixa some, um toque já é o começo de outro.
+        e.fechar();
+        assert!(e.aberto() && !e.maos_livres() && e.vale() == Fase::Parado);
+        e.comecar(Some(String::new()));
+        assert!(e.maos_livres());
+        e.agora += 1.0;
+        e.terminar();
+        assert!(!e.maos_livres());
+        // Segurando, o silêncio não conta.
+        e.comecar(None);
+        e.agora += 120.0;
+        assert!(!e.esquecido() && !e.maos_livres());
+        e.agora += 200.0;
+        assert!(e.esquecido());
+    }
+    #[test]
     fn um_toque_nao_e_um_ditado() {
         let mut e = Estado::default();
-        e.comecar();
+        e.comecar(None);
         e.agora += 0.1;
         assert!(!e.terminar() && e.fase == Fase::Ouvindo);
         e.agora += 1.0;
@@ -101,7 +166,7 @@ mod testes {
     #[test]
     fn previa_atrasada() {
         let mut e = Estado::default();
-        e.comecar();
+        e.comecar(None);
         e.ouvir(Some("pt".into()), "Olá".into());
         // Uma prévia vazia não apaga o que já se leu.
         e.ouvir(Some("pt".into()), String::new());
@@ -110,7 +175,7 @@ mod testes {
         e.terminar();
         e.ouvir(Some("en".into()), "Hello".into());
         assert_eq!((e.texto.as_str(), e.lingua.as_deref()), ("Olá", Some("pt")));
-        e.comecar();
+        e.comecar(None);
         assert!(e.texto.is_empty() && e.lingua.is_none());
     }
     #[test]

@@ -15,13 +15,15 @@ use windows::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::WindowsAndMessaging::*,
 };
-use winshell::atalhos::{modificador, Combo};
+use winshell::atalhos::{modificador, Combo, ALT_DIREITO};
 
 #[derive(Debug, Default)]
 struct Escuta {
     /// Teclas que desceram aqui e ainda não subiram.
     presas: Vec<u8>,
     fim: Option<Option<Combo>>,
+    /// Uma tecla sozinha, como o Alt direito, também serve: vale quando sobe, porque antes podia ser o começo de uma combinação.
+    toque: bool,
 }
 impl Escuta {
     fn tem(&self, l: &[u8]) -> bool {
@@ -33,7 +35,13 @@ impl Escuta {
             // A subida de algo apertado antes de começar pertence a outro.
             let antes = self.presas.len();
             self.presas.retain(|x| *x != k);
-            return self.presas.len() != antes;
+            let nossa = self.presas.len() != antes;
+            // Com o AltGr o Windows inventa um Ctrl da esquerda, que não conta.
+            let so = Combo::sozinha(k);
+            if nossa && self.toque && self.fim.is_none() && so.toque() && self.presas.iter().all(|x| k == ALT_DIREITO && *x == 0xA2) {
+                self.fim = Some(Some(so));
+            }
+            return nossa;
         }
         if self.presas.contains(&k) {
             return true;
@@ -72,7 +80,8 @@ unsafe extern "system" fn gancho(c: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 /// Uma gravação em andamento. Soltar isto encerra.
 pub struct Captura(Arc<AtomicBool>);
 impl Captura {
-    pub fn comecar(canal: Canal) -> Captura {
+    /// `toque`: uma tecla sozinha também serve.
+    pub fn comecar(canal: Canal, toque: bool) -> Captura {
         let parar = Arc::new(AtomicBool::new(false));
         let p = parar.clone();
         std::thread::spawn(move || unsafe {
@@ -80,6 +89,7 @@ impl Captura {
                 canal.mandar(Novidade::Teclas(None));
                 return;
             };
+            ESCUTA.with_borrow_mut(|e| e.toque = toque);
             let desde = Instant::now();
             let mut acabou: Option<Instant> = None;
             let mut m = MSG::default();
@@ -128,6 +138,32 @@ mod testes {
         assert!(!e.tecla(b'X', true));
         assert!(e.tecla(b'Y', false) && e.tecla(0xA0, false) && e.tecla(0x5B, false));
         assert!(e.presas.is_empty());
+    }
+    #[test]
+    fn uma_tecla_sozinha() {
+        let novo = |toque| Escuta { toque, ..Default::default() };
+        // O AltGr: o Ctrl inventado desce antes, e a ordem das subidas não importa.
+        for subidas in [[0xA2, ALT_DIREITO], [ALT_DIREITO, 0xA2]] {
+            let mut e = novo(true);
+            assert!(e.tecla(0xA2, true) && e.tecla(ALT_DIREITO, true));
+            assert_eq!(e.fim, None);
+            assert!(subidas.into_iter().all(|k| e.tecla(k, false)));
+            assert_eq!(e.fim, Some(Some(Combo::sozinha(ALT_DIREITO))));
+        }
+        // Com outra tecla é uma combinação.
+        let mut e = novo(true);
+        e.tecla(ALT_DIREITO, true);
+        e.tecla(b'D', true);
+        e.tecla(b'D', false);
+        e.tecla(ALT_DIREITO, false);
+        assert_eq!(e.fim.unwrap().unwrap().nome(), "Alt + D");
+        // Nos outros atalhos, e com as teclas da esquerda, continua esperando.
+        for (toque, k) in [(false, ALT_DIREITO), (true, 0xA4), (true, 0xA0), (true, 0x5B)] {
+            let mut e = novo(toque);
+            e.tecla(k, true);
+            e.tecla(k, false);
+            assert_eq!(e.fim, None, "{k:X}");
+        }
     }
     #[test]
     fn esc_desiste() {

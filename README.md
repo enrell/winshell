@@ -33,7 +33,7 @@ To change your choices or remove it, go to Windows Settings, **Apps**, **Install
 | `Win` `E` | Files |
 | `Win` `I` | Settings |
 | `Win` `V` | What you copied |
-| Hold `Ctrl` `Space` | Type with your voice, once turned on in Settings |
+| Hold `Ctrl` `Space`, or tap the right `Alt` | Type with your voice, once turned on in Settings |
 | `Print Screen`, or `Win` `Shift` `S` | Capture part of the screen; with `Win` `Print Screen`, all of it |
 | `Win` `A` / `Win` `N` | Quick settings / notifications |
 | `Win` `Tab` | See every open window at once |
@@ -123,7 +123,7 @@ Text, links, colors and images, encrypted on disk with a key only your account o
 ![Clipboard](docs/images/clipboard.png)
 
 ### Voice typing
-Hold `Ctrl` `Space`, speak, release: the text goes where the cursor is, in any program, offline. It follows your Windows language (37 models, more than 60 languages) and tells yours from English by itself. With Intel integrated graphics the processor stays almost free. Off until you turn it on. [How it works, numbers and limits](docs/voice.md).
+Hold `Ctrl` `Space`, speak, release: the text goes where the cursor is, in any program, offline. Or tap the right `Alt` to start and again to finish, with nothing to hold. It follows your Windows language (37 models, more than 60 languages) and tells yours from English by itself. With Intel integrated graphics the processor stays almost free. Off until you turn it on. [How it works, numbers and limits](docs/voice.md).
 
 ### Player
 Videos and music, with subtitles, audio tracks, speed, a queue made from the folder and a picture of each moment on the timeline. It continues where you stopped, and music takes on the color of its cover.

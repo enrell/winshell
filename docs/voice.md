@@ -1,6 +1,15 @@
 # Voice typing
 
-Hold `Ctrl` `Space`, speak, release: the text goes where the cursor is, in any program. `Esc` while holding throws it away. A strip at the bottom of the screen shows what it's hearing.
+There are two ways to speak, and both work at the same time:
+
+- **Hold** `Ctrl` `Space`, speak, release.
+- **Tap** the right `Alt`, speak, tap it again. Nothing to hold, so it suits longer texts.
+
+Either way the text goes where the cursor is, in any program, when you finish. `Esc` throws it away. A strip at the bottom of the screen shows what it's hearing.
+
+If you only want one of them, leave the other without a shortcut in Settings.
+
+On keyboards where the right `Alt` is `AltGr`, it still types its characters: a tap only counts when no other key is pressed and it's shorter than 0.4 s. `Esc` belongs to winshell only while it's listening. After a minute without a new word, or 15 minutes in all, it finishes by itself and writes what it heard, so a forgotten microphone doesn't stay open.
 
 Turn it on in Settings, **Voice typing**. The first time, it downloads a voice model of about 40 MB. The keys, the languages, the microphone and what runs it can be changed there.
 
@@ -14,7 +23,7 @@ One phrase is in one language: mixing two in the same phrase doesn't work.
 
 ## Privacy
 
-What you say is recognized on this PC and never saved. The microphone is open only while you hold the keys, and Windows shows its icon meanwhile. The only connection is the download of the model, from [Hugging Face](https://huggingface.co/TelegramMessenger/TinyASR), always the same revision and checked against a SHA-256 in the code. The text is typed, not pasted: what you had copied stays there.
+What you say is recognized on this PC and never saved. The microphone is open only while the strip is listening, and Windows shows its icon meanwhile. The only connection is the download of the model, from [Hugging Face](https://huggingface.co/TelegramMessenger/TinyASR), always the same revision and checked against a SHA-256 in the code. The text is typed, not pasted: what you had copied stays there.
 
 ## What runs it
 
@@ -32,7 +41,7 @@ A strong processor is a little faster; the graphics use a third of its time and 
 
 11 of the 37 models run on the graphics card, Portuguese, English, Spanish, French, German and Chinese among them. The others run on the processor.
 
-The model takes about 110 MB while loaded, in a process of its own that starts when you press the keys and leaves after 10 minutes without use. The part that waits takes 2 to 24 MB.
+The model takes about 110 MB while loaded, in a process of its own that starts when you begin to speak and leaves after 10 minutes without use. The part that waits takes 2 to 24 MB. While you speak, the sound itself takes about 8 MB per minute, given back at the end.
 
 ## Limits
 

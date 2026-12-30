@@ -94,6 +94,7 @@ const NOSSOS: &[(Pagina, &str, &str, &str)] = &[
     (Aplicativos, "texto", marca!("What opens text"), "txt md json bloco de notas editor notepad"),
     (Voz, "ligar", marca!("Voice typing"), "voice typing ditado ditar digitar falando falar voz fala microfone reconhecimento de fala transcrever transcricao dictation dictate speech to text recognition transcribe whisper asr"),
     (Voz, "atalho-ditar", marca!("Shortcut for voice typing"), "ditado falar voz teclas ctrl espaco segurar dictation speak keys space hold push to talk"),
+    (Voz, "atalho-ditartoque", marca!("Shortcut to speak without holding"), "ditado falar voz tecla alt direito altgr tocar toque sem segurar maos livres dictation speak right alt tap toggle hands free key"),
     (Voz, "lingua", marca!("Language you speak"), "ditado voz lingua portugues ingles automatico dictation voice language automatic"),
     (Voz, "onde", marca!("Where voice typing runs"), "gpu placa intel integrada processador cpu ditado voz graphics integrated processor dictation"),
     (Windows, "atualizacoes", marca!("Windows updates"), "update windows update atualizar patch correcao reiniciar upgrade fix restart"),
@@ -394,6 +395,8 @@ mod testes {
             ("print", Atalhos, "atalho-capturar"),
             ("ditado", Voz, "ligar"),
             ("voice typing", Voz, "ligar"),
+            ("falar sem segurar", Voz, "atalho-ditartoque"),
+            ("alt direito", Voz, "atalho-ditartoque"),
             ("atalhos", Atalhos, ""),
             ("shortcuts", Atalhos, ""),
         ] {

@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 **New**
 
-- **Voice typing.** Hold `Ctrl` `Space`, speak and release: the text goes where the cursor is, in any program. It works offline and what you say never leaves the PC. The model, about 40 MB, is the one for your Windows language and is downloaded when you turn it on; when it also knows English, winshell finds out which one you're speaking. With Intel integrated graphics the processor stays almost free. The keys, languages, microphone and what runs it are in Settings, **Voice typing**. [How it works](docs/voice.md)
+- **Voice typing.** Hold `Ctrl` `Space`, speak and release: the text goes where the cursor is, in any program. Or tap the right `Alt`, speak without holding anything and tap it again; `AltGr` still types its characters. It works offline and what you say never leaves the PC. The model, about 40 MB, is the one for your Windows language and is downloaded when you turn it on; when it also knows English, winshell finds out which one you're speaking. With Intel integrated graphics the processor stays almost free. The keys, languages, microphone and what runs it are in Settings, **Voice typing**. [How it works](docs/voice.md)
 
 ## 0.5.1
 

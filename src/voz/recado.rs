@@ -7,8 +7,8 @@ use windows::{
 };
 
 pub const PROGRAMA: &str = "winshell-voz.exe";
-/// A janela oculta dele.
-pub const VOZ: PCWSTR = w!("WinshellVoz");
+/// A janela oculta dele. A das compilações de teste é outra: uma não manda na que você usa.
+pub const VOZ: PCWSTR = if cfg!(debug_assertions) { w!("WinshellVozTeste") } else { w!("WinshellVoz") };
 
 /// As teclas desceram.
 pub const COMECAR: u32 = WM_APP + 1;
@@ -18,6 +18,8 @@ pub const TERMINAR: u32 = WM_APP + 2;
 pub const DESISTIR: u32 = WM_APP + 3;
 /// Está aí?
 pub const OI: u32 = WM_APP + 4;
+/// Um toque: começa ou, se já está ouvindo, escreve o que ouviu. Quem sabe qual dos dois é ele, que pode ter parado por conta própria.
+pub const ALTERNAR: u32 = WM_APP + 5;
 
 /// `false`: ele não está aberto.
 pub fn mandar(m: u32) -> bool {

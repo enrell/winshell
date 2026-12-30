@@ -725,6 +725,13 @@ impl Central {
                 }
                 return;
             }
+            teclado::DITAR_TOQUE => {
+                if !voz::recado::mandar(voz::recado::ALTERNAR) {
+                    self.voz_caiu.set(0);
+                    self.abrir_voz("--tocar");
+                }
+                return;
+            }
             teclado::DITOU | teclado::DITAR_NAO => {
                 voz::recado::mandar(if w == teclado::DITOU { voz::recado::TERMINAR } else { voz::recado::DESISTIR });
                 return;

@@ -5,7 +5,7 @@ use windows::{
     Win32::{System::Com::*, UI::Shell::*},
 };
 use winshell::{
-    atalhos::{self, Atalhos, Combo, Fixo, Meu},
+    atalhos::{self, Atalhos, Combo, Fixo, Meu, ALT_DIREITO, CTRL_DIREITO},
     ui::*,
 };
 
@@ -59,7 +59,7 @@ impl Mesa {
     }
     /// Por que essa combinação não serve para `q`. `None`: pode.
     fn recusa(&self, q: Qual, c: Combo) -> Option<String> {
-        if let Err(t) = c.serve() {
+        if let Err(t) = c.serve().or_else(|t| if aceita_toque(q) && c.toque() { Ok(()) } else { Err(t) }) {
             return Some(t.into());
         }
         let mut outros = Mesa { cfg: self.cfg.clone(), gravando: None };
@@ -69,6 +69,9 @@ impl Mesa {
         }
         c.escreve().map(|l| tf!("On your keyboard, {} types \"{l}\".", l; c.nome()))
     }
+}
+fn aceita_toque(q: Qual) -> bool {
+    matches!(q, Qual::Fixo(f) if f.aceita_toque())
 }
 /// Onde a linha de cada um está, para a busca e para o teclado do palco.
 fn linha(q: Qual) -> String {
@@ -132,7 +135,7 @@ impl Ajustes {
         match p {
             Pedido::Gravar(qual) => {
                 let canal = self.motor.as_ref().map(|m| m.canal.clone()).filter(|_| escrita::permitido().is_ok());
-                self.atalhos.gravando = Some((qual, canal.map(Captura::comecar)));
+                self.atalhos.gravando = Some((qual, canal.map(|c| Captura::comecar(c, aceita_toque(qual)))));
                 return;
             }
             Pedido::Por(qual, c) => {
@@ -230,10 +233,10 @@ impl Ajustes {
         let menu = (0u8, t!("Win alone: launcher").to_string(), "menu".to_string());
         let mut x = x0;
         for (nome, l, acesa) in [
-            ("Ctrl", 1.3, combos.iter().any(|c| c.ctrl)),
+            ("Ctrl", 1.3, combos.iter().any(|c| c.ctrl || c.tecla == CTRL_DIREITO)),
             ("Shift", 1.3, combos.iter().any(|c| c.shift)),
             ("Win", 1.3, cfg.menu || cfg.numeros || combos.iter().any(|c| c.win)),
-            ("Alt", 1.3, combos.iter().any(|c| c.alt)),
+            ("Alt", 1.3, combos.iter().any(|c| c.alt || c.tecla == ALT_DIREITO)),
             (t!("Space"), 5.0, combos.iter().any(|c| c.tecla == 0x20)),
         ] {
             let l = l * (p + v) - v;
@@ -283,6 +286,7 @@ impl Ajustes {
                 Fixo::Todas => t!("Every window side by side. Click one to go to it"),
                 Fixo::Copias => t!("Search and paste again. Ctrl + Shift + V pastes text only in any program"),
                 Fixo::Ditar => t!("Hold them to speak and release to write. Works with Voice typing on"),
+                Fixo::DitarToque => t!("One tap starts and another writes. Works with Voice typing on"),
                 Fixo::FecharJanela => t!("The one in use. The program may still ask if you want to save"),
                 _ => t!("The one from winshell"),
             };
@@ -396,6 +400,10 @@ mod testes {
         m.por(Qual::Fixo(Fixo::Arquivos), None);
         assert_eq!(m.recusa(Qual::Fixo(Fixo::Notas), e), None);
         assert!(m.recusa(Qual::Meu(7), Combo::win(b'L')).is_some());
+        // O Alt direito sozinho só serve para falar com um toque.
+        let alt = Combo::sozinha(ALT_DIREITO);
+        assert_eq!(m.recusa(Qual::Fixo(Fixo::DitarToque), alt), None);
+        assert!(m.recusa(Qual::Fixo(Fixo::Ditar), alt).is_some() && m.recusa(Qual::Meu(7), alt).is_some());
         m.por(Qual::Meu(7), Some(e));
         assert_eq!(linha(Qual::Fixo(Fixo::Arquivos)), "atalho-arquivos");
     }
