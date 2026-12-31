@@ -80,6 +80,8 @@ const DEVOLVER: usize = 13;
 const ENCAIXE: usize = 14;
 /// O programa de voz saiu, ou você mudou algo nele.
 const VOZ: usize = 15;
+/// Devolve a prioridade à bandeja depois da inicialização da barra de tarefas do Skydive.
+const RETOMAR_BANDEJA: usize = 16;
 /// Quantas vezes insistir quando a do Explorer não sai da frente.
 const INSISTIR: u8 = 20;
 
@@ -108,6 +110,8 @@ pub struct Central {
     reservado_doca: Cell<Option<RECT>>,
     visao: Cell<Option<Punho>>,
     bandeja: Cell<HWND>,
+    cedida: Cell<bool>,
+    skydive: Cell<u32>,
     rastro: RefCell<Rastreador>,
     vigia: RefCell<Vigia>,
     /// Escala que cada janela nossa acha que tem.
@@ -157,6 +161,13 @@ pub fn sair() {
         recado::mandar(recado::COPIAS, WM_CLOSE, 0, 0);
         voz::recado::mandar(WM_CLOSE);
         c.postar(WM_CLOSE, 0, 0);
+    }
+}
+pub fn preparar_abertura(alvo: &str) {
+    if bandeja::abre_skydive(alvo) {
+        if let Some(c) = atual() {
+            c.ceder_bandeja();
+        }
     }
 }
 pub fn devolver_teclado() {
@@ -230,6 +241,8 @@ impl Central {
             reservado_doca: Cell::new(None),
             visao: Cell::new(None),
             bandeja: Cell::default(),
+            cedida: Cell::new(false),
+            skydive: Cell::new(0),
             rastro: RefCell::default(),
             vigia: RefCell::default(),
             escalas: RefCell::default(),
@@ -935,6 +948,42 @@ pub fn correr(args: &[String]) -> Result<()> {
         Ok(())
     }
 }
+/// Exercita a API que precisa da barra do Explorer. Só numa sessão de teste, com o Explorer ativo.
+#[cfg(all(test, debug_assertions))]
+#[test]
+#[ignore = "altera a ordem das bandejas por um instante"]
+fn abertura_skydive() -> Result<()> {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    let iniciar_barra = || unsafe {
+        let lista: ITaskbarList = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)?;
+        lista.HrInit()
+    };
+    let inst = tela::iniciar()?;
+    iniciar_barra()?;
+    let h = janela_crua(inst, w!("WinshellTesteBandeja"), Some(ouvir), WS_EX_NOACTIVATE)?;
+    let c = Central::novo(h, Modo::Ensaio, false);
+    CENTRAL.with(|x| *x.borrow_mut() = Some(c.clone()));
+    let b = bandeja::criar(inst, Some(espiar_bandeja))?;
+    c.bandeja.set(b);
+    bandeja::manter_na_frente(b);
+    assert!(bandeja::na_frente(b));
+    preparar_abertura(r"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App");
+    assert!(bandeja::na_frente(b));
+    preparar_abertura(r"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!Skydive");
+    c.guardar_lugar();
+    bandeja::com_a_do_explorer(b, || {});
+    assert!(!bandeja::na_frente(b));
+    iniciar_barra()?;
+    ui::medidas::passar(1800);
+    assert!(bandeja::na_frente(b));
+    CENTRAL.with(|x| x.borrow_mut().take());
+    unsafe {
+        DestroyWindow(b)?;
+        DestroyWindow(h)?;
+    }
+    iniciar_barra()
+}
+
 /// A janela da barra, ainda escondida.
 fn nascer(c: &Rc<Central>) -> Result<()> {
     let b = c.abrir("WinshellTopo", t!("Bar"), false, barra::Barra::nova(c.clone())).ok_or_else(Error::from_thread)?;

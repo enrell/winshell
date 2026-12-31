@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+**Fixed**
+
+- Skydive could close during setup or startup while winshell was running. Its taskbar integration can now initialize, and winshell restores its notification area afterward.
+
 ## 0.6.0
 
 **New**

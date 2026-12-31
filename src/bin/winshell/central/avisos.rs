@@ -157,13 +157,34 @@ impl Central {
             }
         }
     }
+    /// O lançador antecipa a troca. A primeira janela também cobre a partida a frio do ChatGPT
+    /// e a abertura por fora do winshell. Cada aviso renova o mesmo relógio.
+    pub(super) fn ceder_bandeja(&self) {
+        if bandeja::ceder(self.bandeja.get()) {
+            self.cedida.set(true);
+            self.em(RETOMAR_BANDEJA, 1500);
+        }
+    }
+    fn retomar_bandeja(&self) {
+        if self.cedida.replace(false) {
+            self.bandeja_na_frente();
+            // Os programas podem ter mandado ícones só ao Explorer durante a troca.
+            if self.manda() {
+                self.tentativas.set(0);
+                self.pedir_icones();
+            }
+        }
+    }
     /// Põe a nossa bandeja à frente. Devolve se ela tinha ficado para trás.
     fn bandeja_na_frente(&self) -> bool {
         let b = self.bandeja.get();
-        !b.is_invalid() && bandeja::manter_na_frente(b)
+        !self.cedida.get() && !b.is_invalid() && bandeja::manter_na_frente(b)
     }
     /// Os programas só respondem uma vez, a quem estiver na frente naquela hora: o pedido espera a nossa vez, e depois confere.
     fn pedir_icones(&self) {
+        if self.cedida.get() {
+            return;
+        }
         self.bandeja_na_frente();
         if self.tentativas.get() < INSISTIR && !bandeja::na_frente(self.bandeja.get()) {
             self.tentativas.set(self.tentativas.get() + 1);
@@ -342,6 +363,7 @@ impl Central {
                 vigia::JANELAS => self.reler_logo(),
                 vigia::TAMANHO => self.juntar(CHEIA, 120),
                 vigia::NATIVA => self.juntar(NATIVA, 60),
+                vigia::SKYDIVE if self.skydive.replace(l as u32) != l as u32 => self.ceder_bandeja(),
                 vigia::TERMINOU => self.juntar(LIMPAR, 100),
                 vigia::PEGOU => {
                     self.faixa_pegou(l);
@@ -373,6 +395,7 @@ impl Central {
                         self.faixa_maximizou();
                     }
                     NATIVA => self.guardar_lugar(),
+                    RETOMAR_BANDEJA => self.retomar_bandeja(),
                     PEDIR => self.pedir_icones(),
                     CONFERIR => self.conferir_icones(),
                     COPIAS => self.cuidar_copias(),

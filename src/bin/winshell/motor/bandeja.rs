@@ -221,15 +221,41 @@ pub fn criar(inst: HINSTANCE, f: WNDPROC) -> Result<HWND> {
 /// Faz algo com a do Explorer na frente por um instante. Um pedido de espaço na tela feito por este programa se perde se passar pela
 /// nossa: o Windows responde que sim e não muda nada.
 pub fn com_a_do_explorer(h: HWND, f: impl FnOnce()) {
-    unsafe {
-        if let Some(real) = nativa::barra().filter(|_| !h.is_invalid()) {
-            let _ = SetWindowPos(h, Some(real), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
+    // Uma reserva pode acontecer no meio da abertura do Skydive. Respeita quem já estava à frente.
+    let voltar = !h.is_invalid() && na_frente(h);
+    if voltar {
+        ceder(h);
     }
     f();
-    if !h.is_invalid() {
+    if voltar {
         manter_na_frente(h);
     }
+}
+/// ITaskbarList::HrInit precisa encontrar a Shell_TrayWnd do Explorer, mesmo escondida.
+/// Repassar mensagens não basta: o Windows escolhe a janela antes de mandar qualquer uma.
+pub fn ceder(h: HWND) -> bool {
+    let Some(real) = nativa::barra().filter(|_| !h.is_invalid()) else { return false };
+    unsafe { SetWindowPos(h, Some(real), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).is_ok() }
+}
+
+pub fn abre_skydive(alvo: &str) -> bool {
+    alvo.eq_ignore_ascii_case(r"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!Skydive")
+        || alvo.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case("openai-skydive-taskbar.exe"))
+}
+
+/// Também pode nascer pelo ChatGPT. Só consulta o executável para as classes usadas na abertura.
+pub fn janela_skydive(h: HWND) -> Option<u32> {
+    let mut b = [0u16; 80];
+    let n = unsafe { GetClassNameW(h, &mut b) } as usize;
+    if n < 23 {
+        return None;
+    }
+    let classe = String::from_utf16_lossy(&b[..n]);
+    if !classe.starts_with("OpenAI.Skydive.Taskbar.") && classe != "WinUIDesktopWin32WindowClass" {
+        return None;
+    }
+    let pid = processo(h.0 as isize);
+    executavel(pid)?.ends_with(r"\skydive\skydive.exe").then_some(pid)
 }
 /// É a nossa que os programas acham?
 pub fn na_frente(h: HWND) -> bool {
@@ -295,6 +321,15 @@ fn caminho_inteiro(c: &str) -> Option<String> {
 #[cfg(test)]
 mod testes {
     use super::*;
+    #[test]
+    fn entrada_do_skydive() {
+        assert!(abre_skydive(r"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!Skydive"));
+        assert!(abre_skydive(r"SHELL:APPSFOLDER\openai.codex_2p2nqsd0c76g0!skydive"));
+        assert!(abre_skydive(r"C:\Apps\openai-skydive-taskbar.exe"));
+        assert!(!abre_skydive(r"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App"));
+        assert!(!abre_skydive(r"shell:AppsFolder\Outro!Skydive"));
+        assert!(!abre_skydive(r"C:\Apps\outro-openai-skydive-taskbar.exe"));
+    }
     fn pacote(acao: u32, id: u32, marcas: u32, dica: &str) -> Vec<u8> {
         let mut b = vec![0u8; 964];
         let mut p = |o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());

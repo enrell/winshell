@@ -24,6 +24,7 @@ pub const SOLTOU: usize = 6;
 pub const MINIMIZOU: usize = 7;
 /// Win e o clique escolheram esta janela.
 pub const ERGUER: usize = 8;
+pub const SKYDIVE: usize = 9;
 
 thread_local! { static CENTRAL: Cell<isize> = const { Cell::new(0) }; static FRENTE_AGORA: Cell<isize> = const { Cell::new(0) }; }
 fn postar(w: usize) {
@@ -39,6 +40,14 @@ unsafe extern "system" fn ouvir(_: HWINEVENTHOOK, e: u32, h: HWND, objeto: i32, 
         return;
     }
     match e {
+        EVENT_OBJECT_CREATE => {
+            if let Some(pid) = super::bandeja::janela_skydive(h) {
+                let c = CENTRAL.get();
+                if c != 0 {
+                    let _ = PostMessageW(Some(HWND(c as _)), AVISO, WPARAM(SKYDIVE), LPARAM(pid as isize));
+                }
+            }
+        }
         EVENT_SYSTEM_FOREGROUND => postar(FRENTE),
         EVENT_OBJECT_CLOAKED | EVENT_OBJECT_UNCLOAKED => postar(JANELAS),
         EVENT_OBJECT_LOCATIONCHANGE if h.0 as isize == FRENTE_AGORA.get() => postar(TAMANHO),
@@ -94,11 +103,11 @@ pub struct Vigia {
 impl Vigia {
     pub fn ligar(&mut self, central: HWND) {
         CENTRAL.set(central.0 as isize);
-        self.sempre =
-            [pedir(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, ouvir, 0, 0), pedir(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, ouvir, 0, 0)]
-                .into_iter()
-                .flatten()
-                .collect();
+        self.sempre = [
+            pedir(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, ouvir, 0, 0),
+            pedir(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, ouvir, 0, 0),
+            pedir(EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE, ouvir, 0, 0),
+        ].into_iter().flatten().collect();
         self.seguir_nativa();
     }
     /// Mudanças de tamanho só da janela da frente: ouvir as de todas acordaria a barra o tempo todo.

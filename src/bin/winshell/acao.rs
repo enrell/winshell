@@ -135,7 +135,10 @@ pub fn executar(e: &Rc<RefCell<Estado>>, a: Acao, _: Punho) {
     let correio = s.correio.clone();
     drop(s);
     match a {
-        Acao::Abrir { alvo, admin } => apps::abrir(&alvo, None, admin),
+        Acao::Abrir { alvo, admin } => {
+            crate::central::preparar_abertura(&alvo);
+            apps::abrir(&alvo, None, admin);
+        }
         Acao::AbrirCom(alvo, arg) => apps::abrir(&alvo, Some(&arg), false),
         Acao::Pasta(c) => apps::mostrar_na_pasta(&c),
         Acao::Pagina(p) => {
