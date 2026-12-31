@@ -9,7 +9,7 @@ use windows::{
 /// Chave, nome e explicação dos módulos que já vêm prontos.
 pub const MODULOS: [(&str, &str, &str); 10] = [
     ("menu", marca!("Launcher"), marca!("The button that opens search for everything")),
-    ("areas", marca!("Workspaces"), marca!("One mark per workspace. Click to switch, scroll to step through, the last one adds another")),
+    ("areas", marca!("Workspaces"), marca!("One mark per workspace. Click to switch or scroll to step through")),
     ("aplicativo", marca!("Program name"), marca!("The program in use, in bold, like the macOS menu bar. Click for its options")),
     ("janela", marca!("Current window"), marca!("The name of what's in front. Click to see every open window")),
     ("programas", marca!("Programs"), marca!("Pinned and open programs, as icons")),

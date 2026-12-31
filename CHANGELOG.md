@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- The workspace bar shows new workspaces when you open them with `Win` and a number. An empty workspace at the end disappears when you leave it. A workspace with an open or minimized window stays available.
+
 ## 0.6.1
 
 **Fixed**

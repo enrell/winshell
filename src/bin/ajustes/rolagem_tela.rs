@@ -325,7 +325,7 @@ impl Ajustes {
                     Fixo::Juntar if lado => t!("While tiling, turns the split: side by side or one above the other"),
                     Fixo::Acima | Fixo::Abaixo => t!("At the end of the stack, goes to the next workspace"),
                     Fixo::LevarAcima | Fixo::LevarAbaixo => t!("Changes the order in the stack or, at its end, takes the column to the next workspace"),
-                    Fixo::AreaAbaixo => t!("The last one is always empty"),
+                    Fixo::AreaAbaixo => t!("Opens the next workspace on demand"),
                     Fixo::MaisEstreita | Fixo::MaisLarga => t!("Hold to keep going"),
                     Fixo::MaisBaixa | Fixo::MaisAlta => t!("In a stack. Hold to keep going"),
                     Fixo::Largura => t!("One third, half, two thirds"),

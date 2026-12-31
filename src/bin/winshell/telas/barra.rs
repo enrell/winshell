@@ -293,14 +293,14 @@ fn areas(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
             e.agir(Acao::FecharArea);
         }
         if s.sobre {
-            let d = if e.rolaveis {
-                tf!("Workspace {nome}{}{}", nome; if i + 1 == n { t!(", empty") } else { "" }, if i < 9 { format!(" · Win + {}", i + 1) } else { String::new() })
+            let d = if e.rolaveis && i < 9 {
+                format!("{} · Win + {}", tf!("Workspace {nome}", nome), i + 1)
             } else if atual && n > 1 { tf!("Workspace {nome}. Middle-click closes it; its windows move to the one beside it", nome) } else { tf!("Workspace {nome}", nome) };
             ob.dica = Some((format!("#area{i}"), Some(d), *c));
         }
     }
     rodar_areas(q, e, b, n);
-    // Nas roláveis, a última já é a vazia.
+    // As áreas dos modos de arrumação são abertas pelo teclado.
     if e.rolaveis {
         return;
     }

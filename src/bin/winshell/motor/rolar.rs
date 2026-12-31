@@ -1,5 +1,5 @@
 //! A conta das janelas roláveis, sem tocar em janela nenhuma: áreas empilhadas, colunas lado a lado em cada uma e janelas
-//! empilhadas em cada coluna. A última área está sempre vazia, e as que esvaziam somem. Quem move de verdade é `mover`.
+//! empilhadas em cada coluna. Áreas são abertas sob demanda. Quem move de verdade é `mover`.
 use std::collections::{HashMap, HashSet};
 
 /// Um retângulo em pixels da tela.
@@ -116,7 +116,6 @@ impl Rolar {
         let a = &mut self.areas[self.ativa];
         let i = if a.colunas.is_empty() { 0 } else { a.foco + 1 };
         a.colunas.insert(i, c);
-        self.ordenar();
     }
     pub fn sair(&mut self, h: isize) {
         self.sumidas.remove(&h);
@@ -166,21 +165,10 @@ impl Rolar {
         }
         mudou | !novas.is_empty()
     }
-    /// A última área fica sempre vazia; as outras vazias somem, menos a que você está vendo.
+    /// Descarta as áreas vazias no fim da faixa, depois da ativa, mantendo a numeração das demais.
     fn ordenar(&mut self) {
-        let mut ativa = 0;
-        for (i, a) in std::mem::take(&mut self.areas).into_iter().enumerate() {
-            if i == self.ativa {
-                ativa = self.areas.len();
-            } else if a.colunas.is_empty() {
-                continue;
-            }
-            self.areas.push(a);
-        }
-        self.ativa = ativa;
-        if self.areas.last().is_none_or(|a| !a.colunas.is_empty()) {
-            self.areas.push(Area::default());
-        }
+        let ocupadas = self.areas.iter().rposition(|a| !a.colunas.is_empty()).map_or(0, |i| i + 1);
+        self.areas.truncate(ocupadas.max(self.ativa + 1));
     }
 
     // Foco -------------------------------------------------------------------------------------------------------------------
@@ -248,12 +236,15 @@ impl Rolar {
     }
     pub fn passar(&mut self, para: i32) -> bool {
         let i = self.ativa as i32 + para;
-        i >= 0 && self.ir_area(i as usize)
+        i >= 0 && ((i as usize) < self.areas.len() || !self.areas[self.ativa].colunas.is_empty()) && self.ir_area(i as usize)
     }
     pub fn ir_area(&mut self, i: usize) -> bool {
-        let i = i.min(self.areas.len() - 1);
+        let i = i.min(self.areas.len());
         if i == self.ativa {
             return false;
+        }
+        if i == self.areas.len() {
+            self.areas.push(Area::default());
         }
         self.ativa = i;
         self.ordenar();
@@ -285,17 +276,19 @@ impl Rolar {
     /// A coluna inteira vai para a área ao lado, e você vai junto.
     pub fn levar_area(&mut self, para: i32) -> bool {
         let i = self.ativa as i32 + para;
-        i >= 0 && (i as usize) < self.areas.len() && self.levar_ate(i as usize)
+        i >= 0 && (i as usize) <= self.areas.len() && self.levar_ate(i as usize)
     }
-    /// Além da última, vale a última.
+    /// Além da última, leva para uma área nova quando a coluna pode mudar de lugar.
     pub fn levar_ate(&mut self, i: usize) -> bool {
-        let i = i.min(self.areas.len() - 1);
+        let i = i.min(self.areas.len());
         if i == self.ativa || self.areas[self.ativa].colunas.is_empty() {
             return false;
         }
-        // A única coluna da última área cheia não tem para onde descer: daria na mesma.
-        if self.areas[self.ativa].colunas.len() == 1 && self.areas[i].colunas.is_empty() {
+        if self.areas[self.ativa].colunas.len() == 1 && self.areas.get(i).is_none_or(|a| a.colunas.is_empty()) {
             return false;
+        }
+        if i == self.areas.len() {
+            self.areas.push(Area::default());
         }
         let a = &mut self.areas[self.ativa];
         let c = a.colunas.remove(a.foco);
@@ -693,22 +686,21 @@ mod testes {
     #[test]
     fn areas_dinamicas() {
         let mut r = com(3);
-        assert_eq!(r.areas.len(), 2);
+        assert_eq!(r.areas.len(), 1);
         assert!(r.levar_area(1));
-        assert_eq!((r.ativa, r.areas.len(), r.em_uso()), (1, 3, Some(3)));
-        // Por número: além da última, vale a última; a própria não muda nada.
-        assert!(!r.levar_ate(1) && !r.levar_ate(9));
+        assert_eq!((r.ativa, r.areas.len(), r.em_uso()), (1, 2, Some(3)));
         // Sozinha na última: não há por que descer mais.
+        assert!(!r.levar_ate(1) && !r.levar_ate(9));
         assert!(!r.levar_area(1));
         assert!(r.passar(1));
         assert_eq!((r.ativa, r.areas.len(), r.em_uso()), (2, 3, None));
         assert!(!r.passar(1));
         r.passar(-1);
-        assert_eq!((r.ativa, r.areas.len()), (1, 3));
+        assert_eq!((r.ativa, r.areas.len()), (1, 2));
         // Volta a coluna: a área que esvaziou some.
         assert!(r.levar_area(-1));
-        assert_eq!((r.ativa, r.areas.len()), (0, 2));
-        // Do meio para cima, com as de baixo descendo de número.
+        assert_eq!((r.ativa, r.areas.len()), (0, 1));
+        // A de baixo conserva seu número quando a de cima esvazia.
         r.focou(1);
         r.levar_area(1);
         r.focou(2);
@@ -716,18 +708,28 @@ mod testes {
         assert_eq!((r.ativa, colunas(&r, 0), colunas(&r, 1)), (1, vec![vec![3]], vec![vec![1], vec![2]]));
         r.focou(3);
         r.levar_area(1);
-        assert_eq!((r.ativa, r.areas.len(), r.areas[0].colunas.len()), (0, 2, 3));
+        assert_eq!((r.ativa, r.areas.len(), r.areas[1].colunas.len()), (1, 2, 3));
     }
     #[test]
-    fn area_vazia_no_meio_some_ao_sair() {
-        let mut r = com(2);
-        r.levar_area(1);
-        r.passar(-1);
-        // A única da primeira área fecha: você continua nela, vazia.
-        r.sincronizar(&[2], |_| false);
-        assert_eq!((r.ativa, r.areas.len(), r.em_uso()), (0, 3, None));
-        r.passar(1);
-        assert_eq!((r.ativa, r.areas.len(), r.em_uso()), (0, 2, Some(2)));
+    fn area_nova_so_fica_se_tiver_janelas() {
+        let mut r = com(0);
+        for existentes in [vec![], vec![1]] {
+            r.sincronizar(&existentes, |_| false);
+            assert_eq!((r.ativa, r.areas.len()), (0, 1));
+            assert!(r.ir_area(1));
+            assert_eq!((r.ativa, r.areas.len(), r.em_uso()), (1, 2, None));
+            assert!(r.ir_area(0));
+            assert_eq!((r.ativa, r.areas.len()), (0, 1));
+        }
+        r.ir_area(1);
+        r.sincronizar(&[1, 2], |_| false);
+        r.ir_area(0);
+        assert_eq!(colunas(&r, 1), [[2]]);
+        assert_eq!((r.ativa, r.areas.len(), r.em_uso()), (0, 2, Some(1)));
+        r.sincronizar(&[1], |h| h == 2);
+        assert_eq!(r.areas.len(), 2, "uma janela minimizada mantém a área");
+        r.sincronizar(&[1], |_| false);
+        assert_eq!(r.areas.len(), 1);
     }
     #[test]
     fn as_outras_areas_esperam_fora_da_tela() {
@@ -774,7 +776,7 @@ mod testes {
         // Todas minimizadas: nada a pôr, nada quebra.
         r.sincronizar(&[], |_| true);
         r.acertar_foco();
-        assert_eq!((r.arrumar().len(), r.em_uso(), r.areas.len()), (0, None, 2));
+        assert_eq!((r.arrumar().len(), r.em_uso(), r.areas.len()), (0, None, 1));
     }
     #[test]
     fn larguras() {
@@ -896,7 +898,7 @@ mod testes {
             assert!(n.ativa < n.areas.len());
         }
     }
-    /// Milhares de passos ao acaso: nenhuma janela some ou se repete, e a última área está sempre vazia.
+    /// Milhares de passos ao acaso: nenhuma janela some ou se repete e não sobram áreas vazias no fim.
     #[test]
     fn ao_acaso() {
         let mut s = 12345u32;
@@ -945,8 +947,8 @@ mod testes {
             a.sort_unstable();
             assert_eq!(l, a, "passo {passo}");
             assert_eq!(r.todas().len(), vivas.len());
-            assert!(r.areas.last().unwrap().colunas.is_empty());
-            assert!(r.areas.iter().enumerate().all(|(i, a)| !a.colunas.is_empty() || i == r.ativa || i + 1 == r.areas.len()));
+            assert!(r.ativa < r.areas.len());
+            assert!(r.ativa + 1 == r.areas.len() || !r.areas.last().unwrap().colunas.is_empty());
             assert!(r.areas.iter().flat_map(|a| &a.colunas).all(|c| c.foco < c.janelas.len()));
         }
     }

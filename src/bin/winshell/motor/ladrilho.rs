@@ -178,10 +178,10 @@ impl Ladrilho {
             No::Par { um, dois, .. } => self.viva(um) || self.viva(dois),
         }
     }
-    /// Ficam as áreas até a última com janelas, ou até a sua, e mais uma vazia.
+    /// Ficam as áreas até a última com janelas ou até a área ativa.
     fn ordenar(&mut self) {
         let cheia = self.areas.iter().rposition(|a| a.raiz.is_some()).map_or(0, |i| i + 1);
-        let n = (cheia + 1).max(self.ativa + 1).min(AREAS);
+        let n = cheia.max(self.ativa + 1);
         self.areas.resize(n, Area::default());
         self.ativa = self.ativa.min(n - 1);
     }
@@ -770,7 +770,7 @@ impl Arranjo for Ladrilho {
             Fixo::LevarAcima => self.levar(0, -1),
             Fixo::LevarAbaixo => self.levar(0, 1),
             Fixo::AreaAcima => self.ativa > 0 && self.ir_area(self.ativa - 1),
-            Fixo::AreaAbaixo => self.ativa + 1 < self.areas.len() && self.ir_area(self.ativa + 1),
+            Fixo::AreaAbaixo => (self.ativa + 1 < self.areas.len() || self.areas[self.ativa].raiz.is_some()) && self.ir_area(self.ativa + 1),
             Fixo::LevarAreaAcima => self.ativa > 0 && self.levar_ate(self.ativa - 1),
             Fixo::LevarAreaAbaixo => self.levar_ate(self.ativa + 1),
             Fixo::Encher => foco.is_some_and(|h| self.encher(h)),
@@ -957,13 +957,17 @@ mod testes {
     #[test]
     fn areas_tem_numero_fixo() {
         let mut r = com(2);
-        assert_eq!(r.areas(), (2, 0));
+        assert_eq!(r.areas(), (1, 0));
+        assert!(r.ir_area(1));
+        assert_eq!((r.areas(), r.em_uso()), ((2, 1), None));
+        assert!(r.ir_area(0));
+        assert_eq!(r.areas(), (1, 0));
         assert!(r.levar_ate(4));
-        assert_eq!((r.areas(), r.em_uso()), ((6, 4), Some(2)));
+        assert_eq!((r.areas(), r.em_uso()), ((5, 4), Some(2)));
         assert!(!de(&mut r, 1).cruza(&T) && de(&mut r, 1).x < 0);
         // Voltar não renumera: a 5 continua sendo a 5.
         r.ir_area(0);
-        assert_eq!((r.areas(), r.em_uso()), ((6, 0), Some(1)));
+        assert_eq!((r.areas(), r.em_uso()), ((5, 0), Some(1)));
         r.focou(2);
         assert_eq!(r.areas().1, 4);
         assert!(r.tecla(Fixo::AreaAcima) && r.em_uso().is_none());
@@ -972,7 +976,7 @@ mod testes {
         assert_eq!(r.areas(), (9, 8));
         r.sair(2);
         r.ir_area(0);
-        assert_eq!(r.areas(), (2, 0));
+        assert_eq!(r.areas(), (1, 0));
     }
     #[test]
     fn arrastar_troca_ou_divide() {

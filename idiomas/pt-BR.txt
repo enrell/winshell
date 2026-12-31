@@ -151,9 +151,6 @@ E&xibir
 , charging
 , carregando
 
-, empty
-, vazia
-
 , hard drive
 , HD
 
@@ -2980,8 +2977,8 @@ Solta, ela volta ao tamanho que tinha e fica onde você puser
 Once, at sign-in
 Uma vez, ao entrar
 
-One mark per workspace. Click to switch, scroll to step through, the last one adds another
-Uma marca por área. Clique troca, a roda do mouse passa, a última cria outra
+One mark per workspace. Click to switch or scroll to step through
+Uma marca por área. Clique ou use a roda do mouse para trocar
 
 One photo has changes you haven't saved yet.
 Uma foto tem mudanças que ainda não foram salvas.
@@ -4591,8 +4588,8 @@ Os ícones ao lado do relógio
 The last copy wasn't saved: {e}
 A última cópia não foi guardada: {e}
 
-The last one is always empty
-A última está sempre vazia
+Opens the next workspace on demand
+Abre a próxima área de trabalho quando você pede
 
 The layout winshell came with
 A montagem que veio com o winshell
@@ -5691,9 +5688,6 @@ Workspace {nome}
 
 Workspace {nome}. Middle-click closes it; its windows move to the one beside it
 Área {nome}. O botão do meio fecha; as janelas passam para a do lado
-
-Workspace {nome}{}{}
-Área {nome}{}{}
 
 Workspaces
 Áreas de trabalho

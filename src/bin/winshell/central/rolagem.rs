@@ -458,10 +458,13 @@ impl Central {
         }
         true
     }
-    /// A última área à mostra está sempre vazia.
+    /// Abre uma área vazia ao fim da faixa ou volta à que já está lá.
     pub(super) fn ir_vazia(&self) {
-        if let Some(n) = self.com_faixa(|f| f.r.areas().0) {
-            self.ir_area(n - 1);
+        if let Some(i) = self.com_faixa(|f| {
+            let areas = f.r.por_area();
+            areas.len() - usize::from(areas.last().is_some_and(Vec::is_empty))
+        }) {
+            self.ir_area(i);
         }
     }
     pub(super) fn levar_ate(&self, i: usize) {
