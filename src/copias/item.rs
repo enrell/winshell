@@ -62,6 +62,10 @@ impl<'a> Leitor<'a> {
     }
 }
 
+/// O texto até o zero do fim, com ele: depois vem a sobra da memória do outro programa, que muda a cada cópia.
+fn ate_o_zero(d: &[u8], letra: usize) -> &[u8] {
+    d.chunks_exact(letra).position(|c| c.iter().all(|b| *b == 0)).map_or(d, |n| &d[..(n + 1) * letra])
+}
 impl Copia {
     pub fn de_texto(s: &str) -> Self {
         Copia(vec![(TEXTO.into(), s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect())])
@@ -104,7 +108,7 @@ impl Copia {
                 m.total = t.chars().count() as u64;
                 let corte = (0..=t.len().min(RESUMO)).rev().find(|i| t.is_char_boundary(*i)).unwrap_or(0);
                 m.resumo = t[..corte].into();
-                self.pega(TEXTO)?
+                ate_o_zero(self.pega(TEXTO)?, 2)
             }
             None => {
                 let d = self.pega(IMAGEM)?;
@@ -116,7 +120,7 @@ impl Copia {
         // O mesmo texto com outra formatação é outra cópia.
         let mut h = sha256(base).to_vec();
         for d in ["HTML Format", "Rich Text Format"].iter().filter_map(|f| self.pega(f)) {
-            h.extend_from_slice(&sha256(d));
+            h.extend_from_slice(&sha256(ate_o_zero(d, 1)));
         }
         m.hash = sha256(&h);
         Some(m)
@@ -180,10 +184,16 @@ pub fn dib(d: &[u8]) -> Option<(u32, u32, usize)> {
 /// A imagem reduzida para caber em `max_l` × `max_a`.
 pub fn reduzir(d: &[u8], max_l: u32, max_a: u32) -> Option<Pixels> {
     let (l, a, ini) = dib(d)?;
+    // JPEG e PNG dentro de uma imagem dessas são só para impressoras: para a tela o Windows não os abre, e confia no tamanho que eles dizem ter.
+    if matches!(d[16], 4 | 5) {
+        return None;
+    }
     let e = (max_l as f64 / l as f64).min(max_a as f64 / a as f64).min(1.0);
     let (nl, na) = (((l as f64 * e).round() as u32).max(1), ((a as f64 * e).round() as u32).max(1));
     // O GDI exige o cabeçalho alinhado; um Vec<u32> garante isso.
-    let cab: Vec<u32> = d[..ini].chunks(4).map(|c| u32::from_le_bytes(std::array::from_fn(|i| c.get(i).copied().unwrap_or(0)))).collect();
+    let mut cab: Vec<u32> = d[..ini].chunks(4).map(|c| u32::from_le_bytes(std::array::from_fn(|i| c.get(i).copied().unwrap_or(0)))).collect();
+    // O tamanho dos pontos é o que veio, não o que o programa disse: sem ele, uma imagem comprimida sai com outra cor.
+    cab[5] = (d.len() - ini).try_into().ok()?;
     let alvo = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -254,6 +264,138 @@ pub mod testes {
         assert_eq!((p.l, p.a), (10, 5));
         assert!(p.dados.chunks_exact(4).all(|c| c == [10, 20, 30, 255]));
         assert_eq!(reduzir(&d, 900, 900).map(|p| (p.l, p.a)), Some((40, 20)));
+    }
+    /// Cabeçalho de `tam` bytes: nos maiores as máscaras vão dentro dele.
+    fn cab(tam: u32, (l, a): (i32, i32), bits: u32, comp: u32, cores: u32, mascaras: &[u32]) -> Vec<u8> {
+        let mut d: Vec<u8> = [tam, l as u32, a as u32, 1 | bits << 16, comp, 0, 0, 0, cores, 0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        d.extend(mascaras.iter().flat_map(|v| v.to_le_bytes()));
+        d.resize(d.len().max(tam as usize), 0);
+        d
+    }
+    /// A memória acaba em uma página proibida: ler um byte além do fim derruba o teste em vez de passar calado.
+    fn no_fim(d: &[u8]) -> &'static [u8] {
+        use windows::Win32::System::Memory::*;
+        const PAGINA: usize = 4096;
+        let n = d.len().div_ceil(PAGINA) * PAGINA;
+        // SAFETY: `n` bytes nossos e mais uma página, que só existe para ser proibida. Nunca são devolvidos ao Windows, então valem até o fim.
+        unsafe {
+            let p = VirtualAlloc(None, n + PAGINA, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) as *mut u8;
+            assert!(!p.is_null());
+            VirtualProtect(p.add(n) as _, PAGINA, PAGE_NOACCESS, &mut PAGE_PROTECTION_FLAGS(0)).unwrap();
+            let i = p.add(n - d.len());
+            i.copy_from_nonoverlapping(d.as_ptr(), d.len());
+            std::slice::from_raw_parts(i, d.len())
+        }
+    }
+    /// Uma cor só em cada jeito de guardar os pontos: se o começo deles for contado errado, a cor sai outra.
+    #[test]
+    fn imagens_de_todo_tipo() {
+        let t = (16, 8);
+        let juntar = |partes: &[&[u8]]| partes.concat();
+        let paleta = |n: usize, qual: usize| (0..n).flat_map(|i| if i == qual { [10, 20, 30, 0] } else { [200, 200, 200, 0] }).collect::<Vec<u8>>();
+        let pontos = |p: &[u8], n: usize| p.iter().copied().cycle().take(n).collect::<Vec<u8>>();
+        let linha = [16u8, 2, 0, 0];
+        for (nome, d, cor) in [
+            ("1 bit", juntar(&[&cab(40, t, 1, 0, 0, &[]), &paleta(2, 1), &pontos(&[0xFF], 4 * 8)]), [10, 20, 30]),
+            ("4 bits com 3 cores", juntar(&[&cab(40, t, 4, 0, 3, &[]), &paleta(3, 2), &pontos(&[0x22], 8 * 8)]), [10, 20, 30]),
+            ("8 bits", juntar(&[&cab(40, t, 8, 0, 0, &[]), &paleta(256, 200), &pontos(&[200], 16 * 8)]), [10, 20, 30]),
+            ("8 bits comprimida", juntar(&[&cab(40, t, 8, 1, 0, &[]), &paleta(256, 2), &linha.repeat(8), &[0, 1]]), [10, 20, 30]),
+            ("16 bits", juntar(&[&cab(40, t, 16, 0, 0, &[]), &pontos(&[0x00, 0x7C], 32 * 8)]), [0, 0, 255]),
+            ("16 bits com máscaras", juntar(&[&cab(40, t, 16, 3, 0, &[0xF800, 0x07E0, 0x001F]), &pontos(&[0xE0, 0x07], 32 * 8)]), [0, 255, 0]),
+            ("24 bits de cima para baixo", juntar(&[&cab(40, (16, -8), 24, 0, 0, &[]), &pontos(&[10, 20, 30], 48 * 8)]), [10, 20, 30]),
+            ("32 bits com máscaras trocadas", juntar(&[&cab(40, t, 32, 3, 0, &[0xFF, 0xFF00, 0xFF_0000]), &pontos(&[30, 20, 10, 0], 64 * 8)]), [10, 20, 30]),
+            ("cabeçalho V4", juntar(&[&cab(108, t, 32, 3, 0, &[0xFF_0000, 0xFF00, 0xFF, 0xFF00_0000]), &pontos(&[10, 20, 30, 255], 64 * 8)]), [10, 20, 30]),
+            ("cabeçalho V5", juntar(&[&cab(124, t, 32, 3, 0, &[0xFF_0000, 0xFF00, 0xFF, 0xFF00_0000]), &pontos(&[10, 20, 30, 255], 64 * 8)]), [10, 20, 30]),
+        ] {
+            let p = reduzir(no_fim(&d), 8, 8).unwrap_or_else(|| panic!("{nome}"));
+            assert_eq!((p.l, p.a), (8, 4), "{nome}");
+            // Com 5 ou 6 bits por cor, o máximo dela não chega a 255.
+            assert!(p.dados.chunks_exact(4).all(|c| c[3] == 255 && c.iter().zip(cor).all(|(a, b)| a.abs_diff(b) < 8)), "{nome}: {:?}", &p.dados[..4]);
+            let m = Copia(vec![(IMAGEM.into(), d)]).meta("", 1).unwrap();
+            assert_eq!((m.tipo, m.largura, m.altura), (Tipo::Imagem, 16, 8), "{nome}");
+        }
+    }
+    /// O tamanho, as cores e a compressão vêm de outro programa e podem mentir: no máximo a miniatura não sai.
+    #[test]
+    fn imagens_que_mentem() {
+        let t = (64, 64);
+        let com = |mut c: Vec<u8>, tam: u32, n: usize| {
+            c[20..24].copy_from_slice(&tam.to_le_bytes());
+            c.resize(c.len() + n, 0x80);
+            c
+        };
+        let mut casos = vec![com(cab(40, t, 8, 0, u32::MAX, &[]), 0, 1024 + 64 * 64), com(cab(40, t, 32, 0, u32::MAX, &[]), 0, 1024 + 256 * 64)];
+        for tam in [0, 4, 500, 100_000, u32::MAX] {
+            casos.push(com(cab(40, (4096, 4096), 8, 1, 0, &[]), tam, 1024 + 4));
+            casos.extend([4, 5, 7].map(|comp| com(cab(40, t, if comp == 7 { 8 } else { 0 }, comp, 0, &[]), tam, 1024 + 500)));
+            casos.push(com(cab(40, t, 32, 6, 0, &[]), tam, 16 + 256 * 64));
+        }
+        for d in casos {
+            let _ = reduzir(no_fim(&d), 72, 72);
+            // Nem cortada em qualquer lugar do cabeçalho.
+            for n in (0..d.len().min(200)).step_by(3) {
+                assert!(reduzir(no_fim(&d[..n]), 72, 72).is_none_or(|p| p.l <= 72 && p.a <= 72));
+            }
+        }
+        // Uma linha de um milhão de pontos ainda cabe.
+        let d = com(cab(40, (1_000_000, 1), 1, 0, 2, &[]), 0, 8 + 125_000);
+        assert_eq!(reduzir(no_fim(&d), 72, 72).map(|p| (p.l, p.a)), Some((72, 1)));
+    }
+    /// Alguns programas entregam mais memória do que o texto ocupa, com sobras que mudam a cada cópia.
+    #[test]
+    fn a_sobra_depois_do_texto_nao_conta() {
+        let com = |texto: &str, sobra: &[u8], html: &[u8]| {
+            let mut c = Copia::de_texto(texto);
+            c.0[0].1.extend(sobra);
+            c.0.push(("HTML Format".into(), html.into()));
+            c.meta("", 1).unwrap().hash
+        };
+        let igual = com("o mesmo", b"", b"<b>\0");
+        for (sobra, html) in [(&b"ABCD"[..], &b"<b>\0"[..]), (b"\0\0", b"<b>\0lixo"), (b"x", b"<b>\0\0")] {
+            assert_eq!(com("o mesmo", sobra, html), igual, "{sobra:?} {html:?}");
+        }
+        for outra in [com("o mesm", b"", b"<b>\0"), com("o mesmo!", b"", b"<b>\0"), com("o mesmo", b"", b"<i>\0"), com("o mesmo", b"", b"\0")] {
+            assert_ne!(outra, igual);
+        }
+        // Dito pela versão 0.6: um texto comum continua com a mesma conta, senão a última cópia se repetiria na lista.
+        let d = Copia::de_texto("oi").0.remove(0).1;
+        assert_eq!(Copia::de_texto("oi").meta("", 1).unwrap().hash, sha256(&sha256(&d)));
+    }
+    #[test]
+    fn textos_estranhos() {
+        let c = |u: &[u16]| Copia(vec![(TEXTO.into(), u.iter().flat_map(|u| u.to_le_bytes()).collect())]);
+        let meta = |c: &Copia| c.meta("", 1).map(|m| (m.total, m.resumo));
+        assert_eq!(meta(&c(&[97, 0, 98, 0])), Some((1, "a".into())), "acaba no primeiro zero");
+        assert_eq!(meta(&c(&[97, 98])), Some((2, "ab".into())), "sem o zero do fim");
+        assert_eq!(meta(&c(&[97, 0xD83D, 98, 0])), Some((3, "a\u{FFFD}b".into())), "metade de um emoji");
+        assert_eq!((meta(&c(&[0])), meta(&c(&[]))), (None, None), "nada copiado");
+        let mut impar = c(&[97, 98]);
+        impar.0[0].1.push(1);
+        assert_eq!(meta(&impar), Some((2, "ab".into())));
+        // O resumo corta entre letras, e o total conta todas.
+        let grande = Copia::de_texto(&"é😀".repeat(20_000)).meta("", 1).unwrap();
+        assert_eq!((grande.total, grande.resumo.len()), (40_000, RESUMO / 6 * 6 + 2));
+        assert!(grande.resumo.ends_with('é'));
+    }
+    /// O que vem do disco pode estar cortado ou trocado em qualquer lugar.
+    #[test]
+    fn pacotes_estragados() {
+        let c = imagem(3, 9, 7);
+        let m = c.meta(r"C:\a\b.exe", 5).unwrap();
+        let (b, e) = (m.empacotar(), c.empacotar().unwrap());
+        assert_eq!(Meta::desempacotar(&b), Some((m, &[][..])));
+        for i in 0..b.len() {
+            assert!(Meta::desempacotar(&b[..i]).is_none(), "resumo cortado em {i}");
+            let mut b = b.clone();
+            b[i] ^= 0xFF;
+            let _ = Meta::desempacotar(&b);
+        }
+        for i in 0..e.len() {
+            assert_ne!(Copia::desempacotar(&e[..i]).as_ref(), Some(&c), "cópia cortada em {i}");
+            let mut e = e.clone();
+            e[i] ^= 0xFF;
+            let _ = Copia::desempacotar(&e);
+        }
     }
     #[test]
     fn so_o_texto() {

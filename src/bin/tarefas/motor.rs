@@ -10,7 +10,7 @@ use std::{
         mpsc::{channel, Receiver, Sender},
         Arc, Condvar, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows::{
     core::*,
@@ -22,9 +22,10 @@ use windows::{
 };
 use winshell::processos::Id;
 use winshell::{
+    lugares::{de_administrador, pedir},
     processos::{
         calor::{Leitor, Medida, Sensores},
-        servicos::Servico,
+        servicos::{Inicio, Servico},
         *,
     },
     ui::*,
@@ -84,6 +85,26 @@ pub struct Motor {
     leitor: RefCell<Option<Leitor>>,
     /// Nos testes nada é mudado no computador.
     pub so_leitura: bool,
+    /// O que teria sido feito, na ordem.
+    #[cfg(test)]
+    pub feito: RefCell<Vec<String>>,
+}
+/// O modo de início custa uma consulta por serviço: fica guardado por um tempo, e é relido quando você pede. Outro programa também pode mudá-lo.
+#[derive(Default)]
+struct Inicios {
+    de: HashMap<String, Inicio>,
+    lidos: Option<Instant>,
+}
+impl Inicios {
+    fn por(&mut self, v: &mut [Servico], ja: bool, agora: Instant, ler: impl Fn(&str) -> Inicio) {
+        if ja || self.lidos.is_none_or(|t| agora - t > Duration::from_secs(30)) {
+            self.de.clear();
+            self.lidos = Some(agora);
+        }
+        for s in v {
+            s.inicio = *self.de.entry(s.nome.clone()).or_insert_with(|| ler(&s.nome));
+        }
+    }
 }
 impl Drop for Motor {
     fn drop(&mut self) {
@@ -96,7 +117,7 @@ impl Motor {
         let canal = Canal { tx, av: punho.avisador() };
         let ritmo = Arc::new((Mutex::new(Ritmo { intervalo, parado: false, ja: false, fim: false, com_servicos: false }), Condvar::new()));
         let pendente = Arc::new(AtomicBool::new(false));
-        let m = Motor { ler: leitor(&canal), figuras: leitor(&canal), canal, rx, ritmo, pendente, remoto: Arc::default(), leitor: RefCell::default(), so_leitura: so_leitura || exemplo };
+        let m = Motor { ler: leitor(&canal), figuras: leitor(&canal), canal, rx, ritmo, pendente, remoto: Arc::default(), leitor: RefCell::default(), so_leitura: so_leitura || exemplo, #[cfg(test)] feito: RefCell::default() };
         if !exemplo {
             m.medir_sempre();
         }
@@ -108,12 +129,12 @@ impl Motor {
             let mut m = Medidor::default();
             let mut sensores = Sensores::default();
             let mut servicos: Arc<Vec<Servico>> = Arc::default();
-            let mut inicios = HashMap::new();
+            let mut inicios = Inicios::default();
             let mut n = 0u32;
             // A primeira leitura vem logo; as contas precisam de dois momentos.
             let mut espera = Duration::from_millis(250);
             loop {
-                let com_servicos = {
+                let (com_servicos, ja) = {
                     let Ok(g) = ritmo.0.lock() else { return };
                     let Ok((mut g, _)) = ritmo.1.wait_timeout_while(g, espera, |r| !r.ja && !r.fim) else { return };
                     if g.parado && !g.ja {
@@ -123,9 +144,8 @@ impl Motor {
                     if g.fim {
                         return;
                     }
-                    g.ja = false;
                     espera = g.intervalo;
-                    g.com_servicos
+                    (g.com_servicos, std::mem::take(&mut g.ja))
                 };
                 if pendente.load(Acquire) {
                     continue;
@@ -133,9 +153,7 @@ impl Motor {
                 if com_servicos || n.is_multiple_of(8) {
                     let mut v = servicos::listar();
                     if com_servicos {
-                        for s in &mut v {
-                            s.inicio = *inicios.entry(s.nome.clone()).or_insert_with(|| servicos::inicio(&s.nome));
-                        }
+                        inicios.por(&mut v, ja, Instant::now(), servicos::inicio);
                     }
                     servicos = Arc::new(v);
                 }
@@ -205,6 +223,15 @@ impl Motor {
         let _ = self.figuras.send(Leitura::Figura(caminho.into()));
     }
 
+    /// Uma novidade inventada, como se o motor a tivesse mandado.
+    #[cfg(test)]
+    pub fn entregar(&self, n: Novidade) {
+        self.canal.mandar(n);
+    }
+    fn anotar(&self, _o_que: impl FnOnce() -> String) {
+        #[cfg(test)]
+        self.feito.borrow_mut().push(_o_que());
+    }
     fn agir(&self, f: impl FnOnce(&Canal) + Send + 'static) {
         if self.so_leitura {
             return self.canal.dizer(t!("Done (test only)"));
@@ -219,70 +246,17 @@ impl Motor {
             r.1.notify_all();
         });
     }
-    /// Faz com todos os processos. Os que a conta não alcança vão juntos, em um só pedido de administrador.
     pub fn fazer(&self, a: Acao, ids: Vec<Id>, nome: String, reabrir: Option<String>) {
+        self.anotar(|| format!("{} {:?}", a.texto(), ids.iter().map(|i| i.pid).collect::<Vec<_>>()));
         self.agir(move |c| {
-            let (mut essencial, mut negados, mut erro, mut feitos) = (false, vec![], None, 0);
-            let fecha = matches!(a, Acao::Encerrar | Acao::Forcar);
-            let todos = ids.clone();
-            for i in ids {
-                match a.fazer(i) {
-                    Ok(()) => feitos += 1,
-                    // Ao encerrar vários, um costuma levar os outros junto.
-                    Err(Recusa::JaTerminou) => feitos += fecha as u32,
-                    Err(Recusa::Essencial) => essencial = true,
-                    Err(Recusa::SemAcesso) => negados.push(i),
-                    Err(Recusa::Outra(m)) => erro = Some(m),
-                }
+            if let Some(n) = agir_em(&mut Windows, std::process::id(), a, ids, nome, reabrir) {
+                c.mandar(n);
             }
-            if !negados.is_empty() {
-                let args = ["--acao".to_string(), a.texto()].into_iter().chain(negados.into_iter().map(chave_de)).collect::<Vec<_>>().join(" ");
-                match com_administrador(&args) {
-                    None => return, // você cancelou no UAC
-                    Some(0) => feitos += 1,
-                    Some(1) => essencial = true,
-                    Some(_) => return c.dizer(tf!("Windows protects {nome} and won't let anyone touch it, not even as administrator.", nome)),
-                }
-            }
-            if essencial {
-                return c.dizer(match a {
-                    Acao::Pausar(_) => tf!("Pausing {nome} would freeze Windows, so it wasn't paused.", nome),
-                    _ => tf!("{nome} is essential to Windows. Touching it would crash the PC.", nome),
-                });
-            }
-            if let Some(m) = erro {
-                return c.dizer(tf!("It didn't work with {nome}: {m}", nome, m));
-            }
-            if feitos == 0 {
-                return c.dizer(tf!("{nome} had already ended.", nome));
-            }
-            // Só está encerrado quando sai da lista.
-            if fecha {
-                let presos = sobrou(&todos, Duration::from_secs(3));
-                if !presos.is_empty() {
-                    if a == Acao::Forcar {
-                        c.mandar(Novidade::Preso(presos, nome));
-                    } else {
-                        c.dizer(tf!("{nome} was ended, but it's still stuck. Try Force close.", nome));
-                    }
-                    return;
-                }
-            }
-            c.mandar(Novidade::Dizer(
-                match a {
-                    Acao::Encerrar | Acao::Forcar => tf!("{nome} was ended", nome),
-                    Acao::Pausar(true) => tf!("{nome} is paused", nome),
-                    Acao::Pausar(false) => tf!("{nome} is running again", nome),
-                    Acao::Prioridade(p) => tf!("{nome}: priority {}", nome; p.nome().to_lowercase()),
-                    Acao::Economizar(true) => tf!("{nome} is in efficiency mode", nome),
-                    Acao::Economizar(false) => tf!("{nome} left efficiency mode", nome),
-                },
-                reabrir.filter(|c| fecha && !c.is_empty()),
-            ));
         });
     }
     /// Reinicia o vídeo do Windows e conta se isso soltou os presos.
     pub fn reiniciar_video(&self, ids: Vec<Id>, nome: String) {
+        self.anotar(|| "reiniciar o vídeo".into());
         self.agir(move |c| {
             if !teclas_do_video() {
                 return c.dizer(t!("Windows didn't accept it. Press Win+Ctrl+Shift+B yourself."));
@@ -296,35 +270,136 @@ impl Motor {
         });
     }
     pub fn servico(&self, nome: String, titulo: String, p: servicos::Pedido) {
+        self.anotar(|| format!("{} {nome}", p.texto()));
         self.agir(move |c| {
             c.dizer(match p {
                 servicos::Pedido::Iniciar => tf!("Starting {titulo}…", titulo),
                 servicos::Pedido::Parar => tf!("Stopping {titulo}…", titulo),
                 servicos::Pedido::Reiniciar => tf!("Restarting {titulo}…", titulo),
+                servicos::Pedido::Continuar => tf!("Resuming {titulo}…", titulo),
             });
-            let r = match servicos::fazer(&nome, p) {
-                Err(f) if f.sem_acesso() && nome_simples(&nome) => match com_administrador(&format!("--servico {} \"{nome}\"", p.texto())) {
-                    None => return c.dizer(t!("Nothing was changed")),
-                    Some(0) => Ok(()),
-                    Some(n) => Err(servicos::Falha(n)),
-                },
-                r => r,
-            };
-            c.dizer(match (r, p) {
-                (Ok(()), servicos::Pedido::Parar) => tf!("{titulo} stopped", titulo),
-                (Ok(()), _) => tf!("{titulo} is running", titulo),
-                (Err(f), _) => f.frase(),
-            });
+            c.dizer(mudar_servico(&mut Windows, &nome, titulo, p));
         });
     }
     /// Abre um programa como você, sem administrador.
     pub fn abrir(&self, caminho: String) {
+        self.anotar(|| format!("abrir {caminho}"));
         self.agir(move |c| {
             let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(&caminho), None, None, SW_SHOWNORMAL) };
             if r.0 as isize <= 32 {
                 c.dizer(t!("Windows couldn't open this program."));
             }
         });
+    }
+}
+
+/// O que uma ação pede ao Windows. Nos testes, um de mentira: nenhum processo de ninguém é tocado.
+trait Maos {
+    fn fazer(&mut self, a: Acao, i: Id) -> std::result::Result<(), Recusa>;
+    /// Este mesmo programa, só para uma ação. `None` se você cancelou no UAC.
+    fn com_administrador(&mut self, args: &str) -> Option<u32>;
+    /// Se este caminho é o da barra, pede que ela saia sozinha.
+    fn sair_a_barra(&mut self, caminho: &str) -> bool;
+    fn sobrou(&mut self, ids: &[Id], ate: Duration) -> Vec<Id>;
+    fn servico(&mut self, nome: &str, p: servicos::Pedido) -> std::result::Result<(), servicos::Falha>;
+}
+struct Windows;
+impl Maos for Windows {
+    fn fazer(&mut self, a: Acao, i: Id) -> std::result::Result<(), Recusa> {
+        a.fazer(i)
+    }
+    fn com_administrador(&mut self, args: &str) -> Option<u32> {
+        com_administrador(args)
+    }
+    fn sair_a_barra(&mut self, caminho: &str) -> bool {
+        e_a_barra(caminho, &std::env::current_exe().unwrap_or_default()) && std::process::Command::new(caminho).arg("--sair").spawn().is_ok()
+    }
+    fn sobrou(&mut self, ids: &[Id], ate: Duration) -> Vec<Id> {
+        sobrou(ids, ate)
+    }
+    fn servico(&mut self, nome: &str, p: servicos::Pedido) -> std::result::Result<(), servicos::Falha> {
+        servicos::fazer(nome, p)
+    }
+}
+/// Faz com todos os processos e devolve o que contar. Os que a conta não alcança vão juntos, em um só pedido de administrador.
+fn agir_em(w: &mut impl Maos, eu: u32, a: Acao, ids: Vec<Id>, nome: String, reabrir: Option<String>) -> Option<Novidade> {
+    let dizer = |t: String| Some(Novidade::Dizer(t, None));
+    let (mut essencial, mut negados, mut erro, mut feitos) = (false, vec![], None, 0);
+    let fecha = matches!(a, Acao::Encerrar | Acao::Forcar);
+    // Este programa só acaba quando não falta mais nada: é ele quem encerra os outros e conta como foi.
+    let (ultimo, ids): (Vec<Id>, Vec<Id>) = ids.into_iter().partition(|i| fecha && i.pid == eu);
+    // A barra sabe sair: devolve a do Windows e põe cada janela onde estava. Se ela não sair sozinha, acaba como as outras.
+    if a == Acao::Encerrar && reabrir.as_deref().is_some_and(|c| w.sair_a_barra(c)) {
+        w.sobrou(&ids[..ids.len().min(1)], Duration::from_secs(6));
+    }
+    for i in &ids {
+        match w.fazer(a, *i) {
+            Ok(()) => feitos += 1,
+            // Ao encerrar vários, um costuma levar os outros junto.
+            Err(Recusa::JaTerminou) => feitos += fecha as u32,
+            Err(Recusa::Essencial) => essencial = true,
+            Err(Recusa::SemAcesso) => negados.push(*i),
+            Err(Recusa::Outra(m)) => erro = Some(m),
+        }
+    }
+    if !negados.is_empty() {
+        let args = ["--acao".to_string(), a.texto()].into_iter().chain(negados.into_iter().map(chave_de)).collect::<Vec<_>>().join(" ");
+        match w.com_administrador(&args) {
+            None => return None,
+            Some(0) => feitos += 1,
+            Some(1) => essencial = true,
+            Some(_) => return dizer(tf!("Windows protects {nome} and won't let anyone touch it, not even as administrator.", nome)),
+        }
+    }
+    if essencial {
+        return dizer(match a {
+            Acao::Pausar(_) => tf!("Pausing {nome} would freeze Windows, so it wasn't paused.", nome),
+            _ => tf!("{nome} is essential to Windows. Touching it would crash the PC.", nome),
+        });
+    }
+    if let Some(m) = erro {
+        return dizer(tf!("It didn't work with {nome}: {m}", nome, m));
+    }
+    if feitos == 0 && ultimo.is_empty() {
+        return dizer(tf!("{nome} had already ended.", nome));
+    }
+    // Só está encerrado quando sai da lista.
+    if fecha && feitos > 0 {
+        let presos = w.sobrou(&ids, Duration::from_secs(3));
+        if !presos.is_empty() {
+            return if a == Acao::Forcar { Some(Novidade::Preso(presos, nome)) } else { dizer(tf!("{nome} was ended, but it's still stuck. Try Force close.", nome)) };
+        }
+    }
+    if let Some(i) = ultimo.first() {
+        let _ = w.fazer(a, *i);
+        return None;
+    }
+    Some(Novidade::Dizer(
+        match a {
+            Acao::Encerrar | Acao::Forcar => tf!("{nome} was ended", nome),
+            Acao::Pausar(true) => tf!("{nome} is paused", nome),
+            Acao::Pausar(false) => tf!("{nome} is running again", nome),
+            Acao::Prioridade(p) => tf!("{nome}: priority {}", nome; p.nome().to_lowercase()),
+            Acao::Economizar(true) => tf!("{nome} is in efficiency mode", nome),
+            Acao::Economizar(false) => tf!("{nome} left efficiency mode", nome),
+        },
+        reabrir.filter(|c| fecha && !c.is_empty()),
+    ))
+}
+/// Muda o serviço, com administrador se for preciso, e diz como ele ficou.
+fn mudar_servico(w: &mut impl Maos, nome: &str, titulo: String, p: servicos::Pedido) -> String {
+    let r = match w.servico(nome, p) {
+        Err(f) if f.sem_acesso() && nome_simples(nome) => match w.com_administrador(&format!("--servico {} \"{nome}\"", p.texto())) {
+            None => return t!("Nothing was changed").into(),
+            Some(0) => Ok(()),
+            Some(n) => Err(servicos::Falha(n)),
+        },
+        r => r,
+    };
+    match (r, p) {
+        (Ok(()), servicos::Pedido::Parar) => tf!("{titulo} stopped", titulo),
+        (Ok(()), _) => tf!("{titulo} is running", titulo),
+        (Err(f), _) => f.frase(),
     }
 }
 
@@ -420,8 +495,12 @@ pub fn elevado(args: &[String]) -> Option<i32> {
 }
 
 /// Win+Ctrl+Shift+B é o único jeito que o Windows oferece de reiniciar o vídeo sem administrador.
+const TECLAS: [VIRTUAL_KEY; 4] = [VK_LWIN, VK_LCONTROL, VK_LSHIFT, VK_B];
+/// As que continuam apertadas quando o Windows só aceita as `n` primeiras mudanças: todas descem e depois sobem na ordem contrária.
+fn apertadas(n: usize) -> &'static [VIRTUAL_KEY] {
+    &TECLAS[..n.min((2 * TECLAS.len()).saturating_sub(n))]
+}
 fn teclas_do_video() -> bool {
-    const TECLAS: [VIRTUAL_KEY; 4] = [VK_LWIN, VK_LCONTROL, VK_LSHIFT, VK_B];
     unsafe {
         // Uma tecla que você ainda segura mudaria a combinação.
         let fim = std::time::Instant::now() + Duration::from_secs(2);
@@ -435,33 +514,47 @@ fn teclas_do_video() -> bool {
             let f = if sobe { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) } | if k == VK_LWIN { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
             INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: f, ..Default::default() } } }
         };
+        let mandar = |v: &[INPUT]| SendInput(v, size_of::<INPUT>() as i32) as usize;
         let v: Vec<INPUT> = TECLAS.iter().map(|k| t(*k, false)).chain(TECLAS.iter().rev().map(|k| t(*k, true))).collect();
-        SendInput(&v, size_of::<INPUT>() as i32) as usize == v.len()
+        let n = mandar(&v);
+        // Um Win ou um Ctrl preso mudaria tudo o que a pessoa digitasse depois.
+        let soltas: Vec<INPUT> = apertadas(n).iter().rev().map(|k| t(*k, true)).collect();
+        if !soltas.is_empty() {
+            mandar(&soltas);
+        }
+        n == v.len()
     }
 }
 
 // Janelas e o Windows ----------------------------------------------------------------------------------------------------
 pub fn trazer(h: isize) {
+    erguer(h, de_administrador(h));
     unsafe {
-        let h = HWND(h as _);
-        if IsIconic(h).as_bool() {
-            let _ = ShowWindowAsync(h, SW_RESTORE);
-        }
-        let _ = SetForegroundWindow(h);
+        let _ = SetForegroundWindow(HWND(h as _));
+    }
+}
+fn erguer(h: isize, administrador: bool) {
+    if unsafe { IsIconic(HWND(h as _)) }.as_bool() {
+        pedir(h, SC_RESTORE, administrador);
     }
 }
 /// Como o X da janela: o programa ainda pode perguntar se quer salvar.
 pub fn pedir_para_fechar(janelas: &[isize]) {
+    fechar_cada(janelas, de_administrador);
+}
+fn fechar_cada(janelas: &[isize], administrador: impl Fn(isize) -> bool) {
     for h in janelas {
-        unsafe {
-            let _ = PostMessageW(Some(HWND(*h as _)), WM_CLOSE, WPARAM(0), LPARAM(0));
-        }
+        pedir(*h, SC_CLOSE, administrador(*h));
     }
 }
 pub fn titulo_da_janela(h: isize) -> String {
     let mut b = [0u16; 256];
     let n = unsafe { GetWindowTextW(HWND(h as _), &mut b) };
     String::from_utf16_lossy(&b[..n.max(0) as usize])
+}
+/// A barra desta mesma instalação.
+fn e_a_barra(caminho: &str, eu: &std::path::Path) -> bool {
+    eu.is_absolute() && std::path::Path::new(caminho).as_os_str().eq_ignore_ascii_case(eu.with_file_name("winshell.exe"))
 }
 fn vizinho(nome: &str) -> Option<std::path::PathBuf> {
     Some(std::env::current_exe().ok()?.with_file_name(nome)).filter(|p| p.is_file())
@@ -503,16 +596,15 @@ pub fn por_cima(p: Punho, sim: bool) {
         let _ = SetWindowPos(p.h, Some(if sim { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 }
-/// Já existe uma janela deste programa: mostra e devolve `true`.
+/// Já existe uma janela deste programa que responde: mostra e devolve `true`.
 pub fn mostrar_a_aberta(classe: &str) -> bool {
-    unsafe {
-        let Ok(h) = FindWindowW(&HSTRING::from(classe), None) else { return false };
-        if IsIconic(h).as_bool() {
-            let _ = ShowWindow(h, SW_RESTORE);
-        }
-        let _ = SetForegroundWindow(h);
-        true
-    }
+    let h = aberta(&HSTRING::from(classe), |h| unsafe { IsHungAppWindow(h) }.as_bool());
+    h.map(|h| trazer(h.0 as isize)).is_some()
+}
+/// Uma travada não mostra nada a ninguém, e é justo nessa hora que outra faz falta.
+fn aberta(classe: &HSTRING, travada: impl Fn(HWND) -> bool) -> Option<HWND> {
+    let depois = |h: Option<HWND>| unsafe { FindWindowExW(None, h, classe, None) }.ok();
+    std::iter::successors(depois(None), |h| depois(Some(*h))).find(|h| !travada(*h))
 }
 
 #[cfg(test)]
@@ -520,6 +612,16 @@ mod testes {
     use super::*;
     fn e(a: &[&str]) -> Option<i32> {
         elevado(&a.iter().map(|x| x.to_string()).collect::<Vec<_>>())
+    }
+    #[test]
+    fn so_a_barra_desta_instalacao_sai_por_bem() {
+        let eu = std::path::Path::new(r"C:\Program Files\winshell\winshell-tarefas.exe");
+        assert!(e_a_barra(r"c:\program files\WINSHELL\winshell.exe", eu));
+        for c in [r"C:\Temp\winshell.exe", r"C:\Program Files\winshell\winshell-guarda.exe", "winshell.exe", ""] {
+            assert!(!e_a_barra(c, eu), "{c}");
+        }
+        // Sem saber onde este programa está, nada se abre.
+        assert!(!e_a_barra("winshell.exe", std::path::Path::new("")));
     }
     #[test]
     fn a_parte_elevada_so_aceita_o_que_conhece() {
@@ -536,6 +638,201 @@ mod testes {
             assert_eq!(e(a), Some(87), "{a:?}");
         }
         assert_eq!(e(&["--servico", "parar", "winshell-nao-existe"]), Some(1060));
+    }
+    thread_local!(static PEDIDOS: RefCell<Vec<(isize, u32, u32)>> = const { RefCell::new(vec![]) });
+    /// Uma janela nossa, que nunca aparece, conta o que pediram a ela.
+    fn janela(classe: PCWSTR, estado: WINDOW_STYLE) -> isize {
+        unsafe extern "system" fn f(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if matches!(m, WM_SYSCOMMAND | WM_CLOSE) {
+                PEDIDOS.with_borrow_mut(|p| p.push((h.0 as isize, m, w.0 as u32)));
+                return LRESULT(0);
+            }
+            DefWindowProcW(h, m, w, l)
+        }
+        unsafe {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(f), lpszClassName: classe, ..Default::default() });
+            CreateWindowExW(WS_EX_NOACTIVATE, classe, None, WS_OVERLAPPEDWINDOW | estado, -20000, 5000, 300, 200, None, None, None, None).unwrap().0 as isize
+        }
+    }
+    fn pedidos() -> Vec<(isize, u32, u32)> {
+        let mut g = MSG::default();
+        while unsafe { PeekMessageW(&mut g, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe { DispatchMessageW(&g) };
+        }
+        PEDIDOS.take()
+    }
+    /// Ela só atende pelo menu do título; qualquer outro pedido nosso o Windows barra, sem dizer nada.
+    #[test]
+    fn a_janela_de_administrador_obedece_pelo_menu_do_titulo() {
+        let [a, b] = [WS_MINIMIZE, WS_OVERLAPPED].map(|e| janela(w!("WinshellTesteTarefasA"), e));
+        fechar_cada(&[a, b], |h| h == a);
+        assert_eq!(pedidos(), [(a, WM_SYSCOMMAND, SC_CLOSE), (b, WM_CLOSE, 0)]);
+        erguer(a, true);
+        assert_eq!(pedidos(), [(a, WM_SYSCOMMAND, SC_RESTORE)]);
+        // A que não está minimizada não muda de tamanho.
+        erguer(b, true);
+        assert_eq!(pedidos(), []);
+        for h in [a, b] {
+            let _ = unsafe { DestroyWindow(HWND(h as _)) };
+        }
+        // Uma que já fechou não faz mal a ninguém.
+        erguer(a, true);
+        pedir_para_fechar(&[a, b]);
+        assert_eq!(pedidos(), []);
+    }
+    #[test]
+    fn travado_nao_impede_abrir_outro() {
+        let classe = w!("WinshellTesteTarefasB");
+        let achar = |t: &[isize]| aberta(&HSTRING::from("WinshellTesteTarefasB"), |h| t.contains(&(h.0 as isize))).map(|h| h.0 as isize);
+        assert_eq!(achar(&[]), None);
+        let [a, b] = [janela(classe, WS_MINIMIZE), janela(classe, WS_OVERLAPPED)];
+        // A que responde é a que aparece; nenhuma respondendo, abre-se outra.
+        assert_eq!((achar(&[a]), achar(&[b])), (Some(b), Some(a)));
+        assert_eq!(achar(&[a, b]), None);
+        for h in [a, b] {
+            let _ = unsafe { DestroyWindow(HWND(h as _)) };
+        }
+    }
+    /// Um Windows de mentira: anota o que pediram, na ordem, e responde o que o teste mandar.
+    #[derive(Default)]
+    struct Ensaio {
+        feito: Vec<String>,
+        recusa: HashMap<u32, Recusa>,
+        uac: Option<u32>,
+        barra: bool,
+        presos: Vec<u32>,
+        servico: Option<servicos::Falha>,
+    }
+    impl Maos for Ensaio {
+        fn fazer(&mut self, a: Acao, i: Id) -> std::result::Result<(), Recusa> {
+            self.feito.push(format!("{} {}", a.texto(), i.pid));
+            self.recusa.get(&i.pid).map_or(Ok(()), |r| Err(r.clone()))
+        }
+        fn com_administrador(&mut self, args: &str) -> Option<u32> {
+            self.feito.push(format!("uac {args}"));
+            self.uac
+        }
+        fn sair_a_barra(&mut self, caminho: &str) -> bool {
+            self.feito.push(format!("sair {caminho}"));
+            self.barra
+        }
+        fn sobrou(&mut self, ids: &[Id], ate: Duration) -> Vec<Id> {
+            self.feito.push(format!("esperar {} s {:?}", ate.as_secs(), ids.iter().map(|i| i.pid).collect::<Vec<_>>()));
+            ids.iter().copied().filter(|i| self.presos.contains(&i.pid)).collect()
+        }
+        fn servico(&mut self, nome: &str, p: servicos::Pedido) -> std::result::Result<(), servicos::Falha> {
+            self.feito.push(format!("{} {nome}", p.texto()));
+            self.servico.map_or(Ok(()), Err)
+        }
+    }
+    const EU: u32 = 9;
+    /// O que foi feito, na ordem, e o que se contou: a frase com o programa a reabrir, ou os presos.
+    fn agir(mut w: Ensaio, a: Acao, pids: &[u32], reabrir: Option<&str>) -> (Vec<String>, String) {
+        let ids = pids.iter().map(|p| Id { pid: *p, criacao: 1 }).collect();
+        let n = match agir_em(&mut w, EU, a, ids, "Jogo".into(), reabrir.map(Into::into)) {
+            Some(Novidade::Dizer(t, r)) => t + &r.map(|r| format!(" + {r}")).unwrap_or_default(),
+            Some(Novidade::Preso(v, n)) => format!("preso {n} {:?}", v.iter().map(|i| i.pid).collect::<Vec<_>>()),
+            Some(_) => "outra".into(),
+            None => String::new(),
+        };
+        (w.feito, n)
+    }
+    /// Ele estava na lista por ter sido aberto de lá, ou foi o escolhido: os outros e o pedido de administrador vêm antes.
+    #[test]
+    fn o_proprio_tarefas_fica_por_ultimo() {
+        let w = Ensaio { recusa: HashMap::from([(1, Recusa::SemAcesso)]), uac: Some(0), ..Default::default() };
+        let (feito, _) = agir(w, Acao::Encerrar, &[EU, 1, 2], None);
+        assert_eq!(feito, ["encerrar 1", "encerrar 2", "uac --acao encerrar 1:1", "esperar 3 s [1, 2]", "encerrar 9"]);
+        // Enquanto houver o que contar, ele continua aqui.
+        let (feito, disse) = agir(Ensaio { presos: vec![1], ..Default::default() }, Acao::Forcar, &[1, EU], None);
+        assert_eq!((feito.as_slice(), disse.as_str()), (&["forcar 1", "esperar 3 s [1]"].map(String::from)[..], "preso Jogo [1]"));
+        let (feito, disse) = agir(Ensaio::default(), Acao::Encerrar, &[EU], None);
+        assert_eq!((feito.as_slice(), disse.as_str()), (&["encerrar 9".to_string()][..], ""));
+        // O que não fecha não precisa de ordem.
+        assert_eq!(agir(Ensaio::default(), Acao::Economizar(true), &[EU, 1], None).0, ["economizar=1 9", "economizar=1 1"]);
+    }
+    #[test]
+    fn o_que_se_conta_depois_de_agir() {
+        let com = |r: &[(u32, Recusa)], uac| Ensaio { recusa: r.iter().cloned().collect(), uac, ..Default::default() };
+        let disse = |w, a| agir(w, a, &[1, 2], Some(r"C:\jogo.exe")).1;
+        use Recusa::*;
+        assert_eq!(disse(com(&[], None), Acao::Encerrar), r"Jogo foi encerrado + C:\jogo.exe");
+        // Um levou o outro junto; os dois já tinham ido também conta como feito.
+        assert_eq!(disse(com(&[(1, JaTerminou), (2, JaTerminou)], None), Acao::Forcar), r"Jogo foi encerrado + C:\jogo.exe");
+        assert_eq!(disse(com(&[(1, JaTerminou), (2, JaTerminou)], None), Acao::Pausar(true)), "Jogo já tinha terminado.");
+        assert_eq!(disse(com(&[], None), Acao::Pausar(true)), "Jogo está pausado");
+        assert_eq!(disse(com(&[(2, Essencial)], None), Acao::Pausar(true)), "Pausar Jogo travaria o Windows, então não pausei.");
+        assert_eq!(disse(com(&[(2, Essencial)], None), Acao::Encerrar), "Jogo é essencial para o Windows. Mexer nele derrubaria o PC.");
+        assert_eq!(disse(com(&[(2, Outra("motivo".into()))], None), Acao::Encerrar), "Não deu certo com Jogo: motivo");
+        // No pedido de administrador: cancelar não diz nada, e cada resposta tem a sua frase.
+        for (uac, quer) in [
+            (None, ""),
+            (Some(0), r"Jogo foi encerrado + C:\jogo.exe"),
+            (Some(1), "Jogo é essencial para o Windows. Mexer nele derrubaria o PC."),
+            (Some(2), "O Windows protege Jogo e não deixa mexer, nem como administrador."),
+        ] {
+            assert_eq!(disse(com(&[(1, SemAcesso), (2, SemAcesso)], uac), Acao::Encerrar), quer, "{uac:?}");
+        }
+        let preso = |a| disse(Ensaio { presos: vec![2], ..Default::default() }, a);
+        assert_eq!(preso(Acao::Forcar), "preso Jogo [2]");
+        assert_eq!(preso(Acao::Encerrar), "Jogo foi encerrado, mas ainda está preso. Tente Forçar fechar.");
+        // A barra sai sozinha primeiro, e o que sobrar dela acaba como os outros. Forçar não pede licença.
+        let w = || Ensaio { barra: true, ..Default::default() };
+        let feito = |a| agir(w(), a, &[1, 2], Some("barra")).0;
+        assert_eq!(feito(Acao::Encerrar), ["sair barra", "esperar 6 s [1]", "encerrar 1", "encerrar 2", "esperar 3 s [1, 2]"]);
+        assert_eq!(feito(Acao::Forcar), ["forcar 1", "forcar 2", "esperar 3 s [1, 2]"]);
+    }
+    #[test]
+    fn o_que_se_conta_de_um_servico() {
+        use servicos::{Falha, Pedido};
+        let mudar = |nome: &str, p, servico: Option<u32>, uac| {
+            let mut w = Ensaio { servico: servico.map(Falha), uac, ..Default::default() };
+            let t = mudar_servico(&mut w, nome, "Som".into(), p);
+            (w.feito, t)
+        };
+        assert_eq!(mudar("a", Pedido::Parar, None, None), (vec!["parar a".to_string()], "Som parou".to_string()));
+        assert_eq!(mudar("a", Pedido::Continuar, None, None), (vec!["continuar a".to_string()], "Som está rodando".to_string()));
+        // Sem acesso, tenta de novo com administrador, e o que ele respondeu é o que vale.
+        let (feito, t) = mudar("a b", Pedido::Iniciar, Some(5), Some(1067 | 1 << 29));
+        assert_eq!(feito, ["iniciar a b", "uac --servico iniciar \"a b\""]);
+        assert!(t.starts_with("Ele iniciou, mas parou logo"), "{t}");
+        assert_eq!(mudar("a", Pedido::Iniciar, Some(5), Some(0)).1, "Som está rodando");
+        assert_eq!(mudar("a", Pedido::Iniciar, Some(5), None).1, "Nada foi mudado");
+        // Outra falha, ou um nome que não pode ir na linha de comando, não pede nada a ninguém.
+        assert_eq!(mudar("a", Pedido::Parar, Some(1051), Some(0)).0, ["parar a"]);
+        assert_eq!(mudar("a\"b", Pedido::Parar, Some(5), Some(0)).0, ["parar a\"b"]);
+    }
+    /// Outro programa também muda o modo: quem só lê uma vez mostraria o de ontem.
+    #[test]
+    fn o_modo_de_inicio_e_relido() {
+        let (mut i, t) = (Inicios::default(), Instant::now());
+        let mut ver = |ja, seg, modo| {
+            let mut v = [Servico { nome: "a".into(), ..Default::default() }];
+            i.por(&mut v, ja, t + Duration::from_secs(seg), |_| modo);
+            v[0].inicio
+        };
+        assert_eq!(ver(true, 0, Inicio::Automatico), Inicio::Automatico);
+        // Entre uma leitura e outra, vale o guardado.
+        assert_eq!(ver(false, 5, Inicio::Manual), Inicio::Automatico);
+        // F5, abrir a tela ou mexer em um serviço relê na hora; sem nada disso, depois de um tempo.
+        assert_eq!(ver(true, 6, Inicio::Manual), Inicio::Manual);
+        assert_eq!(ver(false, 20, Inicio::Desativado), Inicio::Manual);
+        assert_eq!(ver(false, 40, Inicio::Desativado), Inicio::Desativado);
+    }
+    /// Nada é digitado aqui: só a conta de quem ficou apertada, para cada ponto em que o Windows pode parar de aceitar.
+    #[test]
+    fn nenhuma_tecla_fica_presa() {
+        let mudancas: Vec<(VIRTUAL_KEY, bool)> = TECLAS.iter().map(|k| (*k, true)).chain(TECLAS.iter().rev().map(|k| (*k, false))).collect();
+        for n in 0..=mudancas.len() {
+            let mut presas = vec![];
+            for (k, desce) in &mudancas[..n] {
+                presas.retain(|p| p != k);
+                if *desce {
+                    presas.push(*k);
+                }
+            }
+            assert_eq!(apertadas(n), presas, "{n}");
+        }
     }
     #[test]
     fn nomes_de_servico() {

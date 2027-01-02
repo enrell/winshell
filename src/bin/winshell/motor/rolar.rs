@@ -1,5 +1,6 @@
 //! A conta das janelas roláveis, sem tocar em janela nenhuma: áreas empilhadas, colunas lado a lado em cada uma e janelas
 //! empilhadas em cada coluna. Áreas são abertas sob demanda. Quem move de verdade é `mover`.
+use super::monitores::{sumir, ALEM};
 use std::collections::{HashMap, HashSet};
 
 /// Um retângulo em pixels da tela.
@@ -46,6 +47,8 @@ pub struct Rolar {
     pub vista: Caixa,
     /// Altura da tela inteira: as outras áreas esperam acima e abaixo dela.
     pub tela: i32,
+    /// Os outros monitores: nada daqui pode aparecer neles.
+    pub outros: Vec<Caixa>,
     pub vao: f32,
     pub largura: f32,
     /// Existem, mas não estão à mostra: minimizadas ou em outra área do Windows. O lugar delas fica guardado.
@@ -58,7 +61,6 @@ pub struct Rolar {
     pesos: HashMap<isize, f32>,
 }
 const PASSOS: [f32; 3] = [1.0 / 3.0, 0.5, 2.0 / 3.0];
-const ALEM: i32 = 60;
 /// Vai junto com o que é guardado, para saber de que versão veio.
 const FORMATO: &str = "2";
 /// Quanto cada toque muda no tamanho, em parte da tela.
@@ -70,7 +72,7 @@ const SOBRA: f32 = 0.25;
 
 impl Rolar {
     pub fn novo(vista: Caixa, tela: i32, vao: f32, largura: f32) -> Rolar {
-        Rolar { areas: vec![Area::default()], ativa: 0, vista, tela, vao, largura, sumidas: HashSet::new(), minimos: HashMap::new(), minimos_a: HashMap::new(), pesos: HashMap::new() }
+        Rolar { areas: vec![Area::default()], ativa: 0, vista, tela, outros: vec![], vao, largura, sumidas: HashSet::new(), minimos: HashMap::new(), minimos_a: HashMap::new(), pesos: HashMap::new() }
     }
     fn onde(&self, h: isize) -> Option<(usize, usize, usize)> {
         self.areas
@@ -160,7 +162,9 @@ impl Rolar {
             }
         }
         let novas: Vec<isize> = abertas.iter().copied().filter(|h| !self.tem(*h)).collect();
-        for h in &novas {
+        // Cada uma entra logo à direita da que está em uso: de trás para a frente, ficam na ordem em que vieram. Numa área vazia, a primeira abre o lugar.
+        let abre = self.areas[self.ativa].colunas.is_empty() as usize;
+        for h in novas.iter().take(abre).chain(novas.iter().skip(abre).rev()) {
             self.entrar(*h, false);
         }
         mudou | !novas.is_empty()
@@ -219,20 +223,22 @@ impl Rolar {
         a.foco = foco;
         a.colunas[foco].foco = j;
     }
+    /// A próxima da coluna em uso. As minimizadas guardam o lugar, mas ninguém as vê.
+    fn na_pilha(&self, para: i32) -> Option<usize> {
+        let a = &self.areas[self.ativa];
+        let c = a.colunas.get(a.foco)?;
+        let mut i = c.foco.checked_add_signed(para as isize)?;
+        while self.sumidas.contains(c.janelas.get(i)?) {
+            i = i.checked_add_signed(para as isize)?;
+        }
+        Some(i)
+    }
     /// Dentro da coluna; na ponta dela, passa para a área acima ou abaixo.
     pub fn subir(&mut self, para: i32) -> bool {
+        let Some(i) = self.na_pilha(para) else { return self.passar(para) };
         let a = &mut self.areas[self.ativa];
-        if let Some(c) = a.colunas.get_mut(a.foco) {
-            let mut i = c.foco as i32 + para;
-            while i >= 0 && (i as usize) < c.janelas.len() {
-                if !self.sumidas.contains(&c.janelas[i as usize]) {
-                    c.foco = i as usize;
-                    return true;
-                }
-                i += para;
-            }
-        }
-        self.passar(para)
+        a.colunas[a.foco].foco = i;
+        true
     }
     pub fn passar(&mut self, para: i32) -> bool {
         let i = self.ativa as i32 + para;
@@ -262,16 +268,12 @@ impl Rolar {
         true
     }
     pub fn levar_vertical(&mut self, para: i32) -> bool {
+        let Some(i) = self.na_pilha(para) else { return self.levar_area(para) };
         let a = &mut self.areas[self.ativa];
-        if let Some(c) = a.colunas.get_mut(a.foco) {
-            let i = c.foco as i32 + para;
-            if i >= 0 && (i as usize) < c.janelas.len() {
-                c.janelas.swap(c.foco, i as usize);
-                c.foco = i as usize;
-                return true;
-            }
-        }
-        self.levar_area(para)
+        let c = &mut a.colunas[a.foco];
+        c.janelas.swap(c.foco, i);
+        c.foco = i;
+        true
     }
     /// A coluna inteira vai para a área ao lado, e você vai junto.
     pub fn levar_area(&mut self, para: i32) -> bool {
@@ -318,11 +320,7 @@ impl Rolar {
     }
     /// Sai da coluna e vira uma, à direita.
     fn separar(&mut self) -> bool {
-        let Some(h) = self.em_uso() else { return false };
-        let a = &self.areas[self.ativa];
-        if a.colunas[a.foco].janelas.len() < 2 {
-            return false;
-        }
+        let Some(h) = self.em_uso().filter(|_| self.da_coluna().len() > 1) else { return false };
         let Some(eu) = self.tirar(h) else { return false };
         let a = &mut self.areas[self.ativa];
         a.foco += 1;
@@ -513,17 +511,21 @@ impl Rolar {
     /// Onde cada janela à mostra deve ficar.
     pub fn arrumar(&mut self) -> Vec<(isize, Caixa)> {
         let (v, vao) = (self.vista, self.vao);
+        let (sobe, desce) = sumir(self.tela, &self.outros);
         let mut r = vec![];
         for a in 0..self.areas.len() {
             self.rolar_ate_o_foco(a);
             let dy = match a.cmp(&self.ativa) {
-                std::cmp::Ordering::Less => -(self.tela + ALEM),
+                std::cmp::Ordering::Less => -sobe,
                 std::cmp::Ordering::Equal => 0,
-                std::cmp::Ordering::Greater => self.tela + ALEM,
+                std::cmp::Ordering::Greater => desce,
             };
             for (i, x, l) in self.colunas(a) {
                 // Longe da tela basta estar fora dela: números enormes confundem alguns programas.
                 let x = (x.round() as i32).clamp(v.x - l as i32 - ALEM, v.direita() + ALEM);
+                // Nem só a ponta da coluna pode aparecer em outro monitor: ela espera embaixo de todos. A que está em uso fica.
+                let invade = dy == 0 && i != self.areas[a].foco && self.outros.iter().any(|o| o.cruza(&Caixa { x, l: l.round() as i32, ..v }));
+                let dy = if invade { desce } else { dy };
                 let vivas: Vec<isize> = self.areas[a].colunas[i].janelas.iter().copied().filter(|j| !self.sumidas.contains(j)).collect();
                 let mut y = v.y as f32 + vao;
                 for (alto, h) in self.alturas(&vivas).into_iter().zip(vivas) {
@@ -682,6 +684,12 @@ mod testes {
         // Fechar devolve o foco à da esquerda.
         r.sincronizar(&[1, 2, 3], |_| false);
         assert_eq!(r.em_uso(), Some(1));
+        // Várias de uma vez, como ao ligar a arrumação, ficam na ordem em que vieram.
+        r.sincronizar(&[1, 2, 3, 5, 6, 7], |_| true);
+        assert_eq!(colunas(&r, 0), [[1], [5], [6], [7], [2], [3]]);
+        let mut r = com(0);
+        r.sincronizar(&[1, 2, 3, 4], |_| true);
+        assert_eq!((colunas(&r, 0), r.em_uso()), (vec![vec![1], vec![2], vec![3], vec![4]], Some(1)));
     }
     #[test]
     fn areas_dinamicas() {
@@ -898,7 +906,67 @@ mod testes {
             assert!(n.ativa < n.areas.len());
         }
     }
-    /// Milhares de passos ao acaso: nenhuma janela some ou se repete e não sobram áreas vazias no fim.
+    /// Com um monitor à direita, as colunas que não cabem ali esperam embaixo; à esquerda, onde não há nada, ficam ao lado como sempre.
+    #[test]
+    fn nada_cobre_o_outro_monitor() {
+        let mut r = com(5);
+        let so = r.arrumar();
+        r.outros = vec![Caixa { x: 1920, y: -400, l: 2560, a: 1600 }];
+        // No fim da faixa, as escondidas estão todas à esquerda: nada muda.
+        assert_eq!(r.arrumar(), so);
+        r.focou(1);
+        let l = r.arrumar();
+        assert_eq!((de(&l, 1).x, de(&l, 2).x, de(&l, 1).y, de(&l, 2).y), (8, 964, 52, 52));
+        for h in 3..=5 {
+            let c = de(&l, h);
+            assert!(c.y >= 1200 + ALEM && c.x > 1900, "{c:?}");
+        }
+        // Uma larga aparece só em parte: a ponta dela não fica no outro monitor.
+        r.focou(2);
+        r.alargar();
+        r.focou(1);
+        let l = r.arrumar();
+        assert!(de(&l, 1).y == 52 && de(&l, 2).y > 1200, "{l:?}");
+        // As áreas de cima e de baixo também passam longe dele.
+        r.ir_area(9);
+        assert!(r.arrumar().iter().all(|(_, c)| c.base() <= -400 - ALEM));
+        // Uma que não aceita caber continua à vista: é a que está em uso.
+        let mut r = com(2);
+        r.outros = vec![Caixa { x: 1920, y: 0, l: 1920, a: 1080 }];
+        r.minimo(2, 2100);
+        let l = r.arrumar();
+        assert!(de(&l, 2).y == 52 && de(&l, 2).l == 2100 && !de(&l, 1).cruza(&r.outros[0]));
+    }
+    /// As minimizadas guardam o lugar na coluna, mas cada comando conta só o que se vê.
+    #[test]
+    fn minimizada_na_coluna_nao_engole_o_comando() {
+        let mut r = com(4);
+        for h in [3, 4] {
+            r.focou(h);
+            assert!(r.juntar());
+        }
+        assert_eq!(colunas(&r, 0), [vec![1], vec![2, 3, 4]]);
+        r.sincronizar(&[1, 2, 4], |_| true);
+        r.focou(2);
+        assert!(r.levar_vertical(1));
+        assert_eq!(r.da_coluna(), [4, 2]);
+        assert!(r.levar_vertical(-1));
+        assert_eq!((r.da_coluna(), r.em_uso()), (vec![2, 4], Some(2)));
+        // Só ela à mostra na coluna: levar passa de área, e juntar a põe na coluna da esquerda.
+        r.sincronizar(&[1, 2], |_| true);
+        let mut n = r.clone();
+        assert!(n.levar_vertical(1));
+        assert_eq!(n.ativa, 1);
+        assert!(r.juntar());
+        assert_eq!((colunas(&r, 0), r.em_uso()), (vec![vec![1, 2], vec![3, 4]], Some(2)));
+        // As que voltam aparecem onde estavam.
+        r.sincronizar(&[1, 2, 3, 4], |_| true);
+        assert_eq!(r.arrumar().len(), 4);
+        // Com duas à mostra, juntar tira a em uso da pilha, como sempre.
+        assert!(r.juntar());
+        assert_eq!(colunas(&r, 0), [vec![1], vec![2], vec![3, 4]]);
+    }
+    /// Milhares de passos ao acaso: nenhuma janela some, se repete ou aparece em outro monitor, e não sobram áreas vazias no fim.
     #[test]
     fn ao_acaso() {
         let mut s = 12345u32;
@@ -909,7 +977,10 @@ mod testes {
         let mut r = Rolar::novo(V, 1080, 8.0, 0.5);
         let mut abertas: Vec<isize> = vec![];
         let mut vivas: Vec<isize> = vec![];
+        let c = |x, y, l, a| Caixa { x, y, l, a };
+        let monitores = [vec![], vec![c(1920, 0, 1920, 1080)], vec![c(-2560, -300, 2560, 1440), c(0, -1080, 1920, 1080)], vec![c(-1280, 0, 1280, 1024), c(1920, 500, 1080, 1920)]];
         for passo in 1..6000isize {
+            r.outros = monitores[passo as usize / 40 % 4].clone();
             match sorte(16) {
                 0 | 1 if vivas.len() < 12 => {
                     abertas.push(passo);
@@ -941,7 +1012,14 @@ mod testes {
             }
             r.sincronizar(&abertas, |h| vivas.contains(&h));
             r.acertar_foco();
-            let mut l: Vec<isize> = r.arrumar().iter().map(|x| x.0).collect();
+            let l = r.arrumar();
+            let da_coluna = r.da_coluna();
+            for (h, c) in &l {
+                let ve = c.cruza(&Caixa { x: 0, y: 0, l: 1920, a: 1080 });
+                assert!(ve || !da_coluna.contains(h), "passo {passo}: a em uso sumiu, {c:?}");
+                assert!(da_coluna.contains(h) || !r.outros.iter().any(|o| o.cruza(c)), "passo {passo}: {c:?} aparece em outro monitor");
+            }
+            let mut l: Vec<isize> = l.iter().map(|x| x.0).collect();
             l.sort_unstable();
             let mut a = abertas.clone();
             a.sort_unstable();

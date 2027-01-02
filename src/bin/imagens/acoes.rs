@@ -5,11 +5,12 @@ use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}};
 use windows::{
     core::*,
     Win32::{
-        Foundation::*, Storage::FileSystem::*, System::{Com::*, Power::*},
+        Foundation::*, Storage::FileSystem::*, System::{Com::*, Power::*, Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy}},
         UI::{Shell::{Common::COMDLG_FILTERSPEC, *}, WindowsAndMessaging::{IsIconic, SW_SHOWNORMAL}}
     }
 };
 
+use winshell::nomes::largo;
 use crate::{ler::{extensoes, Falha}, lista::nome};
 
 type Res<T> = std::result::Result<T, String>;
@@ -36,7 +37,7 @@ fn item(p: &Path) -> Result<IShellItem> { unsafe { SHCreateItemFromParsingName(&
 
 /// Um arquivo que foi para a Lixeira e pode voltar.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Apagada { pub era: PathBuf, na_lixeira: PathBuf }
+pub struct Apagada { pub era: PathBuf, pub na_lixeira: PathBuf }
 
 /// Anota onde o arquivo foi parar na Lixeira.
 #[implement(IFileOperationProgressSink)]
@@ -117,8 +118,8 @@ impl Apagada {
     } }
 }
 
-/// O que impede um nome de arquivo de valer no Windows.
-pub fn nome_ruim(n: &str) -> Option<&'static str> {
+/// O que impede um nome de arquivo de valer no Windows. `ext`: a extensão que ainda vai ser posta nele, com o ponto.
+pub fn nome_ruim(n: &str, ext: &str) -> Option<&'static str> {
     let t = n.trim_end();
     if t.trim().is_empty() { return Some(t!("Type a name.")); }
     if n.chars().any(|c| r#"\/:*?"<>|"#.contains(c) || c.is_control()) { return Some(t!("Can't contain \\ / : * ? \" < > |")); }
@@ -126,18 +127,18 @@ pub fn nome_ruim(n: &str) -> Option<&'static str> {
     let base = t.split('.').next().unwrap_or("").trim().to_uppercase();
     let porta = |p: &str| base.strip_prefix(p).is_some_and(|r| r.len() == 1 && r.chars().all(|c| c.is_ascii_digit()));
     if ["CON", "PRN", "AUX", "NUL"].contains(&base.as_str()) || porta("COM") || porta("LPT") { return Some(t!("Windows reserves this name.")); }
-    if t.encode_utf16().count() > 255 { return Some(t!("The name is too long.")); }
+    if t.encode_utf16().count() + ext.encode_utf16().count() > 255 { return Some(t!("The name is too long.")); }
     None
 }
 /// Muda o nome sem passar por cima de outro arquivo.
 pub fn renomear(de: &Path, novo: &str) -> Res<PathBuf> {
     let novo = novo.trim();
-    if let Some(r) = nome_ruim(novo) { return Err(r.into()); }
+    if let Some(r) = nome_ruim(novo, "") { return Err(r.into()); }
     let para = de.with_file_name(novo);
     if para == de { return Ok(para); }
     // Mudar só maiúsculas é o mesmo arquivo; fora isso, um nome ocupado é recusado.
     if para.exists() && !crate::prefs::mesmo(&para, de) { return Err(t!("There's already a file with this name.").into()); }
-    unsafe { MoveFileExW(&HSTRING::from(de), &HSTRING::from(para.as_path()), MOVE_FILE_FLAGS(0)) }.map_err(|e| frase(&e))?;
+    unsafe { MoveFileExW(&largo(de), &largo(&para), MOVE_FILE_FLAGS(0)) }.map_err(|e| frase(&e))?;
     Ok(para)
 }
 
@@ -202,8 +203,20 @@ pub fn escolher(h: isize, pasta: bool, comeca: Option<&Path>) -> Vec<PathBuf> { 
     f().unwrap_or_default()
 } }
 
+/// O arquivo fica em outro computador, direto ou em uma letra de disco. Com ele desligado, qualquer pergunta sobre o arquivo demora.
+pub fn de_outro_pc(p: &Path) -> bool {
+    let t = p.to_string_lossy();
+    let raiz = t.get(..3).filter(|r| r.ends_with(r":\"));
+    // SAFETY: só pergunta o tipo do disco, com um texto que vive durante a chamada.
+    winshell::comando::de_rede(&t) || raiz.is_some_and(|r| unsafe { GetDriveTypeW(&HSTRING::from(r)) } == 4 /* DRIVE_REMOTE */)
+}
 /// SEGURO: só pergunta; uma janela que não existe responde "não".
 pub fn minimizada(h: HWND) -> bool { unsafe { IsIconic(h).as_bool() } }
+/// O motivo que o Windows mostra para não ter desligado ainda; `None` o tira. Chame na linha da janela.
+pub fn segurar_desligamento(h: HWND, motivo: Option<&str>) {
+    // SAFETY: o Windows copia o texto, e com uma janela que não existe só recusa.
+    unsafe { let _ = match motivo { Some(t) => ShutdownBlockReasonCreate(h, &HSTRING::from(t)), None => ShutdownBlockReasonDestroy(h) }; }
+}
 /// Impede a tela de apagar durante a apresentação. Vale para esta linha de execução e acaba junto com ela.
 pub fn acordado(sim: bool) { unsafe { SetThreadExecutionState(if sim { ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS }); } }
 
@@ -216,8 +229,10 @@ mod testes {
     use crate::ler::testes::Pasta;
     #[test]
     fn nomes_que_o_windows_recusa() {
-        for n in ["", "  ", "a/b.jpg", "a:b", "x?.png", "con", "CON.jpg", "com1.png", "fim.", &"x".repeat(300)] { assert!(nome_ruim(n).is_some(), "{n}"); }
-        for n in ["Foto 1.jpg", "árvore.png", "console.jpg", "com10.jpg", ".oculto", "a.b.c"] { assert_eq!(nome_ruim(n), None, "{n}"); }
+        for n in ["", "  ", "a/b.jpg", "a:b", "x?.png", "con", "CON.jpg", "com1.png", "fim.", &"x".repeat(300)] { assert!(nome_ruim(n, "").is_some(), "{n}"); }
+        for n in ["Foto 1.jpg", "árvore.png", "console.jpg", "com10.jpg", ".oculto", "a.b.c"] { assert_eq!(nome_ruim(n, ""), None, "{n}"); }
+        // O limite é do nome inteiro, com a extensão.
+        assert!(nome_ruim(&"ç".repeat(251), ".jpg").is_none() && nome_ruim(&"ç".repeat(252), ".jpg").is_some());
     }
     #[test]
     fn renomeia_sem_passar_por_cima() {

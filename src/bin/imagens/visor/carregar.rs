@@ -1,5 +1,6 @@
 //! O que carregar agora, o que já dá para mostrar e a prévia das edições. Sem `unsafe`.
 use super::*;
+use crate::ler::reduzida;
 
 impl Visor {
     /// Pede o que falta para a foto atual, as vizinhas e o que aparece na tira. O resto da fila é cancelado.
@@ -17,10 +18,17 @@ impl Visor {
             let i = if self.modo == Modo::Apresentar { self.na_ordem(d) } else { (self.atual as isize + d).rem_euclid(n as isize) as usize };
             if !quer.contains(&i) { quer.push(i); }
         }
-        let chaves: Vec<u64> = quer.iter().map(|i| self.chave_de(&self.fotos[*i])).collect();
+        let mut chaves: Vec<u64> = quer.iter().map(|i| self.chave_de(&self.fotos[*i])).collect();
+        // Numa janela 4K, cinco fotos não cabem na memória: ficam as primeiras.
+        let pesos: Vec<usize> = chaves.iter().map(|k| match self.telas.peso(*k) {
+            Some(n) => n,
+            None if self.falhas.contains_key(k) => 0,
+            None => peso(self.medidas.get(k).copied(), self.teto)
+        }).collect();
+        chaves.truncate(self.telas.cabem(&pesos));
         self.of_telas.manter(|k| chaves.contains(&k));
         for (ordem, (i, k)) in quer.iter().zip(&chaves).enumerate() {
-            if self.falhas.contains_key(k) { continue; }
+            if self.falhas.contains_key(k) && !self.duvidas.contains(&(*k, false)) { continue; }
             if let Some(p) = self.telas.pegar(*k) {
                 let cabe = p.px.l.max(p.px.a) >= p.medida.0.max(p.medida.1);
                 if cabe || p.teto >= self.teto || ordem > 0 { continue; }
@@ -36,7 +44,7 @@ impl Visor {
     pub fn mini(&mut self, f: &Arc<Foto>, ordem: i32) -> Option<Imagem> {
         let k = f.chave();
         if let Some(i) = self.minis.pegar(k) { return Some(i.clone()); }
-        if self.falhas.contains_key(&k) { return None; }
+        if self.falhas.contains_key(&k) && !self.duvidas.contains(&(k, true)) { return None; }
         let (c, f) = (self.correio(), f.clone());
         self.of_minis.pedir(k, ordem, move |parar| {
             let r = abrir(&f.caminho, None).and_then(|a| {
@@ -62,7 +70,7 @@ impl Visor {
     /// A imagem pedida, na melhor versão que já está na placa de vídeo.
     pub(super) fn melhor(&mut self, k: u64) -> Option<Imagem> {
         if let Some(i) = self.imagens.pegar(k) { return Some(i.clone()); }
-        let p = match &self.colada { Some((c, p)) if *c == k => Some(p.clone()), _ => self.telas.pegar(k).cloned() };
+        let p = match &self.colada { Some(c) if c.chave == k => Some(c.tela.clone()), _ => self.telas.pegar(k).cloned() };
         if let Some(i) = p.and_then(|p| p.px.para_tela().ok()) { let n = (i.l * i.a * 4.0) as usize; self.imagens.por(k, i.clone(), n); return Some(i); }
         self.minis.pegar(k).cloned()
     }
@@ -144,18 +152,23 @@ impl Visor {
     }
 }
 
+/// Bytes de uma foto decodificada na medida da tela. Sem saber quanto ela mede, o pior caso.
+fn peso(medida: Option<(u32, u32)>, teto: u32) -> usize { let (l, a) = medida.map_or((teto, teto), |m| reduzida(m, teto)); l as usize * a as usize * 4 }
+
 /// Decodifica uma foto na medida da tela e tira as cores dela.
 pub(super) fn decodificar(p: &Path, pagina: Option<u32>, teto: u32, parar: &dyn Fn() -> bool) -> Result<(Arc<Pronta>, Box<Cores>), Falha> {
     let f = abrir(p, pagina)?;
     let r = f.para_tela(Some(teto), parar)?;
     let c = cores::tirar(&r.px);
-    let parcial = r.parcial || info::formato(&f.formato) == "JPEG" && std::fs::metadata(p).is_ok_and(|m| m.len() < 256 << 20) && std::fs::read(p)
-        .is_ok_and(|b| !jpeg_inteiro(&b));
+    let formato = info::formato(&f.formato);
+    // Só os bytes dizem se um JPEG ou PNG chega ao fim. Um arquivo enorme fica sem essa conferência aqui; ao salvar, ela é feita sempre.
+    let confere = matches!(formato, "JPEG" | "PNG") && std::fs::metadata(p).is_ok_and(|m| m.len() < 256 << 20);
+    let b = if confere { std::fs::read(p).unwrap_or_default() } else { vec![] };
+    let parcial = r.parcial || !inteiro(&b);
+    let so_copia = gravar::so_copia(&b, &f).or(parcial.then(gravar::incompleta));
     let alfa = (f.alfa || r.parcial) && transparente(&r.px);
     Ok((
-        Arc::new(Pronta {
-            px: Arc::new(r.px), medida: f.medida, alfa, quadros: f.quadros, pagina: f.pagina, formato: info::formato(&f.formato), parcial, teto
-        }),
+        Arc::new(Pronta { px: Arc::new(r.px), medida: f.medida, alfa, quadros: f.quadros, pagina: f.pagina, formato, parcial, so_copia, teto }),
         Box::new(c)
     ))
 }

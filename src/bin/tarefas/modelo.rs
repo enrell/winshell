@@ -452,6 +452,34 @@ mod testes {
         assert_eq!(l[0].servicos.len(), 2);
     }
     #[test]
+    fn a_lista_de_servicos() {
+        use Situacao::*;
+        let sv = |n: &str, t: &str, pid, situacao| Servico { nome: n.into(), titulo: t.into(), pid, situacao, ..Default::default() };
+        let l = [sv("Zeta", "Zelador", 12, Rodando), sv("AudioSrv", "Áudio do Windows", 0, Parado), sv("bkp", "Cópias", 44, Pausado), sv("BITS", "árvore", 0, Parado), sv("W32Time", "Hora", 120, Mudando)];
+        let ver = |f: &str| servicos_a_mostrar(&l, f).iter().map(|s| s.nome.clone()).collect::<Vec<_>>();
+        // Os parados, que são a maioria, ficam no fim. Acento e maiúscula não mudam a ordem.
+        assert_eq!(ver(""), ["bkp", "W32Time", "Zeta", "BITS", "AudioSrv"]);
+        // Pelo nome curto, pelo título ou pelo número inteiro do processo.
+        assert_eq!((ver("bits"), ver("audio do"), ver("12"), ver("nada")), (vec!["BITS".into()], vec!["AudioSrv".into()], vec!["Zeta".into()], vec![]));
+    }
+    #[test]
+    fn a_nota_diz_o_que_ha_de_errado() {
+        let ver = |vista, preso, travado, pausado| {
+            let x = Processo { preso, travado, pausado, descricao: "Programa A".into(), ..p(1, 0, "a.exe", 1.0) };
+            let am = Amostra { processos: vec![x], ..Default::default() };
+            let l = montar(&am, &[], &Pedido { vista, ordem: POR_CPU, filtro: "", abertos: &HashSet::new() }).remove(0);
+            (l.nota, l.preso, l.travado, l.pausado)
+        };
+        let (preso, travado, pausado) = (t!("ended, but still stuck"), t!("not responding"), t!("paused"));
+        for (vista, fim) in [(Vista::Programas, t!("in the background")), (Vista::Processos, "Programa A")] {
+            assert_eq!(ver(vista, false, false, false), (fim.into(), false, false, false));
+            // Quem já foi encerrado e não sai não adianta mais retomar nem esperar.
+            assert_eq!(ver(vista, true, true, true), (format!("{preso} · {fim}"), true, true, false));
+            assert_eq!(ver(vista, false, true, true), (format!("{travado} · {pausado} · {fim}"), false, true, true));
+            assert_eq!(ver(vista, false, false, true), (format!("{pausado} · {fim}"), false, false, true));
+        }
+    }
+    #[test]
     fn a_historia_tem_limite() {
         let mut h = Historia::default();
         let mut am = Amostra { processos: vec![p(1, 0, "a.exe", 3.0), p(2, 0, "b.exe", 7.0)], ..Default::default() };

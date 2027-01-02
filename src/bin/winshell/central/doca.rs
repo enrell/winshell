@@ -129,41 +129,34 @@ impl Central {
         self.por_faixa(self.borda_baixo.get(), RECT { top: r.bottom - 2, ..r }, ver);
     }
     pub(super) fn trazer_doca(&self) {
-        let Some(p) = self.doca.get() else { return };
         self.com(|e| e.doca_visivel = true);
-        if self.com(|e| e.cheia) != Some(true) && !p.visivel() {
-            lugares::mostrar_em_cima(p.h, true);
-        }
-        p.redesenhar();
-        self.por_borda_da_doca();
+        self.doca_na_tela_cheia();
     }
     pub(super) fn talvez_recolher_doca(&self) {
         let Some(p) = self.doca.get() else { return };
-        let Some((pode, preso, chama)) = self.com(|e| {
-            (e.doca_cfg.esconde && e.doca_visivel && !e.cheia, e.de_baixo && e.painel.is_some() || e.previa.da_doca && e.previa.aberta || e.visao.is_some() || !e.pulando.is_empty(), !e.piscando.is_empty() && e.piscando.iter().any(|p| e.agora - p.1 < 4.0))
-        }) else {
-            return self.em(RECOLHER_DOCA, 500);
-        };
-        if !pode {
-            return;
-        }
         let mut m = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut m);
         }
-        let em_cima = unsafe { WindowFromPoint(m) } == p.h;
-        if self.arrastando() || em_cima || preso || chama {
-            return self.em(RECOLHER_DOCA, 500);
+        let usando = self.arrastando() || unsafe { WindowFromPoint(m) } == p.h;
+        match self.com(|e| decisoes::recolher_doca(e, usando)) {
+            Some(Recolher::Nao) => {}
+            None | Some(Recolher::Depois) => self.em(RECOLHER_DOCA, 500),
+            Some(Recolher::Ja) => {
+                self.com(|e| e.doca_visivel = false);
+                self.por_borda_da_doca();
+                p.redesenhar();
+            }
         }
-        self.com(|e| e.doca_visivel = false);
-        self.por_borda_da_doca();
-        p.redesenhar();
     }
-    /// Quem está em tela cheia fica sem o Dock por cima; ao sair, ele volta.
+    /// Quem está em tela cheia fica sem o Dock por cima; ao sair, ele volta, e a conta para ele se esconder recomeça.
     pub(super) fn doca_na_tela_cheia(&self) {
         if let Some(p) = self.doca.get() {
-            if self.com(|e| e.doca_visivel && !e.cheia) == Some(true) && !p.visivel() {
-                lugares::mostrar_em_cima(p.h, true);
+            if self.com(|e| e.doca_visivel && !e.cheia) == Some(true) {
+                if !p.visivel() {
+                    lugares::mostrar_em_cima(p.h, true);
+                }
+                self.em(RECOLHER_DOCA, 1200);
             }
             p.redesenhar();
         }

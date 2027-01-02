@@ -6018,11 +6018,17 @@ mod tests {
             let a: Vec<f32> = (0..m * k).map(|_| rnd(&mut seed)).collect();
             let bias: Vec<f32> = (0..n).map(|_| rnd(&mut seed)).collect();
             let (got, want) = (q.gemm(&a, m, Some(&bias)), gemm(&a, m, &Packed::from_rows(&dense, n, k), Some(&bias)));
-            for (g, w) in got.iter().zip(&want) {
+            for (i, (g, w)) in got.iter().zip(&want).enumerate() {
                 if m > 8 {
                     assert_eq!(g, w);
                 } else {
-                    assert!((g - w).abs() < 1e-5 * (1.0 + w.abs()) * k as f32, "{g} vs {w}");
+                    // Cada ativação vira um inteiro de 16 bits: erra no máximo meio degrau, vezes o peso dela. O limite
+                    // não é relativo ao resultado, que pode ser pequeno porque os termos se anulam.
+                    let (r, j) = (i / n, i % n);
+                    let degrau = a[r * k..(r + 1) * k].iter().fold(0.0f32, |s, v| s.max(v.abs())) / 32767.0;
+                    let pesos: f32 = dense[j * k..(j + 1) * k].iter().map(|x| x.abs()).sum();
+                    let limite = 0.5 * degrau * pesos + 1e-5 * (1.0 + w.abs());
+                    assert!((g - w).abs() <= limite, "m{m} n{n} k{k}: {g} vs {w}, limite {limite}");
                 }
             }
         }

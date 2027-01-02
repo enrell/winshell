@@ -122,21 +122,20 @@ struct Placa {
     nome: String,
     limite: Option<f64>,
 }
-struct Unidade {
+struct Disco {
     indice: u8,
-    arquivo: std::fs::File,
     nome: String,
+    /// A que ele conta a qualquer um. Sem ela, só o leitor com administrador a alcança.
+    medida: Option<Medida>,
 }
 pub struct Sensores {
     placas: Vec<Placa>,
-    discos: Vec<Unidade>,
-    /// Discos esquentam devagar, e perguntar toda hora só atrapalha.
-    dos_discos: Vec<Medida>,
+    discos: Vec<Disco>,
     lidos: Option<Instant>,
 }
 impl Default for Sensores {
     fn default() -> Self {
-        Sensores { placas: placas(), discos: discos(), dos_discos: vec![], lidos: None }
+        Sensores { placas: placas(), discos: vec![], lidos: None }
     }
 }
 impl Drop for Sensores {
@@ -155,6 +154,9 @@ fn possivel(g: f64) -> bool {
 impl Sensores {
     /// `remoto`: o que o leitor com administrador contou por último.
     pub fn ler(&mut self, remoto: &[Medida]) -> Vec<Calor> {
+        self.ler_com(remoto, Instant::now(), discos)
+    }
+    fn ler_com(&mut self, remoto: &[Medida], agora: Instant, discos: impl Fn() -> Vec<Disco>) -> Vec<Calor> {
         let do_leitor = remoto.iter().find(|m| m.disco.is_none()).map(|m| Calor {
             peca: Peca::Processador,
             nome: Peca::Processador.nome().into(),
@@ -169,25 +171,21 @@ impl Sensores {
                 v.push(Calor { peca: Peca::Video, nome: p.nome.clone(), graus: d.Temperature as f64 / 10.0, limite: p.limite, giros: (d.FanRPM > 0 && d.FanRPM < 20_000).then_some(d.FanRPM) });
             }
         }
-        if self.lidos.is_none_or(|q| q.elapsed() > Duration::from_secs(5)) {
-            self.lidos = Some(Instant::now());
-            self.dos_discos = self.discos.iter().filter_map(do_disco).collect();
+        // Discos esquentam devagar, e perguntar toda hora só atrapalha. A lista vem junto: um pode ter sido posto ou tirado.
+        if self.lidos.is_none_or(|q| agora - q > Duration::from_secs(5)) {
+            (self.lidos, self.discos) = (Some(agora), discos());
         }
         for d in &self.discos {
-            let daqui = self.dos_discos.iter().find(|m| m.disco == Some(d.indice));
-            if let Some(m) = daqui.or_else(|| remoto.iter().find(|m| m.disco == Some(d.indice))) {
+            if let Some(m) = d.medida.as_ref().or_else(|| remoto.iter().find(|m| m.disco == Some(d.indice))) {
                 v.push(Calor { peca: Peca::Disco, nome: d.nome.clone(), graus: m.graus, limite: m.limite, giros: None });
             }
         }
         v
     }
-    /// Só para o leitor com administrador, que alcança também os discos antigos.
-    pub fn dos_discos(&self) -> Vec<Medida> {
-        self.discos.iter().filter_map(do_disco).collect()
-    }
-    pub fn so_discos() -> Sensores {
-        Sensores { placas: vec![], discos: discos(), dos_discos: vec![], lidos: None }
-    }
+}
+/// Só para o leitor com administrador, que alcança também os discos antigos.
+pub fn dos_discos() -> Vec<Medida> {
+    discos().into_iter().filter_map(|d| d.medida).collect()
 }
 
 // Placas de vídeo --------------------------------------------------------------------------------------------------------
@@ -241,7 +239,8 @@ fn consultar(f: &std::fs::File, qual: STORAGE_PROPERTY_ID, b: &mut [u64]) -> boo
     .is_ok()
         && n >= 16
 }
-fn discos() -> Vec<Unidade> {
+/// Cada um é aberto, perguntado e fechado: um disco aberto aqui impediria de remover o pen drive com segurança.
+fn discos() -> Vec<Disco> {
     let mut v = vec![];
     for i in 0..16u8 {
         // Sem pedir leitura nem escrita: basta para perguntar, e não exige administrador.
@@ -254,7 +253,7 @@ fn discos() -> Vec<Unidade> {
         } else {
             String::new()
         };
-        v.push(Unidade { indice: i, arquivo, nome: if nome.is_empty() { tf!("Disk {i}", i) } else { nome } });
+        v.push(Disco { indice: i, nome: if nome.is_empty() { tf!("Disk {i}", i) } else { nome }, medida: do_disco(i, &arquivo) });
     }
     v
 }
@@ -266,16 +265,16 @@ fn texto_em(b: &[u64], de: usize) -> String {
     let fim = b[de..].iter().position(|c| *c == 0).map_or(b.len(), |n| de + n);
     String::from_utf8_lossy(&b[de..fim]).trim().to_string()
 }
-fn do_disco(u: &Unidade) -> Option<Medida> {
+fn do_disco(indice: u8, f: &std::fs::File) -> Option<Medida> {
     // Um disco parado continua parado.
     let mut ligado = BOOL(1);
-    if unsafe { GetDevicePowerState(HANDLE(u.arquivo.as_raw_handle()), &mut ligado) }.as_bool() && !ligado.as_bool() {
+    if unsafe { GetDevicePowerState(HANDLE(f.as_raw_handle()), &mut ligado) }.as_bool() && !ligado.as_bool() {
         return None;
     }
     let mut b = [0u64; 64];
-    if !consultar(&u.arquivo, StorageDeviceTemperatureProperty, &mut b) {
-        let graus = do_smart(&u.arquivo)?;
-        return Some(Medida { disco: Some(u.indice), graus, limite: Some(60.0) });
+    if !consultar(f, StorageDeviceTemperatureProperty, &mut b) {
+        let graus = do_smart(f)?;
+        return Some(Medida { disco: Some(indice), graus, limite: Some(60.0) });
     }
     // SAFETY: bloco maior que a estrutura, alinhado, e quantos sensores cabem é conferido.
     let d = unsafe { &*(b.as_ptr() as *const STORAGE_TEMPERATURE_DATA_DESCRIPTOR) };
@@ -283,7 +282,7 @@ fn do_disco(u: &Unidade) -> Option<Medida> {
     let l = unsafe { std::slice::from_raw_parts(d.TemperatureInfo.as_ptr(), (d.InfoCount as usize).min(cabem)) };
     let graus = l.iter().map(|t| t.Temperature as f64).find(|t| possivel(*t))?;
     let limite = Some(d.WarningTemperature as f64).filter(|t| (40.0..=110.0).contains(t));
-    Some(Medida { disco: Some(u.indice), graus, limite })
+    Some(Medida { disco: Some(indice), graus, limite })
 }
 
 /// HDs antigos só contam pela tabela SMART. Perguntar não acorda nem muda nada no disco.
@@ -383,6 +382,31 @@ mod testes {
         assert_eq!(da_tabela(&b), Some(33.0));
         b[26 + 5] = 0;
         assert_eq!(da_tabela(&b), Some(31.0));
+    }
+    #[test]
+    fn disco_posto_e_tirado_com_a_tela_aberta() {
+        let d = |indice, graus: Option<f64>| Disco { indice, nome: format!("d{indice}"), medida: graus.map(|graus| Medida { disco: Some(indice), graus, limite: None }) };
+        let mut s = Sensores { placas: vec![], discos: vec![], lidos: None };
+        let t = Instant::now();
+        let mut ver = |seg, remoto: &[Medida], discos: &dyn Fn() -> Vec<Disco>| {
+            let v = s.ler_com(remoto, t + Duration::from_secs(seg), discos);
+            v.into_iter().filter(|c| c.peca == Peca::Disco).map(|c| (c.nome, c.graus)).collect::<Vec<_>>()
+        };
+        let n = |v: &[(&str, f64)]| v.iter().map(|x| (x.0.to_string(), x.1)).collect::<Vec<_>>();
+        assert_eq!(ver(0, &[], &|| vec![d(0, Some(40.0))]), n(&[("d0", 40.0)]));
+        // Logo em seguida ninguém é incomodado.
+        assert_eq!(ver(2, &[], &|| panic!("cedo demais")), n(&[("d0", 40.0)]));
+        // Um HD antigo ligado agora, que só o leitor com administrador mede.
+        let remoto = [Medida { disco: None, graus: 50.0, limite: None }, Medida { disco: Some(1), graus: 33.0, limite: None }];
+        assert_eq!(ver(6, &remoto, &|| vec![d(0, Some(41.0)), d(1, None)]), n(&[("d0", 41.0), ("d1", 33.0)]));
+        assert_eq!(ver(12, &remoto, &|| vec![d(0, Some(42.0))]), n(&[("d0", 42.0)]));
+    }
+    #[test]
+    fn texto_so_de_dentro_do_bloco() {
+        let b = [u64::from_le_bytes(*b"12345 Di"), u64::from_le_bytes(*b"sco X\0yz"), u64::from_le_bytes(*b"sem zero")];
+        assert_eq!((texto_em(&b, 5), texto_em(&b, 16), texto_em(&b, 23)), ("Disco X".into(), "sem zero".into(), "o".into()));
+        // Zero é como o Windows diz que não há; além do bloco, o disco contou um lugar que não existe.
+        assert!([0, 13, 24, 25, usize::MAX].iter().all(|de| texto_em(&b, *de).is_empty()));
     }
     /// O que este computador informar tem de fazer sentido; não informar nada também vale.
     #[test]

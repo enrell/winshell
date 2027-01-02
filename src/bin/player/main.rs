@@ -19,6 +19,8 @@ mod motor;
 mod musica;
 mod prefs;
 mod previa;
+#[cfg(test)]
+mod provas;
 mod tela;
 
 use winshell::ui::*;

@@ -34,6 +34,7 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, r: Ret) {
     quem(q, e, &mut d, &det, sabe);
     d.topo(8.0);
     pe(q, e, d.topo(38.0), &det, sabe);
+    super::seguir_foco(q, e, k, r, y0);
     if ALTURA > r.a + 1.0 {
         q.barra_rolagem(k, r);
     }

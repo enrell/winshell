@@ -83,6 +83,11 @@ impl Parede for Real {
     }
     fn por(&mut self, c: &str) -> Res<()> {
         permitido()?;
+        // Voltar a não ter imagem é outro pedido: o objeto do Windows só aceita arquivos.
+        if c.is_empty() {
+            let tirar = || unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(w!("").0 as *mut _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) };
+            return tirar().map_err(|e| explicar(t!("Couldn't change the wallpaper"), &e));
+        }
         mesa().and_then(|m| unsafe { m.SetWallpaper(None, &HSTRING::from(c)) }).map_err(|e| explicar(t!("Couldn't change the wallpaper"), &e))
     }
     fn encaixar(&mut self, a: usize) -> Res<()> {

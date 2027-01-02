@@ -15,7 +15,7 @@ use crate::{
         oficina::Linha,
         plugins::Plugins,
         recentes::Recente,
-        sistema::Energia,
+        sistema::{Bateria, Energia},
         som::{Canal, Saida, Volume},
         tempo::{self, Data},
         uso,
@@ -32,7 +32,7 @@ use std::{
 use winshell::{
     barra::Barra,
     tela::Preferencias,
-    ui::{Aparencia, Campo, Imagem, Menu, Pixels, Ret},
+    ui::{Aparencia, Campo, Id, Imagem, Menu, Pixels, Ret},
 };
 
 mod programas;
@@ -101,8 +101,8 @@ pub struct Iniciar {
     pub itens: Vec<Item>,
     pub menu: Option<Menu<Pedido>>,
     pub confirmar: Option<Energia>,
-    /// Quando algo foi copiado, para avisar por um instante.
-    pub copiou: Option<f64>,
+    /// Se a conta foi copiada, e quando: o aviso dura um instante.
+    pub copiou: Option<(bool, f64)>,
 }
 #[derive(Default)]
 pub struct Rapido {
@@ -140,6 +140,8 @@ pub struct Visao {
     pub janelas: Vec<(isize, Ret)>,
     pub foco: isize,
     pub fechando: bool,
+    /// Onde o ponteiro estava no último quadro.
+    pub ponteiro: Option<(f32, f32)>,
 }
 
 pub struct Oficinas {
@@ -228,7 +230,7 @@ pub struct Estado {
     pub luz: Option<bool>,
     pub musica: Option<Musica>,
     pub capa: Option<Imagem>,
-    pub bateria: Option<(u8, bool)>,
+    pub bateria: Option<Bateria>,
     // Relógio
     pub hora: String,
     pub hoje: Data,
@@ -238,6 +240,10 @@ pub struct Estado {
     pub acesso: Acesso,
     /// Mês à vista no calendário, em relação ao atual.
     pub mes: i32,
+    /// O que a roda já andou sem completar um passo, e sobre quem.
+    pub roda: (Id, f32),
+    /// A última peça que recebeu o foco em um painel que rola.
+    pub foco_visto: Id,
     // Bandeja
     pub bandeja: Bandeja,
     pub imagens_bandeja: HashMap<(isize, u32), (Rc<Pixels>, Imagem)>,
@@ -252,6 +258,8 @@ pub struct Estado {
     pub painel: Option<Painel>,
     /// O painel está indo embora.
     pub fechando: bool,
+    /// Um painel acabou de ser aberto e a janela dele precisa do teclado.
+    pub quer_teclado: bool,
     pub iniciar: Iniciar,
     pub rapido: Rapido,
     pub copias: Copias,
@@ -355,6 +363,8 @@ impl Estado {
             avisos: vec![],
             acesso: Acesso::Lendo,
             mes: 0,
+            roda: (0, 0.0),
+            foco_visto: 0,
             bandeja: Bandeja::default(),
             imagens_bandeja: HashMap::new(),
             a_vista: None,
@@ -364,6 +374,7 @@ impl Estado {
             foto: None,
             painel: None,
             fechando: false,
+            quer_teclado: false,
             iniciar: Iniciar::default(),
             rapido: Rapido::default(),
             copias: Copias { a_mostra: real || amostra, ..Default::default() },
@@ -560,7 +571,7 @@ impl Estado {
                 if l != self.catalogo {
                     self.catalogo = l;
                     self.montar();
-                    self.rebuscar();
+                    self.juntar_busca();
                 }
             }
             Novidade::DoWindows(l) => {
@@ -580,12 +591,16 @@ impl Estado {
                 self.montar();
             }
             Novidade::Areas(a) => {
+                if self.areas_do_windows == a {
+                    return false;
+                }
                 self.areas_do_windows = a;
                 if !self.rolaveis {
                     self.areas = self.areas_do_windows.clone();
                 }
             }
-            Novidade::Uso { processador, memoria } => self.uso = (processador, memoria),
+            // O gráfico do painel anda a cada medida, mesmo com os números iguais.
+            Novidade::Uso { processador, memoria } => return trocar(&mut self.uso, (processador, memoria)) || self.painel == Some(Painel::Uso),
             Novidade::Detalhe(d) => {
                 // Uma medida que chegou depois de o painel fechar.
                 if self.painel != Some(Painel::Uso) {
@@ -594,28 +609,21 @@ impl Estado {
                 self.detalhe = Some(d);
             }
             Novidade::Plugin { chave, saida } => {
+                if self.saidas_plugins.get(&chave) == Some(&saida) {
+                    return false;
+                }
                 self.saidas_plugins.insert(chave, saida);
             }
             Novidade::DoPrograma { chave, lista } => {
                 self.do_programa.insert(chave, lista);
             }
-            Novidade::Som(v) => {
-                if self.som == v {
-                    return false;
-                }
-                self.som = v;
-            }
-            Novidade::Canais(l) => self.canais = l,
-            Novidade::Saidas(l) => self.saidas = l,
-            Novidade::Rede(r) => {
-                if self.rede == r {
-                    return false;
-                }
-                self.rede = r;
-            }
-            Novidade::Radios(l) => self.radios = l,
-            Novidade::Brilho(b) => self.brilho = b,
-            Novidade::LuzNoturna(l) => self.luz = l,
+            Novidade::Som(v) => return trocar(&mut self.som, v),
+            Novidade::Canais(l) => return trocar(&mut self.canais, l),
+            Novidade::Saidas(l) => return trocar(&mut self.saidas, l),
+            Novidade::Rede(r) => return trocar(&mut self.rede, r),
+            Novidade::Radios(l) => return trocar(&mut self.radios, l),
+            Novidade::Brilho(b) => return trocar(&mut self.brilho, b),
+            Novidade::LuzNoturna(l) => return trocar(&mut self.luz, l),
             Novidade::Musica(m) => {
                 self.capa = m.as_ref().and_then(|m| m.capa.as_ref()).and_then(|p| p.para_tela().ok());
                 self.musica = m.map(|m| Musica { capa: None, ..m });
@@ -686,11 +694,21 @@ impl Estado {
         self.iniciar.escolhido = 0;
         self.juntar_busca();
     }
+    /// A lista pode ter mudado por fora: o escolhido continua o mesmo e, se sumiu, vale quem ficou no lugar dele. O primeiro não é uma escolha,
+    /// é o melhor resultado, seja ele qual for.
     pub fn juntar_busca(&mut self) {
         let antes = self.iniciar.itens.get(self.iniciar.escolhido).map(|i| i.chave());
         self.iniciar.itens = busca::juntar(self);
         let i = &mut self.iniciar;
-        i.escolhido = antes.filter(|_| i.escolhido > 0).and_then(|a| i.itens.iter().position(|x| x.chave() == a)).unwrap_or(0);
+        i.escolhido = match antes {
+            Some(a) if i.escolhido > 0 => i.itens.iter().position(|x| x.chave() == a).unwrap_or(i.escolhido.min(i.itens.len().saturating_sub(1))),
+            _ => 0,
+        };
+    }
+
+    /// O Windows respondeu à cópia que o lançador pediu.
+    pub fn copiou(&mut self, deu: bool) {
+        self.iniciar.copiou = Some((deu, self.agora));
     }
 
     // Painéis ------------------------------------------------------------------------------------------------------------------
@@ -737,6 +755,7 @@ impl Estado {
         self.de_baixo = false;
         self.previa = Previa::default();
         self.fechando = false;
+        self.quer_teclado = true;
         self.visivel = true;
         self.mudou = true;
         match &p {
@@ -787,11 +806,11 @@ impl Estado {
         use crate::motor::{aparelhos, midia, som};
         self.oficinas.som.fazer(som::abrir_mesa);
         let a = Linha::nova("aparelhos", false);
-        let (c, l) = (self.correio.clone(), a.clone());
+        let c = self.correio.clone();
         a.fazer(move || {
             c.mandar(Novidade::Rede(aparelhos::rede()));
             c.mandar(Novidade::LuzNoturna(aparelhos::luz_noturna()));
-            midia::ligar(c.clone(), l);
+            midia::ligar(c.clone());
             c.mandar(Novidade::Radios(aparelhos::radios()));
         });
         self.oficinas.aparelhos = Some(a);
@@ -841,13 +860,12 @@ impl Estado {
     }
 
     // Bandeja --------------------------------------------------------------------------------------------------------------------
+    /// Ele mesmo foi escolhido, ou o programa dele, com todos os ícones que tiver.
     pub fn na_barra(&self, i: &crate::motor::bandeja::Icone) -> bool {
+        let exe = do_exe(&i.chave);
         match &self.a_vista {
-            Some(s) => s.contains(&i.chave),
-            None => {
-                let exe = i.chave.split('|').next().unwrap_or("");
-                !exe.is_empty() && self.promovidos.iter().any(|p| p == exe)
-            }
+            Some(s) => s.contains(&i.chave) || !exe.is_empty() && s.contains(exe),
+            None => !exe.is_empty() && self.promovidos.iter().any(|p| p == exe),
         }
     }
     /// Posições dos ícones que podem aparecer: (na barra, no painel).
@@ -865,14 +883,16 @@ impl Estado {
         )
     }
     pub fn por_na_barra(&mut self, chave: &str, sim: bool) {
-        let mut s: HashSet<String> = match self.a_vista.take() {
-            Some(s) => s,
-            None => self.bandeja.icones.iter().filter(|i| self.na_barra(i)).map(|i| i.chave.clone()).collect(),
-        };
+        // A primeira escolha parte da do Windows, que é por programa: vale também para os que ainda não abriram.
+        let mut s: HashSet<String> = self.a_vista.take().unwrap_or_else(|| self.promovidos.iter().cloned().collect());
         if sim {
             s.insert(chave.into());
         } else {
             s.remove(chave);
+            let exe = do_exe(chave);
+            if s.remove(exe) {
+                s.extend(self.bandeja.icones.iter().map(|i| &i.chave).filter(|c| *c != chave && do_exe(c) == exe).cloned());
+            }
         }
         let mut l: Vec<&str> = s.iter().map(String::as_str).collect();
         l.sort_unstable();
@@ -881,6 +901,16 @@ impl Estado {
         self.guardar("BandejaNaBarra", t);
         self.mudou = true;
     }
+}
+/// Guarda o que chegou. `false` se já era assim: não há o que redesenhar.
+fn trocar<T: PartialEq>(antes: &mut T, novo: T) -> bool {
+    let mudou = *antes != novo;
+    *antes = novo;
+    mudou
+}
+/// O programa na chave de um ícone da bandeja. Vazio se não se sabe qual é.
+fn do_exe(chave: &str) -> &str {
+    chave.split('|').next().unwrap_or("")
 }
 /// Grava uma escolha na chave `Shell`. Só o `Acao` chama.
 pub fn gravar(nome: &str, valor: &str) {
@@ -1017,5 +1047,193 @@ mod testes {
         s.aperto(true);
         s.alternar_painel(Painel::Rapido);
         assert!(s.aberto(&Painel::Rapido));
+    }
+    /// A primeira escolha parte do que o Windows já mostrava: nem os outros ícones, nem os de programas ainda fechados, somem.
+    #[test]
+    fn escolher_um_icone_nao_esquece_os_do_windows() {
+        let ic = |chave: &str| crate::motor::bandeja::Icone {
+            chave: chave.into(),
+            imagem: Some(Rc::new(Pixels { l: 1, a: 1, dados: vec![0; 4] })),
+            ..Default::default()
+        };
+        let mut s = novo();
+        s.promovidos = vec![r"c:\a.exe".into(), r"c:\fechado.exe".into()];
+        s.bandeja.icones = vec![ic(r"c:\a.exe|1"), ic(r"c:\a.exe|2"), ic(r"c:\b.exe|1"), ic("|7")];
+        assert_eq!(s.icones_da_bandeja(), (vec![0, 1], vec![2, 3]));
+        s.por_na_barra(r"c:\b.exe|1", true);
+        assert_eq!(s.icones_da_bandeja(), (vec![0, 1, 2], vec![3]));
+        // Só agora o outro programa abriu.
+        s.bandeja.icones.push(ic(r"c:\fechado.exe|1"));
+        assert_eq!(s.icones_da_bandeja(), (vec![0, 1, 2, 4], vec![3]));
+        // Tirar um não leva junto os outros do mesmo programa.
+        s.por_na_barra(r"c:\a.exe|1", false);
+        assert_eq!(s.icones_da_bandeja(), (vec![1, 2, 4], vec![0, 3]));
+        // Um ícone sem programa conhecido só vale por ele mesmo.
+        s.por_na_barra("|7", true);
+        s.bandeja.icones.push(ic("|8"));
+        assert_eq!(s.icones_da_bandeja(), (vec![1, 2, 3, 4], vec![0, 5]));
+        // O que foi guardado vale igual ao abrir de novo.
+        let g = s.acoes.iter().rev().find_map(|a| match a {
+            Acao::Guardar("BandejaNaBarra", t) => Some(t.clone()),
+            _ => None,
+        });
+        s.a_vista = g.map(|t| t.lines().map(str::to_string).collect());
+        assert_eq!(s.icones_da_bandeja(), (vec![1, 2, 3, 4], vec![0, 5]));
+        // E tirar sem ter escolhido nada antes.
+        let mut s = novo();
+        s.promovidos = vec![r"c:\a.exe".into()];
+        s.bandeja.icones = vec![ic(r"c:\a.exe|1"), ic(r"c:\a.exe|2")];
+        s.por_na_barra(r"c:\a.exe|2", false);
+        assert_eq!(s.icones_da_bandeja(), (vec![0], vec![1]));
+    }
+    /// O que chega igual ao que já se sabia não redesenha nada: as medidas de uso chegam a cada dois segundos, o dia todo.
+    #[test]
+    fn noticia_repetida_nao_redesenha() {
+        let mut s = novo();
+        let uso = |p| Novidade::Uso { processador: p, memoria: 50 };
+        assert!(s.novidade(uso(10)) && !s.novidade(uso(10)) && s.novidade(uso(11)));
+        s.abrir_painel(Painel::Uso);
+        assert!(s.novidade(uso(11)), "o gráfico do painel anda a cada medida");
+        s.soltar_painel();
+        assert!(!s.novidade(uso(11)));
+        let canal = Canal { chave: "a".into(), nome: "A".into(), nivel: 0.5, mudo: false };
+        let areas = Areas { nomes: vec!["x".into()], atual: 0 };
+        let plugin = winshell::plugins::Saida { texto: "21".into(), ..Default::default() };
+        let l: Vec<(&str, Box<dyn Fn() -> Novidade>)> = vec![
+            ("som", Box::new(|| Novidade::Som(Some(Volume { nivel: 0.3, ..Default::default() })))),
+            ("canais", Box::new(move || Novidade::Canais(vec![canal.clone()]))),
+            ("saídas", Box::new(|| Novidade::Saidas(vec![Saida { id: "a".into(), nome: "A".into(), atual: true }]))),
+            ("rede", Box::new(|| Novidade::Rede(Rede { nome: "casa".into(), ..Default::default() }))),
+            ("rádios", Box::new(|| Novidade::Radios(vec![Radio { bluetooth: true, ligado: false }]))),
+            ("brilho", Box::new(|| Novidade::Brilho(Some(0.4)))),
+            ("luz", Box::new(|| Novidade::LuzNoturna(Some(true)))),
+            ("áreas", Box::new(move || Novidade::Areas(areas.clone()))),
+            ("plugin", Box::new(move || Novidade::Plugin { chave: "p".into(), saida: plugin.clone() })),
+        ];
+        for (nome, n) in l {
+            assert!(s.novidade(n()), "{nome}: a primeira vez");
+            assert!(!s.novidade(n()), "{nome}: a repetida");
+        }
+        assert_eq!((s.brilho, s.luz, s.areas.nomes.len(), s.radios.len()), (Some(0.4), Some(true), 1, 1));
+    }
+    #[test]
+    fn o_lancador_troca_de_modo_ou_fecha() {
+        let mut s = novo();
+        s.por_janelas(vec![j(1, "a", 0), j(2, "b", 1)], 1);
+        s.abrir_lancador(Modo::Janelas);
+        assert!(s.aberto(&Painel::Iniciar) && s.iniciar.modo == Modo::Janelas);
+        assert_eq!(s.iniciar.itens.len(), 2, "a lista já vem com o modo");
+        // Outro atalho com ele aberto troca o que se vê; o mesmo fecha.
+        s.abrir_lancador(Modo::Energia);
+        assert!(s.aberto(&Painel::Iniciar) && s.iniciar.modo == Modo::Energia);
+        s.abrir_lancador(Modo::Energia);
+        assert!(!s.aberto(&Painel::Iniciar));
+        s.soltar_painel();
+        assert!(s.iniciar.modo == Modo::Tudo && s.iniciar.itens.is_empty(), "o próximo começa do zero");
+    }
+    #[test]
+    fn soltar_o_painel_leva_so_o_que_e_dele() {
+        let mut s = Estado::novo(false, true);
+        crate::amostra::por(&mut s);
+        let (canais, sons) = (s.canais.clone(), s.saidas.len());
+        for p in [Painel::Relogio, Painel::Uso, Painel::Bandeja, Painel::Excesso, Painel::Barra, Painel::Sistema, Painel::Iniciar] {
+            s.abrir_painel(p);
+            s.soltar_painel();
+        }
+        assert!(!canais.is_empty() && s.canais.len() == canais.len() && s.musica.is_some());
+        s.abrir_painel(Painel::Rapido);
+        s.fechar_painel();
+        assert!(s.fechando && s.musica.is_some(), "enquanto some, ainda se vê");
+        s.soltar_painel();
+        assert!(!s.fechando && s.painel.is_none() && s.mudou);
+        assert!(s.canais.is_empty() && s.musica.is_none() && s.capa.is_none());
+        assert_eq!(s.saidas.len(), sons);
+        s.do_programa.insert("a".into(), Default::default());
+        s.do_programa.insert("b".into(), Default::default());
+        s.abrir_painel(Painel::Programa("a".into()));
+        s.soltar_painel();
+        assert!(!s.do_programa.contains_key("a") && s.do_programa.contains_key("b"));
+        // Sem painel não há o que soltar, nem por que redesenhar.
+        s.mudou = false;
+        s.soltar_painel();
+        assert!(!s.mudou);
+    }
+    #[test]
+    fn as_areas_sao_da_faixa_ou_do_windows() {
+        let mut s = novo();
+        s.areas_do_windows = Areas { nomes: vec!["Casa".into(), String::new()], atual: 1 };
+        assert!(s.por_areas(None));
+        assert!(!s.por_areas(None), "nada mudou");
+        assert!(s.por_areas(Some((3, 2))) && s.rolaveis);
+        assert_eq!((s.areas.nomes.len(), s.areas.atual), (3, 2));
+        assert!(!s.por_areas(Some((3, 2))) && s.por_areas(Some((3, 0))));
+        assert!(s.por_areas(None) && !s.rolaveis);
+        assert_eq!(s.areas, s.areas_do_windows, "os nomes dados voltam");
+    }
+    #[test]
+    fn o_menu_tem_ate_doze() {
+        let muitos = |p: &str, n: usize| (0..n).map(|i| e(&format!("{p}{i}"))).collect::<Vec<_>>();
+        let mut s = novo();
+        s.do_windows = [vec![e("b")], muitos("w", 20)].concat();
+        let chaves = |s: &Estado| s.do_menu().iter().map(|x| x.chave.clone()).collect::<Vec<_>>();
+        let l = chaves(&s);
+        assert_eq!((l.len(), &l[..4]), (12, &["a", "b", "c", "w0"].map(String::from)[..]), "os da barra primeiro, sem repetir");
+        // Cheio, o novo toma o lugar do último: quem pediu para fixar tem de ver o resultado.
+        s.fixar_no_menu(&e("novo"), true);
+        let l2 = chaves(&s);
+        assert_eq!((l2.len(), &l2[..11], l2[11].as_str()), (12, &l[..11], "novo"));
+        s.fixar_no_menu(&e("novo"), true);
+        assert_eq!(chaves(&s), l2, "fixar de novo não muda nada");
+        s.fixar_no_menu(&e("a"), false);
+        assert!(!s.no_menu("a") && s.no_menu("novo") && chaves(&s).len() == 11);
+        assert!(matches!(s.acoes.last(), Some(Acao::Guardar("FixadosMenu", _))));
+        // Tirar todos é uma escolha: não volta ao que o Windows tem.
+        s.por_no_menu(vec![]);
+        assert!(s.do_menu().is_empty());
+    }
+    #[test]
+    fn o_escolhido_segue_o_item() {
+        let mut s = novo();
+        s.por_janelas((1..=5).map(|i| j(i, "a", i as usize)).collect(), 1);
+        s.abrir_lancador(Modo::Janelas);
+        let qual = |s: &Estado| s.iniciar.itens.get(s.iniciar.escolhido).map(|i| i.chave());
+        s.iniciar.escolhido = 3;
+        let antes = qual(&s);
+        let sem = |s: &mut Estado, h: isize| {
+            let l = s.janelas.iter().filter(|x| x.h != h).cloned().collect();
+            s.por_janelas(l, 0);
+            s.juntar_busca();
+        };
+        // Some um de antes: o escolhido anda com a lista.
+        let crate::telas::busca::Item::Janela(primeira, _) = s.iniciar.itens[0].clone() else { panic!() };
+        sem(&mut s, primeira.h);
+        assert_eq!((qual(&s), s.iniciar.escolhido), (antes, 2));
+        // Some o próprio, e depois todos: nunca aponta para fora.
+        while !s.janelas.is_empty() {
+            let crate::telas::busca::Item::Janela(x, _) = s.iniciar.itens[s.iniciar.escolhido].clone() else { panic!() };
+            sem(&mut s, x.h);
+            assert!(s.iniciar.escolhido < s.iniciar.itens.len().max(1));
+        }
+        assert_eq!(s.iniciar.escolhido, 0);
+    }
+    /// Cada ícone à vista está em um lugar só: na barra ou atrás da seta.
+    #[test]
+    fn nenhum_icone_da_bandeja_se_perde() {
+        let mut s = Estado::novo(false, true);
+        crate::amostra::por(&mut s);
+        let chaves: Vec<String> = s.bandeja.icones.iter().map(|i| i.chave.clone()).collect();
+        for (n, c) in chaves.iter().enumerate() {
+            for sim in [true, false, true] {
+                s.por_na_barra(c, sim);
+                let (a, b) = s.icones_da_bandeja();
+                let mut todos = [a.clone(), b].concat();
+                todos.sort_unstable();
+                let vistos: Vec<usize> = (0..s.bandeja.icones.len()).filter(|i| !s.bandeja.icones[*i].oculto && s.bandeja.icones[*i].imagem.is_some()).collect();
+                assert_eq!(todos, vistos);
+                if vistos.contains(&n) {
+                    assert_eq!(a.contains(&n), sim, "{c}");
+                }
+            }
+        }
     }
 }

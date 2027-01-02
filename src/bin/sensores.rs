@@ -24,19 +24,18 @@ use windows::{
 };
 use winshell::{
     canal::{atender, Lado},
-    processos::calor::{escrever, Medida, Sensores, LEITOR},
+    processos::calor::{dos_discos, escrever, Medida, LEITOR},
 };
 
 fn main() {
     let Ok(canal) = atender(LEITOR, &["winshell-tarefas.exe", "winshell.exe"], Lado::SoFala) else { std::process::exit(5) };
     let cpu = Intel::abrir();
-    let discos = Sensores::so_discos();
     let (mut lidos, mut quando) = (vec![], None::<Instant>);
     loop {
         // Um HD esquenta devagar, e perguntar toda hora não deixaria ele descansar.
         if quando.is_none_or(|q| q.elapsed() > Duration::from_secs(30)) {
             quando = Some(Instant::now());
-            lidos = discos.dos_discos();
+            lidos = dos_discos();
         }
         let mut l: Vec<Medida> = cpu.as_ref().and_then(Intel::ler).into_iter().collect();
         l.extend(lidos.iter().copied());

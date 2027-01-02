@@ -51,12 +51,26 @@ fn nome_da_cor(c: Cor) -> String {
     PALETA.iter().find(|(_, p)| p.para_hex() == c.para_hex()).map_or_else(|| t!("custom color").into(), |(n, _)| t!(*n).to_lowercase())
 }
 
+/// O canto mais redondo, em pixels.
+const CANTOS: f32 = 24.0;
+/// O canto para onde vai a faixa, em pixels inteiros. Arrastando, só o ponto sob o mouse conta; a roda anda menos de um pixel por vez, e
+/// por isso vale um inteiro.
+fn passo_dos_cantos(atual: f32, pedido: f32, girou: bool) -> f32 {
+    let cru = pedido * CANTOS;
+    let v = if girou && cru.round() == atual && cru != atual { atual + (cru - atual).signum() } else { cru.round() };
+    v.clamp(0.0, CANTOS)
+}
+
 impl Ajustes {
+    /// O registro não é lido a cada quadro: ao abrir a página, ao voltar para a janela e ao trocar aqui.
+    pub fn ler_idioma(&mut self) {
+        self.idiomas = (Idioma::do_windows(), idioma::escolhido());
+    }
     pub fn resumo_aparencia(&self) -> String {
         if self.ap.tema > 0 {
             return nome_do_tema(&temas::paleta(self.ap.tema)).into();
         }
-        format!("{} · {}", if self.ap.vidro { t!("Glass") } else { "Flat" }, nome_da_cor(self.ap.destaque))
+        format!("{} · {}", if self.ap.vidro { t!("Glass") } else { t!("Flat") }, nome_da_cor(self.ap.destaque))
     }
     pub fn mudar(&mut self, f: impl FnOnce(&mut Aparencia)) {
         let mut a = self.ap;
@@ -216,9 +230,9 @@ impl Ajustes {
             }
         }
         let li = l.linha(q, "cantos", t!("Corners"), t!("From straight to very round"), FAIXA);
-        if let Some(v) = l.faixa(q, &li, t!("Corners"), &format!("{} px", ap.cantos.round()), ap.cantos / 24.0) {
-            let v = (v * 24.0).round();
-            let v = if v == ap.cantos { (ap.cantos + (v * 24.0 - ap.cantos).signum()).clamp(0.0, 24.0) } else { v };
+        let girou = matches!(q.evento(), Some(Evento::Roda(_)));
+        if let Some(v) = l.faixa(q, &li, t!("Corners"), &format!("{} px", ap.cantos.round()), ap.cantos / CANTOS) {
+            let v = passo_dos_cantos(ap.cantos, v, girou);
             self.mudar(|a| a.cantos = v);
         }
         let li = l.linha(q, "movimento", t!("Motion"), t!("Springs, shapes that change and icons that draw themselves"), 54.0);
@@ -226,7 +240,7 @@ impl Ajustes {
             self.mudar(|a| a.movimento = !a.movimento);
         }
         // Os nomes vão no próprio idioma: quem procura o seu pode não ler o atual.
-        let (do_windows, atual) = (tf!("Same as Windows ({})"; Idioma::do_windows().nome()), idioma::escolhido());
+        let (do_windows, atual) = (tf!("Same as Windows ({})"; self.idiomas.0.nome()), self.idiomas.1);
         let valor = atual.map_or(do_windows.clone(), |i| i.nome().into());
         let c = q.largura_seletor(&valor);
         let li = l.linha(q, "idioma", t!("Language"), t!("Of winshell only. Programs already open switch right away"), c);
@@ -271,7 +285,7 @@ impl Ajustes {
             ));
         }
         let c = q.largura_botao(t!("Open"));
-        let li = l.linha(q, "temas", t!("More from Windows"), t!("Lock screen, themes, fonts and cursors"), c);
+        let li = l.linha(q, "do-windows", t!("More from Windows"), t!("Lock screen, themes, fonts and cursors"), c);
         if l.botao(q, &li, t!("Open")) {
             self.pedir(Acao::Abrir("ms-settings:personalization".into()));
         }
@@ -434,6 +448,30 @@ pub fn escolher_imagem(dono: Punho, atual: &str) -> Option<String> {
 #[cfg(test)]
 mod testes {
     use super::*;
+    /// Os três jeitos de mexer na faixa: arrastar, girar a roda (2% por clique) e as setas (5%).
+    #[test]
+    fn passo_dos_cantos_em_pixels() {
+        for (atual, pedido, girou, quer) in [
+            // O ponto sob o mouse, arredondado. Parado, não sai do lugar.
+            (12.0, 12.25 / 24.0, false, 12.0),
+            (12.0, 11.8 / 24.0, false, 12.0),
+            (12.0, 12.6 / 24.0, false, 13.0),
+            (3.0, 0.0, false, 0.0),
+            (3.0, 1.0, false, 24.0),
+            // Um clique da roda vale menos de um pixel, e mesmo assim anda um.
+            (12.0, 0.52, true, 13.0),
+            (12.0, 0.48, true, 11.0),
+            (0.0, 0.0, true, 0.0),
+            (24.0, 1.0, true, 24.0),
+            // Uma girada forte vale o que andou.
+            (12.0, 0.7, true, 17.0),
+            // As setas andam um pixel e pouco.
+            (12.0, 0.55, false, 13.0),
+            (12.0, 0.45, false, 11.0),
+        ] {
+            assert_eq!(passo_dos_cantos(atual, pedido, girou), quer, "{atual}, {pedido}, {girou}");
+        }
+    }
     #[test]
     fn codigo_da_cor() {
         assert_eq!(ler_hexa("#a97bff").unwrap().para_hex(), 0xa97bff);

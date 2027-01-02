@@ -2,9 +2,9 @@
 //! `unsafe` aqui: funções do Windows e o ponteiro da janela, que só é usado na linha de execução que a criou e entre WM_NCCREATE e WM_NCDESTROY.
 use std::{cell::{Cell, RefCell}, rc::Rc, time::Instant};
 use windows::{core::*, Foundation::Numerics::Vector2, UI::Composition::{CompositionStretch, Compositor, ContainerVisual, Desktop::DesktopWindowTarget, RectangleClip, SpriteVisual}, Win32::{Foundation::*, Graphics::{Direct2D::*, Dwm::*, Dxgi::{Common::*, *}, Gdi::*}, System::{DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*, Ole::CF_UNICODETEXT, WinRT::Composition::*}, UI::{Accessibility::UiaRootObjectId, Controls::{MARGINS, WM_MOUSELEAVE}, HiDpi::*, Input::{Ime::*, KeyboardAndMouse::*}, WindowsAndMessaging::*}}};
-use super::{acesso, aparencia::*, base::*, desenho::{self, Desenho}, gpu, quadro::*};
-use crate::tela::Preferencias;
-use windows::Win32::System::Threading::{GetStartupInfoW, STARTF_USESHOWWINDOW, STARTUPINFOW};
+use super::{acesso, aparencia::*, base::*, desenho::{self, Desenho}, gpu, ponteiro, quadro::*};
+use crate::{tela::Preferencias, transferencia::{self, Aberta}};
+use windows::Win32::System::Threading::{GetCurrentThreadId, GetStartupInfoW, STARTF_USESHOWWINDOW, STARTUPINFOW};
 
 /// Um programa: diz o que aparece a cada quadro.
 pub trait App: 'static {
@@ -110,10 +110,12 @@ impl Superficie {
 /// O que um leitor de tela ou o acesso por voz mandou fazer.
 pub(super) enum PedidoAcesso { Acionar(Id), Foco(Id), Valor(Id, f32), Texto(Id, Rc<str>) }
 /// Anota o pedido e devolve na hora; ele acontece na próxima volta do laço.
-pub(super) fn pedir(h: HWND, p: PedidoAcesso) { if let Some(v) = unsafe { viva_de(h) } { v.pedidos.borrow_mut().push(p); v.punho().postar(ACESSO); } }
+/// Só na linha da janela: `false` em outra, ou se ela já fechou.
+pub(super) fn pedir(h: HWND, p: PedidoAcesso) -> bool { if unsafe { GetWindowThreadProcessId(h, None) != GetCurrentThreadId() } { return false; } let Some(v) = (unsafe { viva_de(h) }) else { return false }; v.pedidos.borrow_mut().push(p); v.punho().postar(ACESSO); true }
 pub(super) fn ler_nucleo<R>(h: HWND, f: impl FnOnce(&Nucleo) -> R) -> Option<R> { let v = unsafe { viva_de(h) }?; let n = v.n.try_borrow().ok()?; Some(f(&n)) }
 
-struct Viva { h: HWND, op: Opcoes, app: RefCell<Box<dyn App>>, n: RefCell<Nucleo>, sup: RefCell<Option<Superficie>>, ap: Cell<Aparencia>, dpi: Cell<f32>, inicio: Instant, ultimo: Cell<Option<Instant>>, par: Cell<u16>, sobre: Cell<bool>, nc: Cell<bool>, relogio: Cell<bool>, falhas: Cell<u32>, engole: Cell<bool>, /// Um leitor de tela já perguntou por esta janela, e o que ele sabe dela.
+struct Viva { h: HWND, op: Opcoes, app: RefCell<Box<dyn App>>, n: RefCell<Nucleo>, sup: RefCell<Option<Superficie>>, ap: Cell<Aparencia>, dpi: Cell<f32>, inicio: Instant, ultimo: Cell<Option<Instant>>, par: Cell<u16>, sobre: Cell<bool>, /// O desenho do ponteiro que pusemos na tela, enquanto ele está sobre nós.
+    ponteiro: Cell<Option<Cursor>>, nc: Cell<bool>, relogio: Cell<bool>, falhas: Cell<u32>, engole: Cell<bool>, /// Um leitor de tela já perguntou por esta janela, e o que ele sabe dela.
     leitor: Cell<bool>, /// Falso enquanto a janela é montada: desenhar um tamanho que já vai mudar seria à toa.
     pronta: Cell<bool>, contado: Cell<(Id, u64)>, pedidos: RefCell<Vec<PedidoAcesso>> }
 
@@ -136,11 +138,15 @@ impl Viva {
     /// Devolve se o programa usou o evento.
     fn passar(&self, ev: Option<Evento>) -> bool {
         if !self.pronta.get() { return false; } let desenha = ev.is_none(); if DESENHANDO.replace(true) { self.punho().redesenhar(); return false; } let r = self.passar_sem_tarefas(ev); DESENHANDO.set(false); let usou = match r { Ok(u) => { if desenha { self.falhas.set(0); } u } Err(e) => { self.falhou(e, desenha); false } };
+        if desenha { self.por_ponteiro(false); }
         loop { let Ok(mut n) = self.n.try_borrow_mut() else { break }; if n.tarefas.is_empty() { break; } let t = std::mem::take(&mut n.tarefas); drop(n); for (_, f) in t { f(self.punho()); } self.punho().redesenhar(); }
         usou
     }
+    /// Mostra o ponteiro que o quadro pediu. O Windows só pergunta por ele quando o mouse anda, e antes de o quadro novo existir: esperar a pergunta
+    /// esconderia o ponteiro no primeiro movimento, em vez de com o mouse parado, e o deixaria sumido se o movimento acabasse ali.
+    fn por_ponteiro(&self, perguntou: bool) { let c = self.n.try_borrow().map(|n| n.cursor).unwrap_or_default(); if perguntou || self.sobre.get() && self.ponteiro.get() != Some(c) { self.ponteiro.set(Some(c)); ponteiro::mostrar(c, self.dpi.get()); } }
     /// Conta ao leitor de tela o que mudou neste quadro.
-    fn contar(&self) { if !self.leitor.get() { return; } let agora = self.n.try_borrow().map(|n| (n.foco, acesso::resumo(&n.zonas))); if let Ok(a) = agora { let antes = self.contado.replace(a); if antes != a { acesso::avisar(self.h, (antes.0 != a.0).then_some(a.0), antes.1 != a.1); } } }
+    fn contar(&self) { if !self.leitor.get() { return; } let agora = self.n.try_borrow().map(|n| (n.foco, acesso::resumo(n.ao_alcance()))); if let Ok(a) = agora { let antes = self.contado.replace(a); if antes != a { acesso::avisar(self.h, (antes.0 != a.0).then_some(a.0), antes.1 != a.1); } } }
     fn atender(&self) {
         let l = std::mem::take(&mut *self.pedidos.borrow_mut()); for p in l { match p {
             PedidoAcesso::Acionar(i) => { let Some(z) = self.n.try_borrow().ok().and_then(|n| n.zonas.iter().find(|z| z.id == i).cloned()) else { continue }; let c = match z.papel { Papel::Fechar => Some(SC_CLOSE), Papel::Minimizar => Some(SC_MINIMIZE), Papel::Maximizar => Some(if unsafe { IsZoomed(self.h).as_bool() } { SC_RESTORE } else { SC_MAXIMIZE }), _ => None }; if let Some(c) = c { unsafe { let _ = PostMessageW(Some(self.h), WM_SYSCOMMAND, WPARAM(c as usize), LPARAM(0)); } continue; } self.rato(Some(z.ret.meio())); self.passar(Some(Evento::Aperta { botao: 0, duplo: false })); self.passar(Some(Evento::Solta { botao: 0 })); self.rato(None); }
@@ -173,21 +179,27 @@ impl Viva {
         if self.op.tipo == Tipo::Normal && !maximizada && !self.punho().em_tela_cheia() && p.1 < 5.0 && !matches!(papel, Some(Papel::Fechar | Papel::Maximizar | Papel::Minimizar)) { let l = self.tamanho().0 as f32 / self.e(); return LRESULT(if p.0 < 12.0 { HTTOPLEFT } else if p.0 > l - 12.0 { HTTOPRIGHT } else { HTTOP } as isize); }
         LRESULT(match papel { Some(Papel::Titulo) => HTCAPTION, Some(Papel::Fechar) => HTCLOSE, Some(Papel::Maximizar) => HTMAXBUTTON, Some(Papel::Minimizar) => HTMINBUTTON, _ => HTCLIENT } as isize)
     }
+    /// O programa guarda o que é dele. `false`: ele ainda não quer fechar.
+    fn despedir(&self) -> bool { self.app.try_borrow_mut().is_ok_and(|mut a| a.fechar(self.punho())) }
+    /// Para abrir aqui da próxima vez. Em tela cheia, vale o lugar de antes dela.
+    fn lembrar_lugar(&self) { let Some(p) = self.op.lembrar.and_then(Preferencias::abrir) else { return }; match ANTES.with(|a| a.borrow().get(&(self.h.0 as isize)).copied()) { Some(antes) => p.gravar_lugar(&antes), None => p.gravar_janela(self.h) } }
     fn botao_nc(&self, w: usize) -> Option<Papel> { match w as u32 { HTCLOSE => Some(Papel::Fechar), HTMAXBUTTON => Some(Papel::Maximizar), HTMINBUTTON => Some(Papel::Minimizar), _ => None } }
     fn por_nc(&self, p: Option<Papel>) { if let Ok(mut n) = self.n.try_borrow_mut() { if n.barra_nc != p { n.barra_nc = p; self.punho().redesenhar(); } } }
 }
 fn escondida(h: HWND) -> bool { let mut c = 0u32; unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut c as *mut _ as _, 4).is_ok() && c != 0 } }
 fn mods() -> Mods { let a = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0; Mods { ctrl: a(VK_CONTROL), shift: a(VK_SHIFT), alt: a(VK_MENU) } }
 
-/// Põe um texto na área de transferência.
-pub fn copiar(t: &str) { unsafe {
-    if OpenClipboard(None).is_err() { return; } let _ = EmptyClipboard(); let u: Vec<u16> = t.encode_utf16().chain([0]).collect();
-    if let Ok(m) = GlobalAlloc(GMEM_MOVEABLE, u.len() * 2) { let p = GlobalLock(m) as *mut u16; if !p.is_null() { std::ptr::copy_nonoverlapping(u.as_ptr(), p, u.len()); let _ = GlobalUnlock(m); if SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(m.0))).is_err() { let _ = GlobalFree(Some(m)); } } } let _ = CloseClipboard();
-} }
+/// Põe um texto na área de transferência. `false`: outro programa não a soltou a tempo, e ela ficou como estava.
+pub fn copiar(t: &str) -> bool {
+    #[cfg(debug_assertions)] if let Some(r) = transferencia::ensaio::copiar(transferencia::ensaio::Copiado::Texto(t.into())) { return r; }
+    let Some(_aberta) = Aberta::nova(HWND::default()) else { return false }; let b: Vec<u8> = t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect(); unsafe { EmptyClipboard() }.is_ok() && transferencia::por(CF_UNICODETEXT.0 as u32, &b).is_ok()
+}
 /// O texto que está na área de transferência.
 pub fn colar() -> Option<String> { unsafe {
-    OpenClipboard(None).ok()?; let t = GetClipboardData(CF_UNICODETEXT.0 as u32).ok().and_then(|m| { let m = HGLOBAL(m.0); let p = GlobalLock(m) as *const u16; if p.is_null() { return None; } let max = GlobalSize(m) / 2; let u = std::slice::from_raw_parts(p, max); let n = u.iter().position(|c| *c == 0).unwrap_or(max); let s = String::from_utf16_lossy(&u[..n]); let _ = GlobalUnlock(m); Some(s) }); let _ = CloseClipboard(); t
+    #[cfg(debug_assertions)] if let Some(r) = transferencia::ensaio::texto() { return r; }
+    let _aberta = Aberta::nova(HWND::default())?; GetClipboardData(CF_UNICODETEXT.0 as u32).ok().and_then(|m| { let m = HGLOBAL(m.0); let p = GlobalLock(m) as *const u16; if p.is_null() { return None; } let max = GlobalSize(m) / 2; let u = std::slice::from_raw_parts(p, max); let n = u.iter().position(|c| *c == 0).unwrap_or(max); let s = String::from_utf16_lossy(&u[..n]); let _ = GlobalUnlock(m); Some(s) })
 } }
+
 
 /// Como quem abriu o programa pediu que a janela aparecesse: atalho minimizado, sem tomar o foco.
 fn pedido_de_quem_abriu() -> Option<SHOW_WINDOW_CMD> { let mut s = STARTUPINFOW::default(); unsafe { GetStartupInfoW(&mut s) }; (s.dwFlags & STARTF_USESHOWWINDOW == STARTF_USESHOWWINDOW).then_some(SHOW_WINDOW_CMD(s.wShowWindow as i32)) }
@@ -205,7 +217,7 @@ pub fn abrir(op: Opcoes, app: impl App) -> Result<Punho> { unsafe {
     if ja.lpfnWndProc.map(|f| f as usize) != Some(proc_janela as *const () as usize) { return Err(Error::from_hresult(ERROR_CLASS_ALREADY_EXISTS.to_hresult())); }
     let (estilo, ex) = match op.tipo { Tipo::Normal => (WS_OVERLAPPEDWINDOW, WS_EX_NOREDIRECTIONBITMAP), Tipo::Flutuante { foco } => (WS_POPUP, WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | if foco { WINDOW_EX_STYLE(0) } else { WS_EX_NOACTIVATE }) };
     let dpi = { let (mut x, mut y) = (0, 0); let m = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY); if GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y).is_ok() && x > 0 { x } else { GetDpiForSystem() } } as f32; let e = dpi / 96.0; let mut area = RECT::default(); let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as _), Default::default()); let (l, a) = (((op.l * e) as i32).min(area.right - area.left), ((op.a * e) as i32).min(area.bottom - area.top)); let (x, y) = if op.tipo == Tipo::Normal { (area.left + (area.right - area.left - l) / 2, area.top + (area.bottom - area.top - a) / 2) } else { (0, 0) };
-    let viva = Rc::new(Viva { h: HWND::default(), op, app: RefCell::new(Box::new(app)), n: RefCell::new(Nucleo::default()), sup: RefCell::new(None), ap: Cell::new(Aparencia::ler()), dpi: Cell::new(dpi), inicio: Instant::now(), ultimo: Cell::new(None), par: Cell::new(0), sobre: Cell::new(false), nc: Cell::new(false), relogio: Cell::new(false), falhas: Cell::new(0), engole: Cell::new(false), leitor: Cell::new(false), pronta: Cell::new(false), contado: Cell::new((0, 0)), pedidos: RefCell::default() });
+    let viva = Rc::new(Viva { h: HWND::default(), op, app: RefCell::new(Box::new(app)), n: RefCell::new(Nucleo::default()), sup: RefCell::new(None), ap: Cell::new(Aparencia::ler()), dpi: Cell::new(dpi), inicio: Instant::now(), ultimo: Cell::new(None), par: Cell::new(0), sobre: Cell::new(false), ponteiro: Cell::new(None), nc: Cell::new(false), relogio: Cell::new(false), falhas: Cell::new(0), engole: Cell::new(false), leitor: Cell::new(false), pronta: Cell::new(false), contado: Cell::new((0, 0)), pedidos: RefCell::default() });
     let h = CreateWindowExW(ex, PCWSTR(classe.as_ptr()), &HSTRING::from(op.titulo), estilo, x, y, l, a, None, None, Some(inst), Some(Rc::into_raw(viva) as _))?;
     let (escuro, borda, vidro) = (BOOL(1), COLORREF(Cor::hex(0x55555f).para_windows()), BOOL(1)); let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &escuro as *const _ as _, 4); let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &vidro as *const _ as _, 4);
     if op.tipo == Tipo::Normal { let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &borda as *const _ as _, 4); let _ = DwmExtendFrameIntoClientArea(h, &MARGINS { cyTopHeight: 1, ..Default::default() }); let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
@@ -246,8 +258,8 @@ unsafe extern "system" fn proc_janela(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
         WM_SIZE => if w.0 != SIZE_MINIMIZED as usize { v.passar(None); },
         WM_DPICHANGED => { v.dpi.set((w.0 & 0xFFFF) as f32); if let Ok(mut s) = v.sup.try_borrow_mut() { if let Some(s) = s.as_mut() { s.alvo = None; } } let r = &*(l.0 as *const RECT); v.punho().por(*r); v.punho().redesenhar(); }
         WM_GETMINMAXINFO if normal => { let e = v.e(); (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: (v.op.min.0 * e) as i32, y: (v.op.min.1 * e) as i32 }; }
-        // A borda de cima vira conteúdo; as outras três continuam do Windows, para redimensionar por fora.
-        WM_NCCALCSIZE if normal && w.0 != 0 => { let p = l.0 as *mut NCCALCSIZE_PARAMS; let topo = (*p).rgrc[0].top; let r = DefWindowProcW(h, m, w, l); if r.0 != 0 { return r; } (*p).rgrc[0].top = topo + if IsZoomed(h).as_bool() { let d = GetDpiForWindow(h); GetSystemMetricsForDpi(SM_CYSIZEFRAME, d) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, d) } else { 0 }; }
+        // A borda de cima vira conteúdo; as outras três continuam do Windows, para redimensionar por fora. Maximizada, ela fica fora da tela; em tela cheia, não há.
+        WM_NCCALCSIZE if normal && w.0 != 0 => { let p = l.0 as *mut NCCALCSIZE_PARAMS; let topo = (*p).rgrc[0].top; let r = DefWindowProcW(h, m, w, l); if r.0 != 0 { return r; } (*p).rgrc[0].top = topo + if IsZoomed(h).as_bool() && !v.punho().em_tela_cheia() { let d = GetDpiForWindow(h); GetSystemMetricsForDpi(SM_CYSIZEFRAME, d) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, d) } else { 0 }; }
         WM_NCHITTEST => return if normal { v.acerto(l, DefWindowProcW(h, m, w, l)) } else { LRESULT(HTCLIENT as isize) },
         WM_NCACTIVATE => { v.punho().redesenhar(); return DefWindowProcW(h, m, w, LPARAM(-1)); }
         WM_ACTIVATE => { v.punho().redesenhar(); return DefWindowProcW(h, m, w, l); }
@@ -256,7 +268,7 @@ unsafe extern "system" fn proc_janela(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
         WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if v.botao_nc(w.0).is_some() => {}
         WM_NCLBUTTONUP if v.botao_nc(w.0).is_some() => { let c = match v.botao_nc(w.0) { Some(Papel::Fechar) => SC_CLOSE, Some(Papel::Minimizar) => SC_MINIMIZE, _ if IsZoomed(h).as_bool() => SC_RESTORE, _ => SC_MAXIMIZE }; let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(c as usize), LPARAM(0)); }
         WM_MOUSEMOVE => { v.rato(Some(v.ponto(l))); v.por_nc(None); if !v.sobre.replace(true) { let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }); } }
-        WM_MOUSELEAVE => { v.sobre.set(false); v.rato(None); }
+        WM_MOUSELEAVE => { v.sobre.set(false); v.ponteiro.set(None); v.rato(None); }
         WM_LBUTTONDOWN => botao(false, 0), WM_LBUTTONDBLCLK => botao(true, 0), WM_LBUTTONUP => solta(0), WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => botao(false, 1), WM_RBUTTONUP => solta(1), WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => botao(false, 2), WM_MBUTTONUP => solta(2),
         WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => { botao(false, lateral()); return LRESULT(1); } WM_XBUTTONUP => { solta(lateral()); return LRESULT(1); }
         // Outro programa tomou o mouse no meio de um arraste.
@@ -267,8 +279,12 @@ unsafe extern "system" fn proc_janela(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> 
         WM_CHAR | WM_SYSCHAR if v.engole.get() => {}
         // Letras fora do plano básico, como emojis, chegam em duas mensagens.
         WM_CHAR => { let u = w.0 as u16; if (0xD800..0xDC00).contains(&u) { v.par.set(u); return LRESULT(0); } let alto = v.par.replace(0); let c = if (0xDC00..0xE000).contains(&u) { char::decode_utf16([alto, u]).next().and_then(|r| r.ok()) } else { char::from_u32(u as u32) }; if let Some(c) = c.filter(|c| !c.is_control()) { v.passar(Some(Evento::Letra(c))); } }
-        WM_SETCURSOR if (l.0 & 0xFFFF) as u32 == HTCLIENT => { let c = v.n.try_borrow().map(|n| n.cursor).unwrap_or_default(); let i = match c { Cursor::Seta => IDC_ARROW, Cursor::Mao => IDC_HAND, Cursor::Texto => IDC_IBEAM, Cursor::Mover => IDC_SIZEALL, Cursor::Lados => IDC_SIZEWE, Cursor::Altura => IDC_SIZENS, Cursor::Diagonal => IDC_SIZENWSE, Cursor::DiagonalInversa => IDC_SIZENESW, Cursor::Mira => IDC_CROSS, Cursor::Proibido => IDC_NO, Cursor::Nenhum => { SetCursor(None); return LRESULT(1); } }; SetCursor(LoadCursorW(None, i).ok()); return LRESULT(1); }
-        WM_CLOSE => { let pode = v.app.try_borrow_mut().map(|mut a| a.fechar(Punho { h })).unwrap_or(false); if pode { if let Some(p) = v.op.lembrar.and_then(Preferencias::abrir) { p.gravar_janela(h); } let _ = DestroyWindow(h); } }
+        WM_SETCURSOR if (l.0 & 0xFFFF) as u32 == HTCLIENT => { v.por_ponteiro(true); return LRESULT(1); }
+        // Alt sozinho, ou F10, prenderia o teclado em um menu que não existe, e a tecla seguinte se perderia. Alt+Espaço continua: abre o da janela.
+        WM_SYSCOMMAND if w.0 as u32 & 0xFFF0 == SC_KEYMENU && l.0 != ' ' as isize => {}
+        WM_CLOSE => if v.despedir() { v.lembrar_lugar(); let _ = DestroyWindow(h); },
+        // O PC vai desligar ou a pessoa saiu da conta: o programa acaba logo depois desta mensagem, sem nenhum WM_CLOSE.
+        WM_ENDSESSION => if w.0 != 0 { v.despedir(); v.lembrar_lugar(); },
         _ if m == aviso_aparencia() || m == crate::rolagem::aviso() => { crate::idioma::reler(); v.ap.set(Aparencia::ler()); if v.op.tipo == Tipo::Normal { let c = COLORREF(Cor::hex(0x55555f).para_windows()); let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &c as *const _ as _, 4); } v.punho().redesenhar(); }
         _ if m == aviso_video() => { gpu::rever(); v.punho().redesenhar(); }
         _ => return DefWindowProcW(h, m, w, l),
@@ -281,6 +297,7 @@ pub(super) fn memoria(l: u32, a: u32, dpi: f32) -> Result<(ID2D1Bitmap1, ID2D1Bi
 #[cfg(test)]
 mod testes {
     use super::*;
+    use windows::Win32::System::StationsAndDesktops::*;
     #[test] fn quem_abre_sem_foco_e_obedecido() {
         for p in [SW_SHOWNOACTIVATE, SW_SHOWMINNOACTIVE, SW_SHOWMINIMIZED] { assert_eq!(modo_de_abrir(Some(p), true), p); }
         for p in [None, Some(SW_SHOWNORMAL), Some(SW_SHOWDEFAULT)] { assert_eq!(modo_de_abrir(p, true), SW_SHOWMAXIMIZED); assert_eq!(modo_de_abrir(p, false), SW_SHOWNORMAL); }
@@ -292,5 +309,140 @@ mod testes {
         let n = Rc::new(Cell::new(0)); crate::tela::iniciar().unwrap(); let p = abrir(Opcoes { classe: "WinshellTesteClique", titulo: "teste", tipo: Tipo::Flutuante { foco: false }, oculta: true, encerra: false, ..Default::default() }, Um(n.clone())).unwrap();
         let em = Some(LPARAM(20 << 16 | 20)); for _ in 0..2 { for m in [WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP] { unsafe { SendMessageW(p.h, m, None, em); } } }
         assert_eq!(n.get(), 2); unsafe { let _ = DestroyWindow(p.h); } encerrar();
+    }
+    /// Uma área de trabalho só deste teste. Nela as janelas aparecem e recebem o foco de verdade, e ninguém vê nem perde o teclado.
+    /// Cada teste roda na linha dele, que volta para a área comum ao acabar.
+    struct Area { nossa: HDESK, antes: HDESK }
+    impl Area {
+        fn nova(nome: &str) -> Area { unsafe {
+            let antes = GetThreadDesktop(GetCurrentThreadId()).unwrap();
+            let nossa = CreateDesktopW(&HSTRING::from(format!("winshell-teste-{nome}-{}", std::process::id())), PCWSTR::null(), None, DESKTOP_CONTROL_FLAGS(0), GENERIC_ALL.0, None).unwrap();
+            SetThreadDesktop(nossa).expect("a linha ainda não pode ter janelas"); Area { nossa, antes }
+        } }
+    }
+    impl Drop for Area { fn drop(&mut self) { unsafe { let _ = SetThreadDesktop(self.antes); let _ = CloseDesktop(self.nossa); } } }
+    /// Uma janela de verdade, que nunca aparece. O programa dentro dela é `app`.
+    fn com_janela(classe: &'static str, tipo: Tipo, app: impl App, f: impl FnOnce(&dyn Fn(u32, usize, isize) -> isize, HWND)) {
+        crate::tela::preferencias_de_teste();
+        crate::tela::iniciar().unwrap();
+        let p = abrir(Opcoes { classe, titulo: "teste", tipo, lembrar: Some(classe), oculta: true, encerra: false, ..Default::default() }, app).unwrap();
+        f(&|m, w, l| unsafe { SendMessageW(p.h, m, Some(WPARAM(w)), Some(LPARAM(l))) }.0, p.h);
+        unsafe { let _ = DestroyWindow(p.h); }
+        encerrar();
+    }
+    fn lugar_de(h: HWND) -> WINDOWPLACEMENT { let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() }; unsafe { GetWindowPlacement(h, &mut p) }.unwrap(); p }
+    /// O lugar que ficou lembrado: se estava maximizada, e a posição de quando não está.
+    fn lembrado(classe: &str) -> Option<(bool, RECT)> { let b = Preferencias::abrir(classe)?.ler("Janela")?; assert_eq!(b.len(), size_of::<WINDOWPLACEMENT>()); let p: WINDOWPLACEMENT = unsafe { std::ptr::read_unaligned(b.as_ptr() as _) }; Some((p.showCmd == SW_SHOWMAXIMIZED.0 as u32, p.rcNormalPosition)) }
+    /// Onde o conteúdo aparece, em pixels da tela.
+    fn conteudo(h: HWND) -> RECT { let (mut r, mut p) = (RECT::default(), POINT::default()); unsafe { GetClientRect(h, &mut r).unwrap(); let _ = ClientToScreen(h, &mut p); } RECT { left: p.x, top: p.y, right: p.x + r.right, bottom: p.y + r.bottom } }
+    /// Desligar o PC ou sair da conta não fecha as janelas: o programa acaba logo depois deste aviso, e guarda nele o que guardaria ao fechar.
+    #[test] fn desligar_o_windows_guarda_como_fechar() {
+        struct Um(Rc<Cell<u32>>, bool); impl App for Um { fn quadro(&mut self, _: &mut Quadro) {} fn fechar(&mut self, _: Punho) -> bool { self.0.set(self.0.get() + 1); self.1 } }
+        // Mesmo quem perguntaria algo antes de fechar: ninguém mais vai responder.
+        for (classe, pode) in [("WinshellTesteDesligar", true), ("WinshellTesteDesligarPergunta", false)] {
+            let vezes = Rc::new(Cell::new(0));
+            com_janela(classe, Tipo::Normal, Um(vezes.clone(), pode), |manda, h| {
+                Punho { h }.por(RECT { left: 60, top: 70, right: 760, bottom: 600 });
+                // Outro programa não deixou desligar: tudo continua.
+                assert_eq!(manda(WM_QUERYENDSESSION, 0, 0), 1); manda(WM_ENDSESSION, 0, 0);
+                assert_eq!((vezes.get(), lembrado(classe)), (0, None));
+                manda(WM_ENDSESSION, 1, 0);
+                assert_eq!((vezes.get(), lembrado(classe)), (1, Some((false, lugar_de(h).rcNormalPosition))));
+                assert!(Punho { h }.existe());
+            });
+        }
+    }
+    /// Em tela cheia o conteúdo ocupa o monitor todo, e o lugar lembrado é o de antes dela.
+    #[test] fn tela_cheia_ocupa_tudo_e_lembra_o_lugar_de_antes() {
+        struct Um; impl App for Um { fn quadro(&mut self, _: &mut Quadro) {} }
+        let _area = Area::nova("cheia");
+        for (classe, maximizada) in [("WinshellTesteCheia", false), ("WinshellTesteCheiaMax", true)] { for fim in [WM_CLOSE, WM_ENDSESSION] {
+            com_janela(classe, Tipo::Normal, Um, |manda, h| {
+                let p = Punho { h }; if fim == WM_CLOSE { p.por(RECT { left: 60, top: 70, right: 760, bottom: 600 }); }
+                unsafe { let _ = ShowWindow(h, if maximizada { SW_SHOWMAXIMIZED } else { SW_SHOW }); }
+                let antes = (conteudo(h), p.lugar(), (maximizada, lugar_de(h).rcNormalPosition));
+                // A segunda volta começa de onde a primeira deixou, e a janela seguinte abre onde esta ficou.
+                if fim != WM_CLOSE { assert_eq!(lembrado(classe), Some(antes.2)); }
+                let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() }; assert!(unsafe { GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m) }.as_bool());
+                for _ in 0..2 {
+                    p.tela_cheia(true); assert_eq!((conteudo(h), p.lugar()), (m.rcMonitor, m.rcMonitor), "{classe}");
+                    p.tela_cheia(false); assert_eq!((conteudo(h), p.lugar(), (maximizada, lugar_de(h).rcNormalPosition)), antes, "{classe}");
+                }
+                p.tela_cheia(true); manda(fim, 1, 0);
+                assert_eq!(lembrado(classe), Some(antes.2), "{classe}");
+            });
+        } }
+    }
+    /// O ponteiro acompanha o quadro mesmo com o mouse parado. Antes ele só mudava no movimento seguinte: no vídeo, sumia quando você mexia o mouse.
+    #[test] fn o_ponteiro_muda_sem_o_mouse_andar() {
+        struct Um(Rc<Cell<Cursor>>);
+        impl App for Um { fn quadro(&mut self, q: &mut Quadro) { q.cursor(self.0.get()); } }
+        let pede = Rc::new(Cell::new(Cursor::Mao));
+        com_janela("WinshellTestePonteiro", Tipo::Flutuante { foco: false }, Um(pede.clone()), |manda, _| {
+            let a_vista = || unsafe { GetCursor() };
+            let do_windows = |n| unsafe { LoadCursorW(None, n).unwrap() };
+            let sobre = || { manda(WM_MOUSEMOVE, 0, 20 << 16 | 20); manda(WM_PAINT, 0, 0); };
+            sobre();
+            assert_eq!(a_vista(), do_windows(IDC_HAND));
+            // O programa pede para esconder: some já, e volta já, sem nenhum movimento.
+            pede.set(Cursor::Nenhum); manda(WM_PAINT, 0, 0);
+            assert!(a_vista().is_invalid());
+            pede.set(Cursor::Seta); manda(WM_PAINT, 0, 0);
+            assert_eq!(a_vista(), do_windows(IDC_ARROW));
+            // A pergunta do Windows, que vem antes do quadro novo, responde com o que está valendo.
+            pede.set(Cursor::Texto); manda(WM_PAINT, 0, 0);
+            assert_eq!((manda(WM_SETCURSOR, 0, HTCLIENT as isize), a_vista()), (1, do_windows(IDC_IBEAM)));
+            // Fora da janela o ponteiro é dos outros programas: um quadro nosso não mexe nele.
+            manda(WM_MOUSELEAVE, 0, 0);
+            pede.set(Cursor::Nenhum); manda(WM_PAINT, 0, 0);
+            assert_eq!(a_vista(), do_windows(IDC_IBEAM));
+            // De volta, vale o que o quadro pede agora.
+            sobre();
+            assert!(a_vista().is_invalid());
+            pede.set(Cursor::Mira); manda(WM_PAINT, 0, 0);
+            assert!(!a_vista().is_invalid());
+        });
+    }
+    /// Alt sozinho e F10 não podem abrir um menu que não existe: a tecla seguinte iria para ele, e não para você.
+    #[test] fn alt_sozinho_nao_prende_o_teclado() {
+        struct Um(Rc<Cell<u32>>);
+        impl App for Um {
+            fn quadro(&mut self, _: &mut Quadro) {}
+            fn mensagem(&mut self, p: Punho, m: u32, w: usize, _: isize) -> Option<isize> {
+                // O menu que abrir é fechado logo depois: o teste conta e segue, sem ficar preso nele.
+                const FECHA: usize = 99;
+                match m {
+                    WM_ENTERMENULOOP => { self.0.set(self.0.get() + 1); unsafe { SetTimer(Some(p.h), FECHA, 20, None); } None }
+                    WM_TIMER if w == FECHA => { unsafe { let _ = KillTimer(Some(p.h), FECHA); let _ = EndMenu(); } Some(0) }
+                    _ => None,
+                }
+            }
+        }
+        let _area = Area::nova("alt");
+        for tipo in [Tipo::Normal, Tipo::Flutuante { foco: true }] {
+            let menus = Rc::new(Cell::new(0));
+            com_janela("WinshellTesteAlt", tipo, Um(menus.clone()), |manda, h| {
+                // À vista e em uso: o Windows só abre menus de uma janela assim.
+                unsafe { let _ = ShowWindow(h, SW_SHOW); let _ = SetActiveWindow(h); let _ = SetFocus(Some(h)); }
+                assert!(unsafe { GetFocus() } == h);
+                for letra in [0, 'f' as isize] { manda(WM_SYSCOMMAND, SC_KEYMENU as usize, letra); }
+                assert_eq!(menus.get(), 0, "{tipo:?}");
+                // Alt+Espaço continua abrindo o menu da janela, onde há um.
+                manda(WM_SYSCOMMAND, SC_KEYMENU as usize, ' ' as isize);
+                assert_eq!(menus.get(), (tipo == Tipo::Normal) as u32, "{tipo:?}");
+            });
+        }
+    }
+    /// Um pedido de um leitor de tela só vale na linha da janela, e só enquanto ela existe.
+    #[test] fn pedido_de_outra_linha_e_recusado() {
+        struct Um; impl App for Um { fn quadro(&mut self, _: &mut Quadro) {} }
+        let mut fechada = HWND::default();
+        com_janela("WinshellTestePedido", Tipo::Flutuante { foco: false }, Um, |_, h| {
+            assert!(pedir(h, PedidoAcesso::Foco(1)));
+            let n = h.0 as isize;
+            assert!(!std::thread::spawn(move || pedir(HWND(n as _), PedidoAcesso::Foco(1))).join().unwrap());
+            fechada = h;
+        });
+        assert!(!pedir(fechada, PedidoAcesso::Foco(1)));
     }
 }

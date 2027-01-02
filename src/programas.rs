@@ -6,7 +6,6 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::DeleteObject,
-        Storage::FileSystem::*,
         System::Com::*,
         UI::{Shell::*, WindowsAndMessaging::*},
     },
@@ -32,32 +31,8 @@ pub fn imagem(alvo: &str, lado: i32) -> Option<Pixels> {
 }
 /// O nome que o fabricante deu ao programa, guardado no próprio executável.
 pub fn descricao(exe: &str) -> Option<String> {
-    unsafe {
-        let f = HSTRING::from(exe);
-        let n = GetFileVersionInfoSizeW(&f, None);
-        if n == 0 || n > 1 << 20 {
-            return None;
-        }
-        let mut b = vec![0u8; n as usize];
-        GetFileVersionInfoW(&f, None, n, b.as_mut_ptr() as _).ok()?;
-        let (mut p, mut t) = (std::ptr::null_mut(), 0u32);
-        let mut idiomas = vec![0x0416_04B0u32, 0x0409_04B0];
-        if VerQueryValueW(b.as_ptr() as _, w!("\\VarFileInfo\\Translation"), &mut p, &mut t).as_bool() && t >= 4 && !p.is_null() {
-            let v: u32 = std::ptr::read_unaligned(p as *const u32);
-            idiomas.insert(0, v.rotate_left(16));
-        }
-        // O texto fica dentro de `b`, que vive até o fim da função; o tamanho já vem em letras.
-        idiomas.into_iter().find_map(|i| {
-            if !VerQueryValueW(b.as_ptr() as _, &HSTRING::from(format!("\\StringFileInfo\\{i:08x}\\FileDescription")), &mut p, &mut t).as_bool()
-                || p.is_null()
-                || t == 0
-            {
-                return None;
-            }
-            let s = String::from_utf16_lossy(std::slice::from_raw_parts(p as *const u16, t as usize)).trim_end_matches('\0').trim().to_string();
-            (!s.is_empty() && s.len() < 120).then_some(s)
-        })
-    }
+    let s = crate::processos::texto_do_executavel(exe, &["FileDescription"]).swap_remove(0);
+    (!s.is_empty() && s.len() < 120).then_some(s)
 }
 /// Abre sem prender quem chama: a pergunta de administrador do Windows, por exemplo, espera a sua resposta. Se falhar, o próprio Windows explica.
 pub fn abrir(alvo: &str, args: Option<&str>, administrador: bool) {

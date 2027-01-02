@@ -5,7 +5,7 @@ use std::time::Instant;
 use windows::core::*;
 use winshell::ui::{medidas::*, *};
 
-struct Mesa(Estado);
+pub struct Mesa(pub Estado);
 impl App for Mesa {
     fn quadro(&mut self, q: &mut Quadro) {
         let e = &mut self.0;
@@ -35,9 +35,7 @@ pub fn correr(args: &[String]) -> Result<()> {
     for a in args.windows(2).filter(|a| a[0] == "--caso") {
         amostra::caso(&mut e, &a[1]);
     }
-    let falha = e.falha.take();
     e.abrir();
-    e.falha = falha;
     e.vendo_programas = args.iter().any(|a| a == "--programas");
     let mut m = Mesa(e);
     let r = roteiro::pedido().unwrap_or_default();

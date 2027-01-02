@@ -3,6 +3,7 @@
 //! `unsafe` aqui: mensagens e janelas do Windows, sempre na linha da tela, que é a única que toca em `Central`.
 mod avisos;
 mod barra;
+mod decisoes;
 mod doca;
 mod encaixe;
 #[cfg(debug_assertions)]
@@ -24,6 +25,7 @@ use crate::{
         vigia::{self, Vigia},
     },
 };
+use decisoes::{Cuidado, Recolher};
 use lugares::{Tela, APPBAR};
 use std::{
     cell::{Cell, RefCell},
@@ -52,8 +54,6 @@ const MENU: u32 = WM_APP + 1;
 /// Uma janela nossa perdeu o teclado: `l` diz qual.
 const FECHAR: u32 = WM_APP + 2;
 const ATUALIZAR: u32 = WM_APP + 3;
-/// Chegaram ícones enquanto o estado estava em uso.
-const BANDEJA: u32 = WM_APP + 5;
 const LUGAR: u32 = WM_APP + 6;
 /// O mouse saiu da barra.
 const SAIU: u32 = WM_APP + 7;
@@ -82,6 +82,10 @@ const ENCAIXE: usize = 14;
 const VOZ: usize = 15;
 /// Devolve a prioridade à bandeja depois da inicialização da barra de tarefas do Skydive.
 const RETOMAR_BANDEJA: usize = 16;
+/// Depois de um aviso de energia: quantas vezes olhar a bateria de novo, e de quanto em quanto.
+const ENERGIA: usize = 17;
+const OLHADAS: u8 = 4;
+const OLHAR_DE_NOVO: u32 = 2500;
 /// Quantas vezes insistir quando a do Explorer não sai da frente.
 const INSISTIR: u8 = 20;
 
@@ -122,8 +126,11 @@ pub struct Central {
     reservado: Cell<Option<RECT>>,
     /// Quantas vezes seguidas o Windows ficou sem reservar.
     sem_reserva: Cell<u8>,
+    /// Quantas vezes ainda olhar a bateria depois do último aviso de energia.
+    olhadas: Cell<u8>,
     /// Uma janela está nascendo: nada de criar outra.
     nascendo: Cell<bool>,
+    /// Quando o painel, ou a barra, pediu o teclado pela última vez.
     abriu: Cell<f64>,
     /// Relógios já armados que não devem recomeçar.
     armados: Cell<u32>,
@@ -136,9 +143,9 @@ pub struct Central {
     encaixe: RefCell<Option<encaixe::Encaixe>>,
     /// As que saíram da arrumação: a janela, o lugar de antes e o que ela ocupava arrumada.
     devolvidas: RefCell<Vec<rolagem::Devolvida>>,
-    /// Quantas vezes seguidas o histórico de cópias precisou ser aberto.
-    copias_caiu: Cell<u8>,
-    voz_caiu: Cell<u8>,
+    /// O histórico de cópias e a voz, que são outros programas.
+    copias_aberto: Cell<decisoes::Aberto>,
+    voz_aberta: Cell<decisoes::Aberto>,
     /// Quando se perguntou ao GitHub pela última versão, com ou sem resposta.
     perguntou: Cell<Option<Instant>>,
     shell: u32,
@@ -147,8 +154,6 @@ pub struct Central {
 }
 thread_local! {
     static CENTRAL: RefCell<Option<Rc<Central>>> = const { RefCell::new(None) };
-    /// Ícones que chegaram no meio de outra coisa.
-    static ESPERA: RefCell<Vec<Vec<u8>>> = const { RefCell::new(vec![]) };
 }
 fn atual() -> Option<Rc<Central>> {
     CENTRAL.with(|c| c.try_borrow().ok()?.clone())
@@ -249,6 +254,7 @@ impl Central {
             antes: Cell::new(0),
             reservado: Cell::new(None),
             sem_reserva: Cell::new(0),
+            olhadas: Cell::new(0),
             nascendo: Cell::new(false),
             abriu: Cell::new(0.0),
             armados: Cell::new(0),
@@ -258,8 +264,8 @@ impl Central {
             rolar: RefCell::default(),
             encaixe: RefCell::default(),
             devolvidas: RefCell::default(),
-            copias_caiu: Cell::new(0),
-            voz_caiu: Cell::new(0),
+            copias_aberto: Cell::default(),
+            voz_aberta: Cell::default(),
             perguntou: Cell::new(None),
             shell: m(w!("SHELLHOOK")),
             renasceu: m(w!("TaskbarCreated")),
@@ -378,9 +384,9 @@ impl Central {
             self.postar(ATUALIZAR, 0, 0);
             return;
         }
-        let Some((painel, previa, ver)) =
-            self.com(|e| (e.painel.clone(), e.previa.aberta && !e.fechando && e.painel.is_none(), e.visivel && !e.cheia))
-        else {
+        let Some((painel, previa, ver, sem_foco)) = self.com(|e| {
+            (e.painel.clone(), e.previa.aberta && !e.fechando && e.painel.is_none(), e.visivel && !e.cheia, std::mem::take(&mut e.quer_teclado))
+        }) else {
             self.postar(ATUALIZAR, 0, 0);
             return;
         };
@@ -388,23 +394,28 @@ impl Central {
         match (&painel, self.painel.get().filter(Punho::existe)) {
             (Some(p), None) => {
                 self.lembrar_frente();
-                self.abriu.set(self.com(|e| e.agora).unwrap_or(0.0));
                 match self.abrir("WinshellPainel", titulo(p), true, barra::Painel::novo(self.clone())) {
                     Some(j) => {
                         self.painel.set(Some(j));
                         lugares::mostrar_em_cima(j.h, true);
-                        if self.modo != Modo::Ensaio {
-                            janelas::por_na_frente(j.h);
-                        }
+                        self.pedir_teclado(j);
                         // Os ganchos não contam o que é nosso: se havia um programa em tela cheia, a barra volta com o painel.
                         self.ver_tela_cheia();
                     }
                     None => {
                         self.com(|e| e.soltar_painel());
+                        fechou = true;
                     }
                 }
             }
-            (Some(p), Some(j)) => j.titulo(titulo(p)),
+            (Some(p), Some(j)) => {
+                j.titulo(titulo(p));
+                // Aberto de novo enquanto sumia: a janela é a mesma, mas o teclado já tinha ido embora dela.
+                if sem_foco {
+                    self.lembrar_frente();
+                    self.pedir_teclado(j);
+                }
+            }
             (None, Some(j)) => {
                 if unsafe { GetForegroundWindow() } == j.h {
                     self.devolver_teclado();
@@ -492,9 +503,11 @@ impl Central {
             );
         }
     }
+    /// Quem a traz por um motivo passageiro não precisa se lembrar de a esconder: a conta para isso já começa.
     fn trazer_barra(&self) {
         self.com(|e| e.visivel = true);
         self.mostrar_barra();
+        self.em(RECOLHER, 1200);
     }
 
     /// Põe tudo no lugar conforme o monitor e a escolha de esconder. Chamado quando algo disso muda.
@@ -516,8 +529,7 @@ impl Central {
                 e.icones.clear();
             }
             if mudou {
-                e.previa = Default::default();
-                e.fechar_painel();
+                decisoes::outra_tela(e);
             }
             if !e.ap.barra_esconde {
                 e.visivel = true;
@@ -550,30 +562,19 @@ impl Central {
     }
     /// Recolhe só quando nada nosso está em uso e o ponteiro saiu.
     fn talvez_recolher(&self) {
-        let Some((pode, preso, chama, dock)) = self.com(|e| {
-            (
-                e.ap.barra_esconde && e.visivel && !e.cheia,
-                e.painel.is_some() || e.previa.aberta || e.teclado || e.copias.aberto,
-                e.piscando.iter().any(|p| e.agora - p.1 < 4.0),
-                e.dock,
-            )
-        }) else {
-            self.em(RECOLHER, 500);
-            return;
-        };
-        if !pode {
-            return;
-        }
-        // Com um painel ou uma prévia abertos, quem fecha chama de novo.
-        if self.arrastando() || self.ponteiro_em(dock) || chama {
-            self.em(RECOLHER, 500);
-        } else if !preso {
-            self.com(|e| {
-                e.visivel = false;
-                e.previa = Default::default();
-            });
-            self.por_borda();
-            self.redesenhar();
+        self.largar_teclado(false);
+        let usando = self.arrastando() || self.com(|e| e.dock).is_some_and(|d| self.ponteiro_em(d));
+        match self.com(|e| decisoes::recolher_barra(e, usando)) {
+            Some(Recolher::Nao) => {}
+            None | Some(Recolher::Depois) => self.em(RECOLHER, 500),
+            Some(Recolher::Ja) => {
+                self.com(|e| {
+                    e.visivel = false;
+                    e.previa = Default::default();
+                });
+                self.por_borda();
+                self.redesenhar();
+            }
         }
     }
     fn arrastando(&self) -> bool {
@@ -612,8 +613,7 @@ impl Central {
                 }
             }
         } else if self.com(|e| e.visivel) == Some(true) {
-            self.mostrar_barra();
-            self.em(RECOLHER, 1200);
+            self.trazer_barra();
         }
         if !c {
             self.arrumar();
@@ -627,6 +627,19 @@ impl Central {
         let f = janelas::da_frente();
         if !frente_da_casa() {
             self.antes.set(f);
+        }
+    }
+    fn pedir_teclado(&self, p: Punho) {
+        self.abriu.set(self.com(|e| e.agora).unwrap_or(0.0));
+        if self.modo != Modo::Ensaio {
+            janelas::por_na_frente(p.h);
+        }
+    }
+    /// O Windows só avisa que o teclado foi embora a quem chegou a recebê-lo. `trocou`: você foi para outro programa.
+    fn largar_teclado(&self, trocou: bool) {
+        let desde = self.abriu.get();
+        if self.modo != Modo::Ensaio && !frente_nossa() && self.com(|e| decisoes::largar_teclado(e, desde, trocou)) == Some(true) {
+            self.redesenhar();
         }
     }
     /// Só devolve o que é nosso: se outro programa já veio para a frente, ele fica.
@@ -644,17 +657,18 @@ impl Central {
         if !self.manda() {
             return;
         }
-        if recado::mandar(recado::COPIAS, recado::OI, 0, 0) {
-            self.copias_caiu.set(0);
-            return;
-        }
-        let n = self.copias_caiu.get();
-        if n < 3 {
-            self.copias_caiu.set(n + 1);
-            self.abrir_historico("--ligar");
-        } else {
-            self.com(|e| e.copias.parado = true);
+        let atende = recado::mandar(recado::COPIAS, recado::OI, 0, 0);
+        // Se ele caiu com o painel aberto, ninguém vai dizer que fechou.
+        if !atende && self.com(|e| std::mem::take(&mut e.copias.aberto)) == Some(true) {
             self.redesenhar();
+        }
+        match decisoes::cuidar(&self.copias_aberto, atende, Instant::now()) {
+            Cuidado::Nada => {}
+            Cuidado::Abrir => self.abrir_historico("--ligar"),
+            Cuidado::Desistir => {
+                self.com(|e| e.copias.parado = true);
+                self.redesenhar();
+            }
         }
     }
     /// O programa de voz também é outro, e só existe com a voz ligada nos Ajustes.
@@ -663,13 +677,8 @@ impl Central {
             return;
         }
         // Desligada, ele mesmo sai ao receber o aviso.
-        if !voz::Voz::ler().pronto() || voz::recado::mandar(voz::recado::OI) {
-            self.voz_caiu.set(0);
-            return;
-        }
-        let n = self.voz_caiu.get();
-        if n < 3 {
-            self.voz_caiu.set(n + 1);
+        let atende = !voz::Voz::ler().pronto() || voz::recado::mandar(voz::recado::OI);
+        if decisoes::cuidar(&self.voz_aberta, atende, Instant::now()) == Cuidado::Abrir {
             self.abrir_voz("--ligar");
         }
     }
@@ -696,13 +705,14 @@ impl Central {
             let _ = AllowSetForegroundWindow(ASFW_ANY);
         }
         if !recado::mandar(recado::COPIAS, recado::ALTERNAR, 0, self.antes.get()) {
+            self.copias_aberto.set(decisoes::Aberto::agora());
             self.abrir_historico("--abrir");
         }
     }
     /// Só uma janela da lista: a área de trabalho, fechada assim, pediria para desligar o PC.
     fn fechar_da_frente(self: &Rc<Self>) {
         if frente_nossa() {
-            self.com(|e| e.fechar_painel());
+            self.com(decisoes::fechar_o_nosso);
             return self.cumprir();
         }
         if frente_da_casa() {
@@ -733,14 +743,14 @@ impl Central {
             teclado::COPIAS => return self.copias(),
             teclado::DITAR => {
                 if !voz::recado::mandar(voz::recado::COMECAR) {
-                    self.voz_caiu.set(0);
+                    self.voz_aberta.set(decisoes::Aberto::agora());
                     self.abrir_voz("--comecar");
                 }
                 return;
             }
             teclado::DITAR_TOQUE => {
                 if !voz::recado::mandar(voz::recado::ALTERNAR) {
-                    self.voz_caiu.set(0);
+                    self.voz_aberta.set(decisoes::Aberto::agora());
                     self.abrir_voz("--tocar");
                 }
                 return;
@@ -764,18 +774,21 @@ impl Central {
                         (e.por_teclas, e.cheia) = (true, false);
                     });
                     self.trazer_barra();
-                    if self.modo != Modo::Ensaio {
-                        janelas::por_na_frente(b.h);
-                    }
+                    self.pedir_teclado(b);
                 }
             }
             teclado::AJUSTES => self.abrir_nosso("winshell-ajustes.exe"),
             teclado::TAREFAS => self.abrir_nosso("winshell-tarefas.exe"),
             teclado::NOTAS => self.abrir_nosso("winshell-notas.exe"),
-            teclado::CAPTURAR | teclado::CAPTURAR_TELA => {
+            teclado::CAPTURAR | teclado::CAPTURAR_TELA | teclado::GRAVAR => {
                 // Sem fechar nada antes: um menu ou painel aberto também pode ser capturado.
                 if let Some(p) = apps::nosso("winshell-captura.exe") {
-                    apps::abrir(&p, Some(if w == teclado::CAPTURAR { "area" } else { "tela" }), false);
+                    let como = match w {
+                        teclado::CAPTURAR => "area",
+                        teclado::CAPTURAR_TELA => "tela",
+                        _ => "gravar",
+                    };
+                    apps::abrir(&p, Some(como), false);
                 }
                 return;
             }
@@ -853,25 +866,13 @@ unsafe extern "system" fn borda(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
         if let Some(c) = atual() {
             if h == c.borda_baixo.get() {
                 c.trazer_doca();
-                c.em(RECOLHER_DOCA, 1200);
             } else {
                 c.trazer_barra();
-                c.em(RECOLHER, 1200);
             }
         }
         return LRESULT(0);
     }
     DefWindowProcW(h, m, w, l)
-}
-/// Lido na hora, porque o programa pode apagar o ícone dele logo depois; com a barra ocupada, ele espera em vez de se perder.
-fn guardar_icone(b: &[u8]) {
-    ESPERA.with(|e| e.borrow_mut().push(b.to_vec()));
-    if let Some(c) = atual() {
-        c.ler_icones();
-    }
-}
-unsafe extern "system" fn espiar_bandeja(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    bandeja::repassar(h, m, w, l, guardar_icone)
 }
 
 fn janela_crua(inst: HINSTANCE, classe: PCWSTR, f: WNDPROC, ex: WINDOW_EX_STYLE) -> Result<HWND> {
@@ -916,15 +917,13 @@ pub fn correr(args: &[String]) -> Result<()> {
         let b = janela_crua(inst, w!("WinshellBorda"), Some(borda), WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED)?;
         let _ = SetLayeredWindowAttributes(b, COLORREF(0), 1, LWA_ALPHA);
         c.borda_baixo.set(b);
-        c.bandeja.set(bandeja::criar(inst, Some(espiar_bandeja))?);
+        c.bandeja.set(bandeja::criar(h)?);
         let _ = RegisterShellHookWindow(h);
         bandeja::manter_na_frente(c.bandeja.get());
         nascer(&c)?;
         if modo == Modo::Normal {
             // Se este programa acabar de qualquer jeito, o guarda devolve a barra do Windows.
-            if let Ok(e) = std::env::current_exe() {
-                let _ = std::process::Command::new(e).args(["--guarda", &std::process::id().to_string()]).spawn();
-            }
+            nativa::chamar_guarda();
             nativa::esconder();
             teclado::vigiar(h, MENU);
             c.cuidar_copias();
@@ -963,7 +962,7 @@ fn abertura_skydive() -> Result<()> {
     let h = janela_crua(inst, w!("WinshellTesteBandeja"), Some(ouvir), WS_EX_NOACTIVATE)?;
     let c = Central::novo(h, Modo::Ensaio, false);
     CENTRAL.with(|x| *x.borrow_mut() = Some(c.clone()));
-    let b = bandeja::criar(inst, Some(espiar_bandeja))?;
+    let b = bandeja::criar(h)?;
     c.bandeja.set(b);
     bandeja::manter_na_frente(b);
     assert!(bandeja::na_frente(b));
@@ -978,7 +977,7 @@ fn abertura_skydive() -> Result<()> {
     assert!(bandeja::na_frente(b));
     CENTRAL.with(|x| x.borrow_mut().take());
     unsafe {
-        DestroyWindow(b)?;
+        bandeja::fechar(b);
         DestroyWindow(h)?;
     }
     iniciar_barra()
@@ -999,11 +998,10 @@ fn viver(c: &Rc<Central>) {
     c.por_novidade();
     c.em(MINUTO, tempo::ate_o_minuto());
     c.em(RECOLHER, 3000);
-    if c.com(|e| e.bateria.is_some()) == Some(true) {
-        for g in [&GUID_BATTERY_PERCENTAGE_REMAINING, &GUID_ACDC_POWER_SOURCE] {
-            unsafe {
-                let _ = RegisterPowerSettingNotification(HANDLE(c.h.0), g, DEVICE_NOTIFY_WINDOW_HANDLE);
-            }
+    // Mesmo sem ver a bateria agora: logo depois de ligar o PC, ela pode ainda não ter respondido.
+    for g in [&GUID_BATTERY_PERCENTAGE_REMAINING, &GUID_ACDC_POWER_SOURCE] {
+        unsafe {
+            let _ = RegisterPowerSettingNotification(HANDLE(c.h.0), g, DEVICE_NOTIFY_WINDOW_HANDLE);
         }
     }
 }

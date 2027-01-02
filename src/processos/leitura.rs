@@ -176,8 +176,8 @@ pub fn caminho(pid: u32) -> String {
 pub fn descricao(c: &str) -> String {
     texto_do_executavel(c, &["FileDescription"]).swap_remove(0)
 }
-/// Textos gravados no executável, como `CompanyName`. O que falta volta vazio.
-pub(super) fn texto_do_executavel(c: &str, nomes: &[&str]) -> Vec<String> {
+/// Textos gravados no executável, como `CompanyName`. O que falta volta vazio. Uma pasta de rede não é lida: poderia demorar minutos.
+pub fn texto_do_executavel(c: &str, nomes: &[&str]) -> Vec<String> {
     let nada = || vec![String::new(); nomes.len()];
     unsafe {
         if c.as_bytes().get(1..3) != Some(b":\\") || GetDriveTypeW(&HSTRING::from(&c[..3])) == 4 /* DRIVE_REMOTE */ {
@@ -185,7 +185,7 @@ pub(super) fn texto_do_executavel(c: &str, nomes: &[&str]) -> Vec<String> {
         }
         let f = HSTRING::from(c);
         let n = GetFileVersionInfoSizeW(&f, None);
-        if n == 0 {
+        if n == 0 || n > 1 << 20 {
             return nada();
         }
         let mut b = vec![0u8; n as usize];
@@ -197,24 +197,31 @@ pub(super) fn texto_do_executavel(c: &str, nomes: &[&str]) -> Vec<String> {
             let mut t = 0;
             (VerQueryValueW(b.as_ptr() as _, &HSTRING::from(s), &mut p, &mut t).as_bool() && !p.is_null()).then_some((p, t as usize))
         };
-        let Some((p, 4..)) = ler(r"\VarFileInfo\Translation") else { return nada() };
-        let l = std::slice::from_raw_parts(p as *const u16, 2);
-        nomes
-            .iter()
-            .map(|nome| {
-                ler(&format!(r"\StringFileInfo\{:04x}{:04x}\{nome}", l[0], l[1]))
-                    .map(|(p, t)| String::from_utf16_lossy(std::slice::from_raw_parts(p as *const u16, t)).trim_end_matches('\0').trim().to_string())
-                    .unwrap_or_default()
-            })
-            .collect()
+        let dita = ler(r"\VarFileInfo\Translation").filter(|(_, t)| *t >= 4).map(|(p, _)| {
+            let l = std::slice::from_raw_parts(p as *const u16, 2);
+            (l[0], l[1])
+        });
+        // Há programas que não dizem a língua dos textos, ou dizem uma que não têm.
+        let linguas = dita.into_iter().chain([(0x0416, 0x04b0), (0x0409, 0x04b0)]);
+        let campo = |nome: &str, (lingua, pagina): (u16, u16)| {
+            let (p, t) = ler(&format!(r"\StringFileInfo\{lingua:04x}{pagina:04x}\{nome}"))?;
+            // O tamanho vem do arquivo, e alguns o gravam em dobro: nunca além do nosso bloco.
+            let cabem = (b.as_ptr_range().end as usize).saturating_sub(p as usize) / 2;
+            Some(ate_o_zero(std::slice::from_raw_parts(p as *const u16, t.min(cabem)))).filter(|s| !s.is_empty())
+        };
+        nomes.iter().map(|nome| linguas.clone().find_map(|l| campo(nome, l)).unwrap_or_default()).collect()
     }
+}
+/// O que vem depois do primeiro zero já é de outro campo.
+fn ate_o_zero(t: &[u16]) -> String {
+    String::from_utf16_lossy(t.split(|c| *c == 0).next().unwrap_or_default()).trim().to_string()
 }
 
 pub struct Medidor {
     antes: HashMap<Id, (i64, u64)>,
     sistema: (u64, u64),
     nucleos: Vec<(i64, i64)>,
-    rede: (u64, u64),
+    rede: Rede,
     quando: Instant,
     arquivos: HashMap<Id, String>,
     /// Os que estavam acabando na leitura anterior. Quem sai normalmente não aparece em duas.
@@ -281,15 +288,17 @@ fn uso_dos_nucleos(antes: &[(i64, i64)], agora: &[(i64, i64)]) -> Vec<f32> {
 }
 impl Medidor {
     pub fn medir(&mut self) -> Amostra {
-        let agora = tempos();
-        let quando = Instant::now();
-        let seg = (quando - self.quando).as_secs_f64().max(0.001);
-        let total = agora.1.saturating_sub(self.sistema.1).max(1) as f64;
-        let ocioso = agora.0.saturating_sub(self.sistema.0) as f64;
+        // Estes demoram, e cada vez um tanto: vêm antes.
         let mut j = janelas();
         let conexoes = por_processo();
         let c = self.contadores.as_ref().map(|c| c.ler()).unwrap_or_default();
+        // O gasto de cada um é dividido pelo tempo e pelo gasto de todos: têm de ser do mesmo instante.
         let brutos = brutos();
+        let (agora, n, r, quando) = (tempos(), nucleos(), rede(), Instant::now());
+        let seg = (quando - self.quando).as_secs_f64().max(0.001);
+        let total = agora.1.saturating_sub(self.sistema.1).max(1) as f64;
+        let ocioso = agora.0.saturating_sub(self.sistema.0) as f64;
+        let (baixou, enviou) = passou(&self.rede, &r);
         let mut novos = HashMap::with_capacity(brutos.len());
         let mut processos = Vec::with_capacity(brutos.len());
         let mut arquivos = HashMap::with_capacity(brutos.len());
@@ -331,8 +340,6 @@ impl Medidor {
                 caminho: cam,
             });
         }
-        let r = rede();
-        let n = nucleos();
         let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
         let mut p = PERFORMANCE_INFORMATION { cb: size_of::<PERFORMANCE_INFORMATION>() as u32, ..Default::default() };
         unsafe {
@@ -354,8 +361,8 @@ impl Medidor {
             discos: c.discos,
             lendo: c.lendo,
             gravando: c.gravando,
-            baixando: r.0.saturating_sub(self.rede.0) as f64 / seg,
-            enviando: r.1.saturating_sub(self.rede.1) as f64 / seg,
+            baixando: baixou as f64 / seg,
+            enviando: enviou as f64 / seg,
             gpu: c.gpu,
             gpu_memoria: c.gpu_memoria,
             ligado_ha: unsafe { GetTickCount64() } / 1000,
@@ -388,6 +395,15 @@ mod testes {
         assert!(g.nucleos.iter().any(|v| *v > 0.0));
         assert!(!g.discos.is_empty() && g.discos.iter().all(|d| (0.0..=100.0).contains(&d.1)), "{:?}", g.discos);
         assert!(a.processos.iter().any(|p| p.descricao.len() > 2));
+    }
+    #[test]
+    fn o_nome_acaba_no_primeiro_zero() {
+        let u = |t: &str| t.encode_utf16().collect::<Vec<_>>();
+        // Com o tamanho em dobro, o campo seguinte vinha junto.
+        assert_eq!(ate_o_zero(&u("Casa do Som\0\0$\u{1}FileVersion\0\0001.0")), "Casa do Som");
+        assert_eq!((ate_o_zero(&u(" Um ")), ate_o_zero(&u("\0resto")), ate_o_zero(&[])), ("Um".into(), String::new(), String::new()));
+        assert_eq!(texto_do_executavel(r"C:\Windows\System32\kernel32.dll", &["CompanyName", "NadaDisso"]), ["Microsoft Corporation", ""]);
+        assert_eq!(texto_do_executavel(r"C:\não há.exe", &["CompanyName"]), [""]);
     }
     #[test]
     fn conta_dos_nucleos() {

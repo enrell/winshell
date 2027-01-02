@@ -23,6 +23,7 @@ fn centrada(i: usize, n: usize, area: f32) -> f32 { (i as f32 * (MINI + VAO) + G
 impl Visor {
     pub fn controles(&mut self, q: &mut Quadro, livre: Ret, v: f32) {
         self.sobre_controles = false;
+        self.faixa_de_cima(q);
         self.topo(q, livre, v);
         if v < 0.01 { return; }
         if self.fotos.len() > 1 { self.setas(q, livre, v); }
@@ -36,11 +37,11 @@ impl Visor {
     }
 
     // Topo ---------------------------------------------------------------------------------------------------------------
-    /// Nome, avisos da foto e botões da janela. Com `v` em zero, só o arraste da janela continua valendo.
+    /// Ampliada também: a faixa de cima move a janela, e o resto da foto move a foto. Vem antes do que se clica ali: a última peça fica com o mouse.
+    pub fn faixa_de_cima(&self, q: &mut Quadro) { if !self.em_tela_cheia { q.titulo(ret(q.area.x, q.area.y, q.area.l, MARGEM + 42.0)); } }
+    /// Nome, avisos da foto e botões da janela.
     pub fn topo(&mut self, q: &mut Quadro, livre: Ret, v: f32) {
         let editando = !matches!(self.modo, Modo::Ver | Modo::Apresentar);
-        // Ampliada também: a faixa de cima move a janela, e o resto da foto move a foto.
-        if !self.em_tela_cheia { q.titulo(ret(q.area.x, q.area.y, q.area.l, MARGEM + 42.0)); }
         if v < 0.01 { return; }
         let y = MARGEM - 20.0 * (1.0 - v);
         let painel = q.area.direita() - livre.direita() > 1.0;
@@ -377,24 +378,25 @@ impl Visor {
     }
 
     // Aviso curto --------------------------------------------------------------------------------------------------------
-    /// Uma frase que sobe acima da barra, às vezes com uma ação.
+    /// Uma frase que sobe acima da barra, às vezes com uma ação. Uma comprida ocupa mais linhas: ela pode dizer onde ficou a foto original.
     pub fn recadinho(&mut self, q: &mut Quadro) {
         let ha = self.recado.is_some();
         let v = q.mola(id("recado sobe"), ha as u8 as f32, SALTO);
         let Some(r) = &self.recado else { return };
         let (texto, acao, falta) = (r.texto.clone(), r.acao.clone(), r.ate - self.agora);
-        let e = Estilo::novo(14.0);
+        let e = Estilo { quebra: true, ..Estilo::novo(14.0) };
         let la = acao.as_ref().map_or(0.0, |a| q.d.largura(a.0, &e.forte()) + 28.0);
         let l = (q.d.largura(&texto, &e) + 36.0 + if la > 0.0 { la + 4.0 } else { 0.0 }).min(q.area.l - 32.0);
         let chao = if !self.aberta() { 18.0 } else if matches!(self.modo, Modo::Ver | Modo::Apresentar) { 100.0 } else { self.mesa.altura(q.area.l) + 28.0 };
-        let c = ret(q.area.meio().0 - l / 2.0, q.area.base() - chao - 48.0 + 60.0 * (1.0 - v), l, 48.0);
+        let a = (q.d.altura(&texto, &e, l - la - 28.0) + 24.0).max(48.0);
+        let c = ret(q.area.meio().0 - l / 2.0, q.area.base() - chao - a + (a + 12.0) * (1.0 - v), l, a);
         let s = q.tocar(id("recado"), c, Papel::Area, &texto);
         q.d.caixa(c, q.t.raio(12.0), BRANCO);
         let mut d = c.recuar(6.0);
         let mut clicou = None;
         let mut em_cima = s.sobre;
         if let Some((nome, a)) = acao {
-            let b = d.dir(la);
+            let b = d.dir(la).centro(la, 36.0);
             let s = q.tocar(id("recado ação"), b, Papel::Botao, nome);
             let g = q.liga(id("recado ação g"), s.sobre, FIRME);
             q.d.caixa(b, q.t.raio(8.0), TINTA.misturar(Cor::hex(0x3a3a46), g));

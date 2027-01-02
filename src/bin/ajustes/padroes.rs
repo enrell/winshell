@@ -15,6 +15,8 @@ pub struct Tipo {
     pub figura: String,
     /// Quem abre dentro do winshell. `None`: este tipo é sempre do Windows.
     pub aqui: Option<winshell::padroes::Escolha>,
+    /// O caminho do programa do winshell que abre este tipo; vazio se não há ou não está instalado.
+    pub nosso: String,
     pub programas: Vec<winshell::padroes::Programa>,
     /// Extensões do mesmo tipo que abrem em outro programa.
     pub outros: Vec<(String, String)>,
@@ -86,6 +88,10 @@ fn montar(p: &mut dyn FnMut(&str) -> Option<(String, String)>) -> Vec<Tipo> {
         })
         .collect()
 }
+/// Procura no disco: por isso vem pronto para a tela, e não a cada quadro.
+pub fn nosso(chave: &str) -> String {
+    winshell::padroes::grupo(chave).and_then(winshell::padroes::nosso).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+}
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pedido {
     Reler,
@@ -101,6 +107,7 @@ impl Servico for Real {
         for t in &mut v {
             if let Some(g) = winshell::padroes::grupo(t.chave) {
                 (t.aqui, t.programas) = (Some(winshell::padroes::escolha(g)), winshell::padroes::programas(g));
+                t.nosso = nosso(t.chave);
             }
         }
         Some(Novidade::Padroes(v))

@@ -16,6 +16,8 @@ enum Fazer {
     Recente(Entrada, Recente),
     Programa(String),
     Energia(Energia),
+    /// Quais ícones da bandeja ficam na barra.
+    Bandeja,
 }
 #[derive(Clone, Debug, PartialEq)]
 enum Linha {
@@ -33,6 +35,14 @@ impl Linha {
             Linha::Programa(..) => 48.0,
         }
     }
+    /// A peça da linha `i`, para quem recebe o foco. Não depende de ela estar à vista.
+    fn id(&self, i: usize) -> Option<Id> {
+        match self {
+            Linha::Titulo(_) | Linha::Divisa => None,
+            Linha::Item { nome, .. } => Some(id(("curta", i, nome))),
+            Linha::Programa(a, _) => Some(id(("curta", &a.chave))),
+        }
+    }
 }
 fn item(icone: &'static str, nome: impl Into<String>, faz: Fazer) -> Linha {
     Linha::Item { icone: Some(icone), faixa: None, nome: nome.into(), cor: None, marcado: false, fecha: None, faz }
@@ -45,10 +55,11 @@ fn alto(l: &[Linha]) -> f32 {
 fn do_programa(e: &Estado, chave: &str) -> Vec<Linha> {
     let Some(v) = e.vaga(chave) else { return vec![] };
     let a = &v.app;
-    let mut l = vec![];
+    // Os recentes chegam de outra linha, com o menu já aberto. Ficam na ponta para onde ele cresce: as outras linhas não saem do lugar.
+    let mut recentes = vec![];
     if let Some(r) = e.do_programa.get(chave).filter(|r| !r.is_empty()) {
-        l.push(Linha::Titulo(t!("Recent")));
-        l.extend(r.iter().map(|r| Linha::Item {
+        recentes.push(Linha::Titulo(t!("Recent")));
+        recentes.extend(r.iter().map(|r| Linha::Item {
             icone: None,
             faixa: Some(chapados::cor_do_arquivo(&r.caminho)),
             nome: r.nome.clone(),
@@ -57,6 +68,10 @@ fn do_programa(e: &Estado, chave: &str) -> Vec<Linha> {
             fecha: None,
             faz: Fazer::Recente(a.clone(), r.clone()),
         }));
+    }
+    let mut l = vec![];
+    if e.de_baixo {
+        l.append(&mut recentes);
     }
     if v.janelas.len() > 1 {
         l.push(Linha::Titulo(t!("Windows|open")));
@@ -99,6 +114,10 @@ fn do_programa(e: &Estado, chave: &str) -> Vec<Linha> {
             faz: Fazer::Agir(Acao::Fechar(v.janelas.iter().map(|j| j.h).collect())),
         });
     }
+    if !recentes.is_empty() {
+        l.push(Linha::Divisa);
+        l.append(&mut recentes);
+    }
     l
 }
 pub fn tamanho_programa(_: &Quadro, e: &Estado, c: &str) -> (f32, f32) {
@@ -125,6 +144,13 @@ fn da_barra(e: &Estado) -> Vec<Linha> {
         item(ic::PAINEL, t!("Arrange the bar"), Fazer::Agir(Acao::Ajustes("barra"))),
         item(ic::AJUSTES, t!("Settings"), Fazer::Agir(Acao::Ajustes("aparencia"))),
         item(ic::COMPUTADOR, t!("Show desktop"), Fazer::Agir(Acao::AreaDeTrabalho)),
+    ];
+    // Com todos os ícones na barra não há a seta que leva à escolha.
+    let (na_barra, escondidos) = e.icones_da_bandeja();
+    if na_barra.len() + escondidos.len() > 0 && e.barra.lados.iter().flatten().any(|m| m == "bandeja") {
+        l.push(item(ic::EDITAR, t!("Choose which stay on the bar"), Fazer::Bandeja));
+    }
+    l.extend([
         Linha::Divisa,
         Linha::Item {
             icone: Some(ic::ABAIXO),
@@ -136,7 +162,7 @@ fn da_barra(e: &Estado) -> Vec<Linha> {
             faz: Fazer::Agir(Acao::Esconder(!e.ap.barra_esconde)),
         },
         Linha::Titulo(t!("Way of using windows")),
-    ];
+    ]);
     l.extend(winshell::rolagem::Modo::TODOS.into_iter().map(|m| Linha::Item {
         icone: Some(match m {
             winshell::rolagem::Modo::Rolar => ic::LISTA,
@@ -217,6 +243,10 @@ fn lista(q: &mut Quadro, e: &mut Estado, r: Ret, l: &[Linha]) {
     for (i, x) in l.iter().enumerate() {
         let c = ret(r.x + 8.0, y, r.l - 16.0, x.alto());
         y += c.a;
+        let k = x.id(i).unwrap_or(0);
+        if k != 0 {
+            ids.push((k, y0 + c.y - r.y, c.a));
+        }
         if c.base() < r.y - 40.0 || c.y > r.base() + 40.0 {
             continue;
         }
@@ -225,8 +255,7 @@ fn lista(q: &mut Quadro, e: &mut Estado, r: Ret, l: &[Linha]) {
             Linha::Titulo(n) => q.d.texto(d, n, &Estilo::novo(12.0).forte(), t.fraco),
             Linha::Divisa => q.d.ret(ret(d.x, c.meio().1, d.l, 1.0), t.divisa),
             Linha::Item { icone, faixa, nome, cor, marcado, fecha, faz } => {
-                let s = q.tocar(id(("curta", i, nome)), c, Papel::Item, nome);
-                ids.push((s.id, y0 + c.y - r.y, c.a));
+                let s = q.tocar(k, c, Papel::Item, nome);
                 realce(q, &s, raio);
                 if s.foco && e.por_teclas {
                     super::anel(q, c, raio);
@@ -258,8 +287,7 @@ fn lista(q: &mut Quadro, e: &mut Estado, r: Ret, l: &[Linha]) {
                 }
             }
             Linha::Programa(a, n) => {
-                let s = q.tocar(id(("curta", &a.chave)), c, Papel::Item, &a.nome);
-                ids.push((s.id, y0 + c.y - r.y, c.a));
+                let s = q.tocar(k, c, Papel::Item, &a.nome);
                 realce(q, &s, raio);
                 if s.foco && e.por_teclas {
                     super::anel(q, c, raio);
@@ -293,7 +321,8 @@ fn lista(q: &mut Quadro, e: &mut Estado, r: Ret, l: &[Linha]) {
     }
     q.soltar();
     q.barra_rolagem(k, r);
-    let i = ids.iter().position(|x| x.0 == q.foco());
+    // Com a tecla segurada, a linha pedida por último pode ainda não ter aparecido.
+    let i = ids.iter().position(|x| x.0 == q.foco_pedido());
     let n = ids.len();
     let vai = if n == 0 {
         None
@@ -309,6 +338,11 @@ fn lista(q: &mut Quadro, e: &mut Estado, r: Ret, l: &[Linha]) {
         q.mostrar_na_rolagem(k, y, a);
     }
     let Some(f) = feito else { return };
+    if f == Fazer::Bandeja {
+        e.abrir_painel(Painel::Bandeja);
+        e.escolhendo = true;
+        return;
+    }
     // Desligar e reiniciar pedem confirmação no lançador, que é onde ela já existe.
     if let Fazer::Energia(x) = f {
         if x.fecha_programas() {
@@ -344,7 +378,7 @@ fn lista(q: &mut Quadro, e: &mut Estado, r: Ret, l: &[Linha]) {
             });
         }
         Fazer::Programa(c) => e.acionar(&c),
-        Fazer::Energia(_) => {}
+        Fazer::Energia(_) | Fazer::Bandeja => {}
     }
     if fecha {
         e.fechar_painel();
@@ -374,5 +408,33 @@ mod testes {
         let e = Estado::novo(false, true);
         assert_eq!(alto(&da_barra(&e)), tamanho_barra(&e).1);
         assert!(tem(&da_barra(&e), "Sair do winshell"));
+    }
+    /// O que sobrou da barra, na ordem dela. Quem fechou com o menu aberto só some da lista.
+    #[test]
+    fn o_excesso_lista_o_que_existe() {
+        let mut e = Estado::novo(false, true);
+        crate::amostra::por(&mut e);
+        let chaves: Vec<String> = e.vagas.iter().map(|v| v.app.chave.clone()).collect();
+        e.sobram = vec![chaves[2].clone(), "fechou".into(), chaves[0].clone()];
+        let l = do_excesso(&e);
+        assert_eq!(l.len(), 2);
+        for (linha, i) in l.iter().zip([2, 0]) {
+            assert!(matches!(linha, Linha::Programa(a, n) if a.chave == chaves[i] && *n == e.vagas[i].janelas.len()));
+        }
+        assert!(tamanho_excesso(&e).1 > alto(&l[..1]));
+        e.sobram.clear();
+        assert!(do_excesso(&e).is_empty());
+    }
+    /// Cada modo de desligar aparece uma vez, longe dos itens comuns.
+    #[test]
+    fn o_menu_do_sistema_tem_toda_a_energia() {
+        let l = do_sistema();
+        let energia: Vec<usize> = (0..l.len()).filter(|i| matches!(l[*i], Linha::Item { faz: Fazer::Energia(_), .. })).collect();
+        assert_eq!(energia.len(), super::super::busca::ENERGIA.len());
+        let primeira = energia[0];
+        assert!(matches!(l[primeira - 1], Linha::Divisa) && energia.iter().all(|i| *i >= primeira));
+        for x in super::super::busca::ENERGIA {
+            assert!(tem(&l, x.nome()), "{}", x.nome());
+        }
     }
 }

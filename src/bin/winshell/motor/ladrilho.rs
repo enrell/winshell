@@ -3,7 +3,11 @@
 //! está sempre vazia. Quem move de verdade é `mover`.
 //! Cada programa tem um tamanho mínimo, e nem toda divisão respeita o de todos: quando a de costume não cabe, `planejar` procura outra
 //! em que ninguém fique por cima de ninguém.
-use super::{arranjo::Arranjo, rolar::Caixa};
+use super::{
+    arranjo::Arranjo,
+    monitores::{sumir, ALEM},
+    rolar::Caixa,
+};
 use std::collections::{HashMap, HashSet};
 use winshell::atalhos::Fixo;
 
@@ -27,8 +31,8 @@ pub struct Ladrilho {
     vista: Caixa,
     tela: Caixa,
     vao: f32,
-    /// As áreas esperam dos lados. Com outro monitor ao lado elas apareceriam nele: esperam em cima e embaixo.
-    de_lado: bool,
+    /// As áreas esperam dos lados. Com outro monitor, que pode estar ao lado, elas apareceriam nele: esperam em cima e embaixo de todos.
+    outros: Vec<Caixa>,
     /// Existem, mas não estão à mostra: o lugar delas na divisão fica guardado.
     sumidas: HashSet<isize>,
     /// O menor tamanho que cada programa aceitou.
@@ -36,7 +40,6 @@ pub struct Ladrilho {
 }
 /// Win + 1 a 9.
 const AREAS: usize = 9;
-const ALEM: i32 = 60;
 const PASSO: f32 = 0.04;
 const MENOR: f32 = 0.08;
 const PASSOS: [f32; 3] = [1.0 / 3.0, 0.5, 2.0 / 3.0];
@@ -156,8 +159,8 @@ impl No {
 }
 
 impl Ladrilho {
-    pub fn novo(vista: Caixa, tela: Caixa, vao: f32, de_lado: bool) -> Ladrilho {
-        Ladrilho { areas: vec![Area::default()], ativa: 0, vista, tela, vao, de_lado, sumidas: HashSet::new(), minimos: HashMap::new() }
+    pub fn novo(vista: Caixa, tela: Caixa, vao: f32) -> Ladrilho {
+        Ladrilho { areas: vec![Area::default()], ativa: 0, vista, tela, vao, outros: vec![], sumidas: HashSet::new(), minimos: HashMap::new() }
     }
     fn onde(&self, h: isize) -> Option<usize> {
         self.areas.iter().position(|a| a.raiz.as_ref().is_some_and(|r| r.tem(h)))
@@ -568,9 +571,10 @@ impl Ladrilho {
 }
 
 impl Arranjo for Ladrilho {
-    fn vestir(&mut self, vista: Caixa, tela: Caixa, vao: f32, _: f32) -> bool {
-        let mudou = (self.vista, self.tela, self.vao) != (vista, tela, vao);
+    fn vestir(&mut self, vista: Caixa, tela: Caixa, outros: &[Caixa], vao: f32, _: f32) -> bool {
+        let mudou = (self.vista, self.tela, self.vao) != (vista, tela, vao) || self.outros != outros;
         (self.vista, self.tela, self.vao) = (vista, tela, vao);
+        self.outros = outros.to_vec();
         mudou
     }
     fn vista(&self) -> Caixa {
@@ -781,10 +785,14 @@ impl Arranjo for Ladrilho {
     }
     fn arrumar(&mut self) -> Vec<(isize, Caixa)> {
         let mut r = vec![];
+        let (sobe, desce) = sumir(self.tela.a, &self.outros);
         for a in 0..self.areas.len() {
             self.reagrupar(a);
-            let lado = (a as i32 - self.ativa as i32).signum();
-            let (dx, dy) = if self.de_lado { (lado * (self.tela.l + ALEM), 0) } else { (0, lado * (self.tela.a + ALEM)) };
+            let (dx, dy) = match (a as i32 - self.ativa as i32).signum() {
+                0 => (0, 0),
+                lado if self.outros.is_empty() => (lado * (self.tela.l + ALEM), 0),
+                lado => (0, if lado < 0 { -sobe } else { desce }),
+            };
             let area = &self.areas[a];
             for (h, p) in self.lugares(a) {
                 let p = if area.cheia && area.foco == h { self.inteiro(self.vao) } else { p };
@@ -862,7 +870,7 @@ mod testes {
     const V: Caixa = Caixa { x: 0, y: 44, l: 1920, a: 1036 };
     const T: Caixa = Caixa { x: 0, y: 0, l: 1920, a: 1080 };
     fn com(n: isize) -> Ladrilho {
-        let mut r = Ladrilho::novo(V, T, 8.0, true);
+        let mut r = Ladrilho::novo(V, T, 8.0);
         for h in 1..=n {
             r.sincronizar(&(1..=h).collect::<Vec<_>>(), &|_| true);
         }
@@ -1011,7 +1019,7 @@ mod testes {
     #[test]
     fn quatro_que_nao_cabem_como_de_costume() {
         for vao in [0.0, 8.0, 14.0, 24.0, 64.0] {
-            let mut r = Ladrilho::novo(V, T, vao, true);
+            let mut r = Ladrilho::novo(V, T, vao);
             r.sincronizar(&[1, 2, 3, 4], &|_| true);
             let min = [(1, 663, 120), (2, 362, 242), (3, 602, 400), (4, 706, 553)];
             for (h, l, a) in min {
@@ -1104,13 +1112,13 @@ mod testes {
         r.levar_ate(2);
         r.ir_area(0);
         let t = r.para_texto();
-        let mut n = Ladrilho::novo(V, T, 8.0, true);
+        let mut n = Ladrilho::novo(V, T, 8.0);
         n.de_texto(&t, &[1, 2, 3, 4]);
         assert_eq!((n.arrumar(), n.areas(), n.em_uso()), (r.arrumar(), r.areas(), r.em_uso()));
         n.de_texto(&t, &[2]);
         assert_eq!((n.todas(), de(&mut n, 2).l), (vec![2], 1904));
         for t in ["", "0", "x", "0\nl", "0\n1 0 l0.5 1", "0\n1 0 lNaN 1 2", "7\n1 1 zz", "0\n1 1 é"] {
-            let mut n = Ladrilho::novo(V, T, 8.0, true);
+            let mut n = Ladrilho::novo(V, T, 8.0);
             n.de_texto(t, &[1, 2]);
             certo(&mut n);
         }
@@ -1118,7 +1126,26 @@ mod testes {
         n.de_texto(&fundo, &[1]);
         assert!(n.todas().is_empty());
     }
-    /// Milhares de comandos ao acaso nunca quebram a conta nem perdem uma janela.
+    /// Ligado um segundo monitor, as áreas deixam de esperar ao lado, onde apareceriam nele.
+    #[test]
+    fn com_outro_monitor_as_areas_esperam_em_cima_e_embaixo() {
+        let mut r = com(2);
+        r.levar_ate(1);
+        r.ir_area(0);
+        let era = r.arrumar();
+        assert!(era.iter().any(|(_, c)| c.x >= 1920 + ALEM));
+        let outro = [Caixa { x: 1920, y: 200, l: 1920, a: 1200 }];
+        assert!(r.vestir(V, T, &outro, 8.0, 0.0) && !r.vestir(V, T, &outro, 8.0, 0.0));
+        let l = r.arrumar();
+        assert_eq!(l.iter().filter(|(_, c)| c.y >= 1400 + ALEM && c.x < 1920).count(), 1, "{l:?}");
+        r.ir_area(1);
+        assert_eq!(r.arrumar().iter().filter(|(_, c)| c.base() <= -ALEM).count(), 1);
+        // Desligado, voltam para o lado.
+        r.ir_area(0);
+        assert!(r.vestir(V, T, &[], 8.0, 0.0));
+        assert_eq!(r.arrumar(), era);
+    }
+    /// Milhares de comandos ao acaso nunca quebram a conta, perdem uma janela ou a deixam aparecer em outro monitor.
     #[test]
     fn aguenta_qualquer_ordem() {
         let mut s = 12345u32;
@@ -1126,7 +1153,9 @@ mod testes {
             s = s.wrapping_mul(1664525).wrapping_add(1013904223);
             (s >> 16) % n
         };
-        let mut r = Ladrilho::novo(V, T, 8.0, false);
+        let mut r = Ladrilho::novo(V, T, 8.0);
+        let c = |x, y, l, a| Caixa { x, y, l, a };
+        r.outros = vec![c(1920, 0, 1920, 1080), c(0, -1440, 2560, 1440)];
         let mut abertas: Vec<isize> = vec![];
         let mut nova = 0;
         for _ in 0..6000 {
@@ -1161,6 +1190,8 @@ mod testes {
             assert_eq!(t, abertas);
             let (n, a) = r.areas();
             assert!(a < n && n <= AREAS);
+            let l = r.arrumar();
+            assert!(l.iter().all(|(_, c)| !r.outros.iter().any(|o| o.cruza(c))), "{l:?}");
         }
         for h in abertas.clone() {
             r.focou(h);

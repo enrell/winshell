@@ -192,6 +192,36 @@ mod testes {
         assert_eq!((m.l, m.a), (2, 1));
         assert_eq!((em(&m, 0, 0)[0], em(&m, 1, 0)[0]), (50, 60));
     }
+    /// O trabalhador entrega os pedaços pedidos, já com a edição; um pedido novo passa na frente do que faltava, e solto ele termina.
+    #[test]
+    fn pedidos_de_ladrilhos() {
+        use crate::ler::testes::{cor, gravar, quadrantes, Pasta};
+        use windows::Win32::Graphics::Imaging::GUID_ContainerFormatPng;
+        let d = Pasta::nova("ladrilhos"); let p = d.0.join("a.png");
+        gravar(&p, &GUID_ContainerFormatPng, &[quadrantes(3000, 1200)], &[]);
+        let edicao = Edicao { giro: crate::comandos::DIREITA, ..Default::default() };
+        let pedido = |p: &std::path::Path| Pedido { caminho: p.into(), pagina: None, edicao, medida: (3000, 1200) };
+        // Os dois pedidos já estão na fila antes de ele começar: do primeiro, nada sai.
+        let (pede, recebe) = channel(); let vivo = Arc::new(AtomicBool::new(true)); let veio = std::cell::RefCell::new(vec![]);
+        pede.send(vec![(0, 1, 0), (0, 1, 1)]).unwrap(); pede.send(vec![(0, 0, 0), (1, 0, 0), (0, 1, 2)]).unwrap(); drop(pede);
+        trabalhar(pedido(&p), recebe, vivo.clone(), |a| veio.borrow_mut().push(a));
+        let veio = veio.into_inner();
+        let Aviso::Pronta { l: 1200, a: 3000 } = veio[0] else { panic!("a medida é a da foto girada") };
+        let pedacos: Vec<_> = veio[1..].iter().map(|a| match a { Aviso::Pedaco(o, p) => (*o, (p.l, p.a)), _ => panic!("só pedaços") }).collect();
+        assert_eq!(pedacos, [((0, 0, 0), (1026, 1026)), ((1, 0, 0), (600, 1026)), ((0, 1, 2), (178, 954))]);
+        // À direita, o canto azul de baixo à esquerda sobe para o alto à esquerda.
+        let Aviso::Pedaco(_, px) = &veio[1] else { unreachable!() };
+        assert_eq!((cor(px, 0, 0), cor(px, 700, 0)), ([255, 0, 0, 255], [0, 0, 255, 255]));
+        // Solto antes de abrir, não diz nada; sem o arquivo, diz o motivo.
+        for (p, solto) in [(p.clone(), true), (d.0.join("sumiu.png"), false)] {
+            let (pede, recebe) = channel(); pede.send(vec![(0, 0, 0)]).unwrap(); drop(pede);
+            vivo.store(!solto, Relaxed);
+            let veio = std::cell::RefCell::new(vec![]);
+            trabalhar(pedido(&p), recebe, vivo.clone(), |a| veio.borrow_mut().push(a));
+            let veio = veio.into_inner();
+            assert!(if solto { veio.is_empty() } else { matches!(veio[..], [Aviso::Falhou(Falha::Sumiu)]) }, "{solto}: {}", veio.len());
+        }
+    }
     #[test]
     fn nivel_conforme_o_zoom() { assert_eq!([nivel(3.0), nivel(1.0), nivel(0.9), nivel(0.5), nivel(0.3), nivel(0.25), nivel(0.0001)], [0, 0, 0, 1, 1, 2, 6]); }
     #[test]

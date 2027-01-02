@@ -31,6 +31,8 @@ mod pc_tela;
 mod pecas;
 mod politica;
 mod processo;
+#[cfg(test)]
+mod provas;
 mod radios;
 mod rede;
 mod rolagem_tela;
@@ -91,6 +93,10 @@ pub struct Ajustes {
     pub figuras: figuras::Figuras,
     pub pagina: Pagina,
     visitas: u32,
+    /// Por que a busca levou a uma linha que não é a pedida.
+    porque: Option<&'static str>,
+    /// A página que a lista da esquerda já trouxe à vista.
+    na_lista: Option<Pagina>,
     atras: Vec<Pagina>,
     frente: Vec<Pagina>,
     memorias: HashMap<Pagina, pecas::Memoria>,
@@ -127,6 +133,8 @@ pub struct Ajustes {
     pub barra: barra_tela::Mesa,
     pub rolagem: rolagem_tela::Mesa,
     pub voz: voz_tela::Mesa,
+    /// O idioma do Windows e o escolhido aqui, lidos ao abrir a página.
+    pub idiomas: (winshell::idioma::Idioma, Option<winshell::idioma::Idioma>),
 }
 
 impl Ajustes {
@@ -144,6 +152,8 @@ impl Ajustes {
             figuras: Default::default(),
             pagina: Pagina::Aparencia,
             visitas: 0,
+            porque: None,
+            na_lista: None,
             atras: vec![],
             frente: vec![],
             memorias: HashMap::new(),
@@ -176,6 +186,7 @@ impl Ajustes {
             rolagem: rolagem_tela::Mesa::default(),
             barra: if modo == Modo::Real { Default::default() } else { barra_tela::Mesa::exemplo() },
             voz: if modo == Modo::Real { Default::default() } else { voz_tela::Mesa::exemplo() },
+            idiomas: (winshell::idioma::Idioma::do_windows(), winshell::idioma::escolhido()),
         }
     }
     pub fn pedir(&mut self, a: Acao) {
@@ -184,6 +195,11 @@ impl Ajustes {
     pub fn dizer(&mut self, agora: f64, texto: impl Into<String>, desfazer: Option<Acao>) {
         let ate = agora + if desfazer.is_some() { 8.0 } else { 4.5 };
         self.recado = Some(Recado { texto: texto.into(), desfazer, ate });
+    }
+
+    /// Um "Desfazer" à mostra volta a configuração inteira: depois de outra mudança, levaria as duas.
+    pub fn sem_desfazer(&mut self) {
+        self.recado.take_if(|r| matches!(r.desfazer, Some(Acao::Atalho(_) | Acao::Barra(_))));
     }
 
     fn reler_mudas(&mut self) {
@@ -204,17 +220,19 @@ impl Ajustes {
                 }
                 Novidade::Niveis(v) => self.d.niveis = v.into_iter().collect(),
                 Novidade::Telas(v) => {
-                    let lampadas = |v: &[monitor::Monitor]| {
-                        v.iter().map(|m| brilho::Tela { saida: m.saida.clone(), punho: m.punho, interna: m.interna }).collect::<Vec<_>>()
-                    };
-                    if self.d.telas.as_ref().is_none_or(|a| lampadas(a) != lampadas(&v)) || self.recarregar {
-                        self.pedidos.push(Acao::LerBrilho(lampadas(&v)));
-                    }
+                    let quem = |v: &[monitor::Monitor]| v.iter().map(|m| (m.saida.clone(), m.punho)).collect::<Vec<_>>();
+                    let outras = self.d.telas.as_ref().is_none_or(|a| quem(a) != quem(&v));
                     self.d.telas = Some(v);
+                    if outras {
+                        self.ler_brilho();
+                    }
                 }
-                Novidade::Confirmar(s) => self.d.confirmar = s.map(|s| (s, q.agora)),
-                Novidade::Brilhos(v) => {
-                    if !self.tela.mexendo(q.agora) {
+                Novidade::Confirmar(s) => {
+                    self.tela.experiencia &= s.is_some();
+                    self.d.confirmar = s.map(|s| (s, q.agora));
+                }
+                Novidade::Brilhos(v, recusou) => {
+                    if self.tela.leitura(recusou, q.agora) {
                         self.d.brilhos = v.into_iter().collect();
                     }
                 }
@@ -233,7 +251,12 @@ impl Ajustes {
                     self.d.pc = Some(e);
                     self.reler_mudas();
                 }
-                Novidade::Uso(e) => self.d.uso = Some(e),
+                // A soma que foi parada ainda pode mandar uma última notícia: só vale a do disco que está sendo medido.
+                Novidade::Uso(e) => {
+                    if self.d.uso.as_ref().is_some_and(|u| u.lendo && u.letra == e.letra) {
+                        self.d.uso = Some(e);
+                    }
+                }
                 Novidade::Visual(e) => self.d.visual = Some(e),
                 Novidade::Padroes(v) => self.d.padroes = Some(v),
                 Novidade::Windows(e) => self.d.janelas = Some(e),
@@ -249,6 +272,7 @@ impl Ajustes {
                 Novidade::Feito(t, d) => self.dizer(q.agora, t, d),
                 Novidade::Falhou(t) => self.dizer(q.agora, t, None),
                 Novidade::Voz(p) => self.passo_da_voz(q, p),
+                Novidade::Plugins(v) => self.barra.chegaram(v),
                 Novidade::Placa(u, c) => {
                     self.testando_placa = None;
                     match c {
@@ -278,11 +302,9 @@ impl Ajustes {
             Acao::Ir(p, l) => self.ir(p, &l),
             Acao::Abrir(u) => q.depois("abrir", move |_| contar(escrita::abrir(&u))),
             Acao::MostrarNaPasta(p) => q.depois("mostrar na pasta", move |_| contar(escrita::mostrar_na_pasta(&p))),
-            Acao::Copiar(t, aviso) => {
-                q.depois("copiar", move |_| copiar(&t));
-                self.dizer(q.agora, aviso, None);
-            }
+            Acao::Copiar(t, aviso) => self.dizer(q.agora, if copiar(&t) { aviso } else { t!("Couldn't copy") }, None),
             Acao::Reler => self.recarregar = true,
+            Acao::Tela(p) if self.d.telas.as_ref().is_some_and(|t| p.a_toa(t)) => {}
             Acao::Atalho(p) => self.fazer_atalho(q, p),
             Acao::Barra(p) => self.fazer_barra(q, p),
             Acao::Voz(p) => self.fazer_voz(q, p),
@@ -343,6 +365,7 @@ impl Ajustes {
             Acao::Idioma(i) => {
                 if self.modo == Modo::Real && escrita::permitido().is_ok() {
                     winshell::idioma::escolher(i);
+                    self.ler_idioma();
                     winshell::ui::janela::avisar_aparencia();
                     // Nomes que vieram prontos do motor voltam no idioma novo.
                     self.pedidos.push(Acao::Reler);
@@ -350,8 +373,8 @@ impl Ajustes {
                 }
             }
             Acao::Aparencia(ap) => {
+                // `ap_vista` fica com a de antes: a nossa vale até a janela receber a gravada. Sem isso a tela voltava atrás por um quadro.
                 self.ap = ap;
-                self.ap_vista = Some(ap);
                 if self.modo == Modo::Real {
                     q.depois("gravar aparência", move |_| {
                         if escrita::permitido().is_ok() {
@@ -401,6 +424,7 @@ impl Ajustes {
                     }
                 }
             }
+            Acao::Tela(p) if p.experimenta() => self.tela.experiencia = true,
             Acao::Tela(monitor::Pedido::Hdr(s, l)) => {
                 if let Some(m) = self.d.telas.as_mut().and_then(|t| t.iter_mut().find(|m| m.saida == *s)) {
                     m.hdr = if *l { monitor::Hdr::Ligado } else { monitor::Hdr::Desligado };
@@ -425,11 +449,11 @@ impl Ajustes {
             match p {
                 Pagina::Partida => {
                     self.pedidos.push(Acao::Partida(partida::Pedido::Completo));
-                    if tudo {
-                        self.pedidos.push(Acao::Partida(partida::Pedido::Reler));
-                    }
+                    // O Gerenciador de Tarefas e a tela do Windows mudam as mesmas marcas.
+                    self.pedidos.push(Acao::Partida(if tudo { partida::Pedido::Reler } else { partida::Pedido::Marcas }));
                 }
                 Pagina::Aparencia => {
+                    self.ler_idioma();
                     if tudo || !nova {
                         self.figuras.reler();
                         self.pedidos.push(Acao::Visual(visual::Pedido::Reler));
@@ -444,6 +468,8 @@ impl Ajustes {
                     if tudo {
                         self.pedidos.push(Acao::Tela(monitor::Pedido::Reler));
                     }
+                    // As teclas do notebook e os botões do monitor mudam o brilho sem avisar.
+                    self.ler_brilho();
                 }
                 Pagina::Rede => {
                     if tudo {
@@ -456,9 +482,15 @@ impl Ajustes {
                 }
                 Pagina::Pc => self.pedidos.push(Acao::LerPc),
                 Pagina::Aplicativos => self.pedidos.push(Acao::LerPadroes),
-                Pagina::Atalhos => {}
-                Pagina::Voz => self.ler_voz(),
-                Pagina::Janelas => self.ler_rolagem(),
+                Pagina::Atalhos => self.ler_atalhos(),
+                Pagina::Voz => {
+                    self.ler_atalhos();
+                    self.ler_voz();
+                }
+                Pagina::Janelas => {
+                    self.ler_atalhos();
+                    self.ler_rolagem();
+                }
                 Pagina::Barra => self.ler_plugins(),
                 Pagina::Windows => self.pedidos.push(Acao::LerWindows),
             }
@@ -490,6 +522,10 @@ impl App for Ajustes {
             q.t = Tema::de(self.ap);
         }
         self.receber(q);
+        self.cuidar_do_brilho(q);
+        if let Some(s) = self.som.assentar(&mut self.d, q.agora) {
+            q.acordar_em(s);
+        }
         self.olhar();
         self.moldura(q);
         let mut n = 0;
@@ -502,7 +538,7 @@ impl App for Ajustes {
     }
     fn dispositivo_novo(&mut self) {}
     fn fechar(&mut self, _: Punho) -> bool {
-        if self.d.confirmar.is_some() {
+        if self.d.confirmar.is_some() || self.tela.experiencia {
             if let Some(m) = &mut self.motor {
                 m.desfazer_tela();
             }
@@ -518,8 +554,10 @@ impl App for Ajustes {
             }
             WM_COPYDATA => {
                 let d = unica::pagina(l)?;
-                if let Some(busca::Destino::Linha(g, linha)) = busca::destino(&d) {
-                    self.ir(g, &linha);
+                match busca::destino(&d) {
+                    Some(busca::Destino::Linha(g, linha)) => self.ir(g, &linha),
+                    Some(busca::Destino::Windows(u)) => self.pedir(Acao::Abrir(u.into())),
+                    None => {}
                 }
                 p.redesenhar();
                 return Some(1);
@@ -560,6 +598,7 @@ impl App for Ajustes {
             }
             WM_DEVICECHANGE => {
                 self.pedidos.push(Acao::Radio(radios::Pedido::Reler));
+                self.pedidos.push(Acao::Wifi(wifi::Pedido::Reler));
                 if self.pagina == Pagina::Pc {
                     self.pedidos.push(Acao::LerPc);
                 }

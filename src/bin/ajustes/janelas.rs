@@ -230,9 +230,9 @@ fn desvio(min: i32) -> String {
     let a = min.abs();
     format!("{}{}{}", if min < 0 { "−" } else { "+" }, a / 60, if a % 60 > 0 { format!(":{:02}", a % 60) } else { String::new() })
 }
-/// Uma conta de administrador comum roda com a chave guardada até o UAC pedir.
+/// Uma conta de administrador comum roda com a chave guardada até o UAC pedir; a conta "Administrador" e o UAC desligado já rodam com ela na mão.
 fn administrador() -> bool {
-    unsafe {
+    winshell::arquivo::elevado() || unsafe {
         let mut h = HANDLE::default();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut h).is_err() {
             return false;

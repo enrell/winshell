@@ -146,26 +146,45 @@ fn por_pid(l: &[(String, f64)]) -> HashMap<u32, f64> {
     m
 }
 
-/// Bytes recebidos e enviados pelas placas físicas ativas.
-pub fn rede() -> (u64, u64) {
+/// Bytes que cada placa física ativa já recebeu e enviou, pelo número que o Windows dá a ela.
+pub type Rede = HashMap<u64, (u64, u64)>;
+pub fn rede() -> Rede {
     unsafe {
         let mut t = std::ptr::null_mut();
         if GetIfTable2(&mut t).is_err() || t.is_null() {
-            return (0, 0);
+            return Rede::new();
         }
         let v = std::slice::from_raw_parts((*t).Table.as_ptr(), (*t).NumEntries as usize);
         let s = v
             .iter()
             .filter(|i| i.InterfaceAndOperStatusFlags._bitfield & 1 != 0 /* HardwareInterface */ && i.OperStatus.0 == 1)
-            .fold((0, 0), |s, i| (s.0 + i.InOctets, s.1 + i.OutOctets));
+            .map(|i| (i.InterfaceLuid.Value, (i.InOctets, i.OutOctets)))
+            .collect();
         FreeMibTable(t as _);
         s
     }
+}
+/// Quanto passou entre duas leituras. Uma placa que acaba de voltar traz tudo o que já somou: ela só conta a partir da próxima.
+pub fn passou(antes: &Rede, agora: &Rede) -> (u64, u64) {
+    let dupla = agora.iter().filter_map(|(k, b)| Some((antes.get(k)?, b)));
+    dupla.fold((0, 0), |s, (a, b)| (s.0 + b.0.saturating_sub(a.0), s.1 + b.1.saturating_sub(a.1)))
 }
 
 #[cfg(test)]
 mod testes {
     use super::*;
+    #[test]
+    fn a_rede_que_volta_nao_faz_um_pico() {
+        let r = |v: &[(u64, u64, u64)]| v.iter().map(|x| (x.0, (x.1, x.2))).collect::<Rede>();
+        let (cabo, wifi) = ((1, 1000, 100), (2, 5_000_000_000, 7_000_000));
+        assert_eq!(passou(&r(&[cabo, wifi]), &r(&[(1, 1500, 130), (2, 5_000_000_200, 7_000_010)])), (700, 40));
+        // O Wi-Fi caiu, voltou com tudo o que já tinha somado e, a seguir, conta de novo.
+        assert_eq!(passou(&r(&[cabo, wifi]), &r(&[(1, 1500, 130)])), (500, 30));
+        assert_eq!(passou(&r(&[cabo]), &r(&[(1, 1500, 130), wifi])), (500, 30));
+        // Recomeçou do zero.
+        assert_eq!(passou(&r(&[wifi]), &r(&[(2, 10, 10)])), (0, 0));
+        assert_eq!(passou(&Rede::new(), &rede()), (0, 0));
+    }
     #[test]
     fn motores_da_placa() {
         let l = [("pid_1_luid_a_eng_0", 30.0), ("pid_2_luid_a_eng_0", 20.0), ("pid_1_luid_a_eng_1", 40.0)].map(|(n, v)| (n.to_string(), v));

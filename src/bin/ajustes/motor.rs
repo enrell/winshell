@@ -179,7 +179,8 @@ impl Motor {
     /// A janela está fechando com uma mudança de tela sem resposta: volta antes de sair, para ninguém ficar sem imagem.
     pub fn desfazer_tela(&mut self) {
         self.pedir(&Acao::Tela(monitor::Pedido::Voltar));
-        let fim = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        // Há monitores que levam alguns segundos para trocar de modo; o pedido de voltar só é lido depois disso.
+        let fim = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while let Ok(n) = self.rx.recv_timeout(fim.saturating_duration_since(std::time::Instant::now())) {
             if matches!(n, Novidade::Confirmar(None)) {
                 return;

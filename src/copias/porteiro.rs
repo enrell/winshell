@@ -1,24 +1,26 @@
 //! O porteiro. Quando um programa copia, guarda os dados na memória, esvazia a área de transferência do Windows e deixa só a promessa
 //! de entregá-los (renderização adiada). A cada pedido, confere qual programa está lendo. Roda em linha própria, para que um programa
-//! travado não trave a barra.
+//! travado não trave a barra. Aqui fica a parte do Windows; o que ele decide está em `regras`.
 //!
 //! Quem recebe: o programa em que você está, quem pede logo depois de você colar ou clicar, e os permitidos. Quem lê sozinho em segundo
 //! plano é barrado.
 //!
 //! Limites conhecidos, medidos em `examples/copias.rs`: entre o Ctrl+C e a tomada o conteúdo está aberto; depois de uma entrega, também,
-//! até ser recolhido; e um programa permitido pode ser usado por outro. O Windows não oferece meio de fechar essas brechas. As esperas
-//! abaixo são folgadas de propósito: mexer na área de transferência enquanto um programa copia ou cola o faz falhar.
+//! até ser recolhido; o que só cola direito com o programa de origem (Word, Excel, desenhos) fica com ele, aberto; e um programa permitido
+//! pode ser usado por outro. O Windows não oferece meio de fechar essas brechas. As esperas são folgadas de propósito: mexer na área de
+//! transferência enquanto um programa copia ou cola o faz falhar.
 //!
 //! `unsafe` aqui: mensagens, memória global e área de transferência, sempre na linha da janela do porteiro.
+pub use super::regras::{marcas, Evento, Marcas, Perda};
 use super::{
     item::Copia,
-    permissoes::{nome, Permissoes, Regra},
+    permissoes::{nome, Permissoes},
+    regras::{Area, Formato, Leitor, Lido, Porteiro, CAPTURAR},
 };
 use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
+    cell::RefCell,
     sync::{
-        atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicU8, Ordering::Relaxed},
         mpsc::{channel, Receiver, Sender},
         Arc, Mutex,
     },
@@ -35,23 +37,10 @@ use windows::{
     },
 };
 
-pub enum Evento {
-    Copiado {
-        copia: Copia,
-        origem: String,
-    },
-    /// `None`: o programa leu sem se identificar.
-    Barrado(Option<String>),
-    /// O que você escolheu já está na área de transferência.
-    Pronto,
-}
 const ORDEM: u32 = WM_APP + 1;
-/// Pedido de colagem vindo do teclado. wParam 1: sem formatação; 0: com a formatação de volta.
+/// Pedido de colagem vindo do teclado. wParam: 1 sem formatação, 0 com a formatação de volta, mais o dobro de quando você apertou; lParam: a
+/// janela em que você estava. Hora e janela 0 valem para qualquer uma.
 pub const COLAR: u32 = WM_APP + 3;
-const CAPTURAR: usize = 1;
-const REARMAR: usize = 2;
-const EXPIRAR: usize = 3;
-const FORMATAR: usize = 4;
 
 /// Verdadeiro enquanto só o texto está sendo oferecido.
 static SO_TEXTO: AtomicBool = AtomicBool::new(false);
@@ -59,22 +48,15 @@ static JANELA: AtomicIsize = AtomicIsize::new(0);
 /// As teclas que o próprio winshell envia levam esta marca, para o gancho do teclado não as tomar por suas.
 pub const MARCA: usize = 0x77736C6C;
 
-/// O que fica entre um aviso de cópia privada (senhas) e ela sumir.
-const EXPIRA_MS: u32 = 30_000;
-/// Sossego exigido depois de uma cópia antes de tomá-la. Muitos programas copiam em etapas.
-const ESPERA_COPIA_MS: u32 = 250;
-/// Quanto os dados ficam à mão depois de entregues; quem cola costuma ler várias vezes.
-const RECOLHER_MS: u32 = 1500;
-/// Por quanto tempo um Ctrl+V ou clique autoriza a leitura que vem depois dele.
-const GESTO_MS: u64 = 1500;
-/// Logo depois de você colar, o porteiro não mexe em nada.
-const COLANDO_MS: u64 = 700;
-const LEITURAS_MONITOR: u32 = 2;
-/// Interpretadores leem por comando, então estar em foco não basta: precisam de gesto ou permissão.
-const SHELLS: [&str; 9] =
-    ["powershell.exe", "pwsh.exe", "cmd.exe", "bash.exe", "sh.exe", "cat.exe", "wsl.exe", "cscript.exe", "wscript.exe"];
-/// Terminais já colam só texto com Ctrl+Shift+V, e Ctrl+V neles é outra coisa.
-const TERMINAIS: [&str; 12] = [
+static GESTO: AtomicU64 = AtomicU64::new(0);
+/// Você colou (Ctrl+V, Shift+Insert) ou clicou.
+pub fn gesto() {
+    GESTO.store(unsafe { GetTickCount64() }, Relaxed);
+}
+
+// Teclado -------------------------------------------------------------------------------------------------------------------
+/// Terminais que já colam só texto com Ctrl+Shift+V. Os que não colam com ela recebem as teclas deles, como qualquer programa.
+const TERMINAIS: [&str; 10] = [
     "accela.exe",
     "windowsterminal.exe",
     "conhost.exe",
@@ -82,105 +64,130 @@ const TERMINAIS: [&str; 12] = [
     "cmd.exe",
     "powershell.exe",
     "pwsh.exe",
-    "mintty.exe",
     "alacritty.exe",
     "wezterm-gui.exe",
-    "kitty.exe",
     "wsl.exe",
 ];
-/// Conteúdo do Office que só cola direito com o programa de origem no comando.
-const OFFICE: [&str; 4] = ["Embed Source", "Embedded Object", "Link Source", "Biff12"];
-/// Formatos OLE só funcionam enquanto o programa de origem é o dono.
-const OLE: [&str; 11] = [
-    "DataObject",
-    "Ole Private Data",
-    "Embed Source",
-    "Embedded Object",
-    "Link Source",
-    "Object Descriptor",
-    "Link Source Descriptor",
-    "ObjectLink",
-    "OwnerLink",
-    "Native",
-    "FileContents",
-];
-const ARQUIVOS: [&str; 4] = ["#15", "FileGroupDescriptorW", "FileGroupDescriptor", "Shell IDList Array"];
-
-static GESTO: AtomicU64 = AtomicU64::new(0);
-/// Você colou (Ctrl+V, Shift+Insert) ou clicou.
-pub fn gesto() {
-    GESTO.store(unsafe { GetTickCount64() }, Relaxed);
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Atalho {
+    CtrlV,
+    CtrlShiftV,
+    ShiftInsert,
 }
-fn desde_gesto() -> u64 {
-    unsafe { GetTickCount64() }.saturating_sub(GESTO.load(Relaxed))
+/// Com que teclas um programa cola. Em alguns terminais Ctrl+V é outra coisa: vai para o programa que roda dentro deles.
+fn atalho_de_colar(exe: &str) -> Atalho {
+    match nome(exe).to_lowercase().as_str() {
+        "alacritty.exe" | "wezterm-gui.exe" => Atalho::CtrlShiftV,
+        // O Git Bash, o PuTTY e o KiTTY.
+        "mintty.exe" | "putty.exe" | "kitty.exe" => Atalho::ShiftInsert,
+        _ => Atalho::CtrlV,
+    }
 }
-
-// Teclado -------------------------------------------------------------------------------------------------------------------
 fn apertada(v: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(v.0 as i32) < 0 }
 }
 /// Código sem função: evita que Ctrl+Shift sozinho troque o idioma do teclado.
 const NADA: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
-/// Ctrl+V. Com `sem_shift`, solta o Shift que você ainda segura e o aperta de novo no fim.
-pub fn enviar_colar(sem_shift: bool) {
-    let shifts: Vec<VIRTUAL_KEY> = [VK_LSHIFT, VK_RSHIFT].into_iter().filter(|s| sem_shift && apertada(*s)).collect();
-    let ctrl = apertada(VK_CONTROL);
-    // (tecla, soltar?)
-    let mut t = vec![];
-    let toque = |t: &mut Vec<_>| t.extend([(NADA, false), (NADA, true)]);
-    if !shifts.is_empty() {
-        toque(&mut t);
-        t.extend(shifts.iter().map(|s| (*s, true)));
-    }
-    if !ctrl {
-        t.push((VK_CONTROL, false));
-    }
-    t.extend([(VK_V, false), (VK_V, true)]);
-    if !ctrl {
-        t.push((VK_CONTROL, true));
-    }
-    if !shifts.is_empty() {
-        t.extend(shifts.iter().map(|s| (*s, false)));
-        toque(&mut t);
-    }
-    let v: Vec<INPUT> = t
-        .into_iter()
-        .map(|(vk, solta)| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT { wVk: vk, dwFlags: if solta { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: MARCA, ..Default::default() },
-            },
-        })
-        .collect();
-    // De uma vez, sem que outra entrada se misture.
-    gesto();
-    unsafe {
-        SendInput(&v, size_of::<INPUT>() as i32);
+/// As teclas que acompanham as outras e em que se mexe para colar.
+const MEXIDAS: [VIRTUAL_KEY; 4] = [VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL];
+/// Quais das `MEXIDAS` você soltou, um bit para cada.
+static SOLTAS: AtomicU8 = AtomicU8::new(0);
+/// O gancho do teclado conta aqui cada tecla que você mesmo aperta ou solta.
+pub fn mexeu(vk: u16, desce: bool) {
+    if let Some(i) = MEXIDAS.iter().position(|m| m.0 == vk) {
+        if desce {
+            SOLTAS.fetch_and(!(1 << i), Relaxed);
+        } else {
+            SOLTAS.fetch_or(1 << i, Relaxed);
+        }
     }
 }
-/// O gancho do teclado da barra pergunta aqui a cada V ou Insert que desce. `true`: a tecla é nossa e não deve chegar ao programa.
+/// As teclas que colam, com `true` nas que sobem. O que você ainda segura (`presas`) sobe se atrapalhar, e desce de novo no fim. Sem `atalho`, é
+/// um Ctrl+V com o Shift do jeito que estiver.
+fn passos(atalho: Option<Atalho>, presas: [bool; 4]) -> Vec<(VIRTUAL_KEY, bool)> {
+    let (shift, ctrl, tecla) = match atalho {
+        None => (presas[0] || presas[1], true, VK_V),
+        Some(Atalho::CtrlV) => (false, true, VK_V),
+        Some(Atalho::CtrlShiftV) => (true, true, VK_V),
+        Some(Atalho::ShiftInsert) => (true, false, VK_INSERT),
+    };
+    let (mut antes, mut depois, mut solta) = (vec![], vec![], false);
+    for (par, quer, tecla) in [([0, 1], shift, VK_SHIFT), ([2, 3], ctrl, VK_CONTROL)] {
+        let suas = par.into_iter().filter(|i| presas[*i]).map(|i| MEXIDAS[i]);
+        if quer && suas.clone().next().is_none() {
+            antes.push((tecla, false));
+            depois.push((tecla, true));
+        } else if !quer {
+            solta |= suas.clone().next().is_some();
+            antes.extend(suas.clone().map(|k| (k, true)));
+            depois.extend(suas.map(|k| (k, false)));
+        }
+    }
+    let toque = if solta { vec![(NADA, false), (NADA, true)] } else { vec![] };
+    [toque.clone(), antes, vec![(tecla, false), (tecla, true)], depois, toque].concat()
+}
+/// Quem solta uma tecla bem no meio de `passos` ficaria com ela presa: o que se apertou de novo sobe, se você já a soltou.
+fn sobras(p: &[(VIRTUAL_KEY, bool)], soltas: u8) -> Vec<(VIRTUAL_KEY, bool)> {
+    let presa = |k: VIRTUAL_KEY| p.iter().rfind(|x| x.0 == k).is_some_and(|x| !x.1);
+    MEXIDAS.into_iter().enumerate().filter(|(i, k)| soltas >> i & 1 == 1 && presa(*k)).map(|(_, k)| (k, true)).collect()
+}
+fn mandar(t: &[(VIRTUAL_KEY, bool)]) {
+    let v: Vec<INPUT> = t
+        .iter()
+        .map(|(vk, solta)| {
+            let sobe = if *solta { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) };
+            // Sem isto o Insert seria o do teclado numérico, e o Ctrl da direita, o da esquerda.
+            let lado = if [VK_INSERT, VK_RCONTROL].contains(vk) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+            INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: *vk, dwFlags: sobe | lado, dwExtraInfo: MARCA, ..Default::default() } } }
+        })
+        .collect();
+    if !v.is_empty() {
+        unsafe {
+            SendInput(&v, size_of::<INPUT>() as i32);
+        }
+    }
+}
+fn enviar(atalho: Option<Atalho>) {
+    let p = passos(atalho, MEXIDAS.map(apertada));
+    gesto();
+    // De uma vez, sem que outra entrada se misture.
+    mandar(&p);
+    mandar(&sobras(&p, SOLTAS.load(Relaxed)));
+}
+/// Cola na janela da frente, com as teclas do programa dela.
+pub fn colar_na_frente() {
+    enviar(Some(atalho_de_colar(&programa_da_frente())));
+}
+fn programa_da_frente() -> String {
+    unsafe { exe_da_janela(GetForegroundWindow()) }.map_or(String::new(), |x| x.1)
+}
+
+/// O que fazer com uma tecla que desceu: se conta como você colando, e se é nossa, com (`false`) ou sem (`true`) a formatação.
+fn de_quem_e(vk: u16, [ctrl, alt, shift, win]: [bool; 4], so_texto: bool, terminal: impl Fn() -> bool) -> (bool, Option<bool>) {
+    let (v, insert) = (vk == VK_V.0 && ctrl, vk == VK_INSERT.0 && shift);
+    if win {
+        return (false, None);
+    }
+    // Ctrl+V logo depois de Ctrl+Shift+V: a formatação precisa voltar antes.
+    let nossa = v && !alt && if shift { !terminal() } else { so_texto };
+    (v || insert, nossa.then_some(shift))
+}
+/// O gancho do teclado pergunta aqui a cada V ou Insert que desce. `true`: a tecla é nossa e não deve chegar ao programa.
 /// Nada do que é digitado é guardado.
 pub fn tecla(vk: u16, ctrl: bool, alt: bool, shift: bool, win: bool) -> bool {
     let h = JANELA.load(Relaxed);
-    if h == 0 || win {
+    if h == 0 {
         return false;
     }
-    let (v, insert) = (vk == VK_V.0, vk == VK_INSERT.0);
-    if (v && ctrl) || (insert && shift) {
+    let terminal = || TERMINAIS.contains(&nome(&programa_da_frente()).to_lowercase().as_str());
+    let (colou, nossa) = de_quem_e(vk, [ctrl, alt, shift, win], SO_TEXTO.load(Relaxed), terminal);
+    if colou {
         gesto();
     }
-    if !v || !ctrl || alt {
-        return false;
-    }
-    let sem_formato = shift;
-    // Ctrl+V logo depois de Ctrl+Shift+V: a formatação precisa voltar antes.
-    if (sem_formato && terminal_em_foco()) || (!sem_formato && !SO_TEXTO.load(Relaxed)) {
-        return false;
-    }
-    unsafe { PostMessageW(Some(HWND(h as _)), COLAR, WPARAM(sem_formato as usize), LPARAM(0)) }.is_ok()
-}
-fn terminal_em_foco() -> bool {
-    unsafe { exe_da_janela(GetForegroundWindow()) }.is_some_and(|(_, e)| TERMINAIS.contains(&nome(&e).to_lowercase().as_str()))
+    nossa.is_some_and(|sem_formato| unsafe {
+        let pedido = WPARAM(sem_formato as usize | (GetTickCount64() as usize) << 1);
+        PostMessageW(Some(HWND(h as _)), COLAR, pedido, LPARAM(GetForegroundWindow().0 as isize)).is_ok()
+    })
 }
 /// Marca cada clique. Usa entrada bruta, que não atrasa o mouse como um gancho atrasaria.
 unsafe extern "system" fn cliques(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -217,31 +224,18 @@ fn ouvir_cliques() {
 }
 
 // Porteiro ------------------------------------------------------------------------------------------------------------------
-struct Atual {
-    formatos: Vec<(u32, Vec<u8>)>,
-    origem: String,
-    lidos: HashMap<(String, u32), u32>,
-}
-struct Porteiro {
-    h: HWND,
-    atual: Option<Atual>,
-    permissoes: Arc<Mutex<Permissoes>>,
-    avisar: Box<dyn Fn(Evento)>,
+struct Posto {
+    p: Porteiro<Windows>,
     ordens: Receiver<Copia>,
-    tentativas: u32,
-    /// Quando os dados foram prometidos pela última vez.
-    prometido: Cell<u64>,
-    /// Entregas seguidas sem nenhum gesto seu.
-    sozinhas: u32,
 }
-thread_local!(static P: RefCell<Option<Porteiro>> = const { RefCell::new(None) });
+thread_local!(static POSTO: RefCell<Option<Posto>> = const { RefCell::new(None) });
 
 pub struct Controle {
     h: isize,
     tx: Sender<Copia>,
 }
 impl Controle {
-    /// Põe um item do histórico na área de transferência. Um `Evento::Pronto` confirma.
+    /// Põe um item do histórico na área de transferência. Um `Evento::Pronto` confirma, ou um `Evento::NaoEntrou` diz que não deu.
     pub fn por(&self, c: Copia) {
         let _ = self.tx.send(c);
         unsafe {
@@ -257,16 +251,7 @@ pub fn iniciar(permissoes: Arc<Mutex<Permissoes>>, avisar: impl Fn(Evento) + Sen
         .name("porteiro".into())
         .spawn(move || unsafe {
             let Ok(h) = janela_muda(w!("WinshellPorteiro"), Some(ouvir)) else { return };
-            P.set(Some(Porteiro {
-                h,
-                atual: None,
-                permissoes,
-                avisar: Box::new(avisar),
-                ordens,
-                tentativas: 0,
-                prometido: Cell::new(0),
-                sozinhas: 0,
-            }));
+            POSTO.set(Some(Posto { p: Porteiro::novo(Windows(h), permissoes, Box::new(avisar)), ordens }));
             let _ = AddClipboardFormatListener(h);
             // O que já estava copiado antes de abrir.
             SetTimer(Some(h), CAPTURAR, 1, None);
@@ -281,8 +266,8 @@ pub fn iniciar(permissoes: Arc<Mutex<Permissoes>>, avisar: impl Fn(Evento) + Sen
 }
 unsafe extern "system" fn ouvir(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // Esvaziar a área de transferência nos devolve uma mensagem no meio do trabalho: aí não há nada a fazer.
-    let com = |f: &mut dyn FnMut(&mut Porteiro)| {
-        P.with(|p| {
+    let com = |f: &mut dyn FnMut(&mut Posto)| {
+        POSTO.with(|p| {
             if let Ok(mut p) = p.try_borrow_mut() {
                 if let Some(p) = p.as_mut() {
                     f(p);
@@ -291,21 +276,13 @@ unsafe extern "system" fn ouvir(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
         })
     };
     match m {
-        WM_CLIPBOARDUPDATE => com(&mut |p| p.mudou()),
-        WM_RENDERFORMAT => com(&mut |p| p.pedido(w.0 as u32)),
-        WM_TIMER => com(&mut |p| match w.0 {
-            CAPTURAR => p.capturar(),
-            REARMAR => p.rearmar(),
-            EXPIRAR => p.expirar(),
-            FORMATAR => {
-                p.formatar();
-            }
-            _ => {}
-        }),
-        COLAR => com(&mut |p| p.colar(w.0 == 1)),
-        ORDEM => com(&mut |p| {
-            while let Ok(c) = p.ordens.try_recv() {
-                p.por(c);
+        WM_CLIPBOARDUPDATE => com(&mut |x| x.p.mudou()),
+        WM_RENDERFORMAT => com(&mut |x| x.p.pedido(w.0 as u32)),
+        WM_TIMER => com(&mut |x| x.p.tocou(w.0)),
+        COLAR => com(&mut |x| x.p.colar(w.0 & 1 == 1, (w.0 >> 1) as u64, l.0)),
+        ORDEM => com(&mut |x| {
+            while let Ok(c) = x.ordens.try_recv() {
+                x.p.por(c);
             }
         }),
         // Fechar não despeja o conteúdo na área de transferência, nem se outro programa mandar fechar.
@@ -350,19 +327,25 @@ unsafe fn em_uso(pid: u32, exe: &str) -> bool {
     }
     a.1 || exe_da_janela(f).is_some_and(|x| x.1.eq_ignore_ascii_case(exe))
 }
-unsafe fn copiar_global(h: HANDLE) -> Option<Vec<u8>> {
+/// Um console clássico, e você está nele. As janelas de console dizem ser do comando que roda dentro delas.
+unsafe fn console_da_frente(j: HWND) -> bool {
+    let mut b = [0u16; 32];
+    let n = if j.is_invalid() || j != GetForegroundWindow() { 0 } else { GetClassNameW(j, &mut b) };
+    String::from_utf16_lossy(&b[..n.max(0) as usize]) == "ConsoleWindowClass"
+}
+unsafe fn copiar_global(h: HANDLE, teto: usize) -> Lido {
     let h = HGLOBAL(h.0);
     let n = GlobalSize(h);
-    if n == 0 {
-        return None;
+    if n > teto {
+        return Lido::Grande;
     }
-    let p = GlobalLock(h) as *const u8;
+    let p = if n == 0 { std::ptr::null() } else { GlobalLock(h) as *const u8 };
     if p.is_null() {
-        return None;
+        return Lido::Nada;
     }
     let v = std::slice::from_raw_parts(p, n).to_vec();
     let _ = GlobalUnlock(h);
-    Some(v)
+    Lido::Tudo(v)
 }
 unsafe fn novo_global(d: &[u8]) -> Option<HANDLE> {
     let h = GlobalAlloc(GMEM_MOVEABLE, d.len()).ok()?;
@@ -383,251 +366,119 @@ unsafe fn nome_formato(f: u32) -> String {
     let n = GetClipboardFormatNameW(f, &mut b);
     String::from_utf16_lossy(&b[..n.max(0) as usize])
 }
-unsafe fn id_formato(n: &str) -> u32 {
-    match n.strip_prefix('#') {
-        Some(x) => x.parse().unwrap_or(0),
-        None => RegisterClipboardFormatW(&HSTRING::from(n)),
-    }
-}
-const TEXTO: u32 = 13;
-const DIB: u32 = 8;
 
-impl Porteiro {
-    unsafe fn em(&self, relogio: usize, ms: u32) {
-        SetTimer(Some(self.h), relogio, ms, None);
+/// A área de transferência de verdade, pela janela do porteiro.
+struct Windows(HWND);
+impl Area for Windows {
+    fn agora(&self) -> u64 {
+        unsafe { GetTickCount64() }
     }
-    unsafe fn parar(&self, relogios: &[usize]) {
-        for r in relogios {
-            let _ = KillTimer(Some(self.h), *r);
-        }
+    fn gesto(&self) -> u64 {
+        GESTO.load(Relaxed)
     }
-    unsafe fn e_minha(&self) -> bool {
-        GetClipboardOwner().is_ok_and(|d| d == self.h)
+    fn frente(&self) -> isize {
+        unsafe { GetForegroundWindow() }.0 as isize
     }
-    unsafe fn mudou(&mut self) {
-        if self.e_minha() {
-            return;
-        }
-        self.tentativas = 0;
-        // Cada novo aviso recomeça a espera.
-        self.em(CAPTURAR, ESPERA_COPIA_MS);
-    }
-    /// Toma a cópia que outro programa acabou de fazer.
-    unsafe fn capturar(&mut self) {
-        let dono = GetClipboardOwner().unwrap_or_default();
-        if dono == self.h {
-            return self.parar(&[CAPTURAR]);
-        }
-        if desde_gesto() < COLANDO_MS && self.tentativas < 20 {
-            self.tentativas += 1;
-            return self.em(CAPTURAR, ESPERA_COPIA_MS);
-        }
-        // Ler e esvaziar esperam pela origem. Se ela está ocupada, espera sem segurar a área de transferência.
-        if !dono.is_invalid() && self.tentativas < 20 && SendMessageTimeoutW(dono, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 100, None).0 == 0 {
-            self.tentativas += 1;
-            return self.em(CAPTURAR, 500);
-        }
-        if OpenClipboard(Some(self.h)).is_err() {
-            self.tentativas += 1;
-            if self.tentativas < 200 {
-                self.em(CAPTURAR, 10);
-            } else {
-                self.parar(&[CAPTURAR]);
-            }
-            return;
-        }
-        self.parar(&[CAPTURAR, EXPIRAR, REARMAR, FORMATAR]);
-        SO_TEXTO.store(false, Relaxed);
-        self.atual = None;
-        self.tomar(dono);
-        let _ = CloseClipboard();
-    }
-    /// Com a área de transferência aberta.
-    unsafe fn tomar(&mut self, dono: HWND) {
-        let mut fmts = vec![];
-        let mut f = 0;
-        loop {
-            f = EnumClipboardFormats(f);
-            if f == 0 {
-                break;
-            }
-            fmts.push((f, nome_formato(f)));
-        }
-        let tem = |n: &str| fmts.iter().any(|x| x.1 == n);
-        // Arquivos do Explorer e afins seguem como antes.
-        if !(tem("#13") || tem("#8")) || ARQUIVOS.iter().any(|a| tem(a)) {
-            return;
-        }
-        let origem = exe_da_janela(dono).map(|x| x.1).unwrap_or_default();
-        // Dos formatos de imagem equivalentes, o Windows lista primeiro os originais.
-        let onde = |n: &str| fmts.iter().position(|x| x.1 == n);
-        let v5 = onde("#17").is_some_and(|a| onde("#8").is_none_or(|b| a < b));
-        let mut copia = vec![];
-        for (f, n) in &fmts {
-            let fora = match *f {
-                1 | 7 | 16 => tem("#13"),
-                2 | 3 | 9 | 14 => true,
-                17 => !v5,
-                0x80..=0x8E | 0x200..=0x3FF => true,
-                _ => OLE.contains(&n.as_str()),
-            };
-            if fora {
-                continue;
-            }
-            if let Some(d) = GetClipboardData(*f).ok().and_then(|h| copiar_global(h)) {
-                copia.push((*f, n.clone(), d));
-            }
-        }
-        if !copia.iter().any(|c| c.0 == TEXTO || c.0 == DIB) {
-            return;
-        }
-        let zero = |n: &str| copia.iter().any(|c| c.1 == n && c.2.starts_with(&[0; 4]));
-        let privado = tem("ExcludeClipboardContentFromMonitorProcessing") || tem("Clipboard Viewer Ignore") || zero("CanIncludeInClipboardHistory");
-        if !privado {
-            let copia = Copia(copia.iter().map(|c| (c.1.clone(), c.2.clone())).collect());
-            (self.avisar)(Evento::Copiado { copia, origem: origem.clone() });
-        }
-        // Origem travada ou conteúdo do Office: fica no histórico, e a área de transferência segue como estava.
-        if (!dono.is_invalid() && IsHungAppWindow(dono).as_bool()) || OFFICE.iter().any(|f| tem(f)) {
-            return;
-        }
-        self.sozinhas = 0;
-        self.atual = Some(Atual { formatos: copia.into_iter().map(|c| (c.0, c.2)).collect(), origem, lidos: HashMap::new() });
-        self.prometer();
-        if privado {
-            self.em(EXPIRAR, EXPIRA_MS);
+    fn relogio(&self, qual: usize, ms: u32) {
+        unsafe {
+            SetTimer(Some(self.0), qual, ms, None);
         }
     }
-    /// Com a área de transferência aberta: esvazia e anuncia os formatos sem entregar os dados.
-    unsafe fn prometer(&self) {
-        self.prometido.set(GetTickCount64());
-        let _ = EmptyClipboard();
-        let so_texto = SO_TEXTO.load(Relaxed);
-        for (f, _) in self.atual.iter().flat_map(|a| &a.formatos).filter(|f| !so_texto || f.0 == TEXTO) {
-            // Prometer sem dados devolve sempre um endereço nulo, que o Rust lê como erro.
-            let _ = SetClipboardData(*f, None);
+    fn parar(&self, qual: usize) {
+        unsafe {
+            let _ = KillTimer(Some(self.0), qual);
         }
     }
-    unsafe fn abrir(&self, vezes: u32) -> bool {
-        (0..vezes).any(|i| {
-            if i > 0 {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            OpenClipboard(Some(self.h)).is_ok()
-        })
+    fn esperar(&self) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    /// Ctrl+Shift+V (`sem_formato`), ou Ctrl+V logo depois dele: ajusta a oferta e então cola.
-    unsafe fn colar(&mut self, sem_formato: bool) {
-        let tem_texto = self.e_minha() && self.atual.as_ref().is_some_and(|a| a.formatos.iter().any(|f| f.0 == TEXTO));
-        if sem_formato {
-            // Imagem ou arquivos: não há formatação a tirar; o programa recebe o atalho original.
-            if !tem_texto {
-                return enviar_colar(false);
-            }
-            // Ocupada: melhor colar com formatação do que não colar.
-            if self.abrir(40) {
-                SO_TEXTO.store(true, Relaxed);
-                self.prometer();
-                let _ = CloseClipboard();
-                self.em(FORMATAR, 1500);
-            }
-        } else {
-            self.formatar();
-        }
-        enviar_colar(true);
+    fn abrir(&self) -> bool {
+        unsafe { OpenClipboard(Some(self.0)) }.is_ok()
     }
-    /// Volta a oferecer todos os formatos.
-    unsafe fn formatar(&mut self) {
-        if self.e_minha() {
-            if !self.abrir(40) {
-                return self.em(FORMATAR, 200);
-            }
-            SO_TEXTO.store(false, Relaxed);
-            self.prometer();
+    fn fechar(&self) {
+        unsafe {
             let _ = CloseClipboard();
         }
-        SO_TEXTO.store(false, Relaxed);
-        self.parar(&[FORMATAR]);
     }
-    unsafe fn pedido(&mut self, fmt: u32) {
-        let quem = exe_da_janela(GetOpenClipboardWindow().unwrap_or_default());
-        let Some(a) = &mut self.atual else { return };
-        let Some((_, dados)) = a.formatos.iter().find(|f| f.0 == fmt) else { return };
-        // O gesto só vale se veio depois da última promessa: assim, quem lê a cada aviso de mudança não aproveita o Ctrl+C ou o clique
-        // que provocou a cópia.
-        let com_gesto = desde_gesto() < GESTO_MS && GESTO.load(Relaxed) >= self.prometido.get();
-        let mut monitor = false;
-        let ok = match &quem {
-            None => com_gesto,
-            Some((pid, _)) if *pid == GetCurrentProcessId() => true,
-            Some((pid, exe)) => match self.permissoes.lock().ok().and_then(|p| p.regra(exe)) {
-                Some(Regra::Permitido) => true,
-                Some(Regra::Monitor) => {
-                    monitor = true;
-                    let n = a.lidos.entry((exe.to_lowercase(), fmt)).or_insert(0);
-                    *n += 1;
-                    *n <= LEITURAS_MONITOR && !exe.eq_ignore_ascii_case(&a.origem)
+    fn minha(&self) -> bool {
+        unsafe { GetClipboardOwner() }.is_ok_and(|d| d == self.0)
+    }
+    fn dono(&self) -> isize {
+        unsafe { GetClipboardOwner() }.unwrap_or_default().0 as isize
+    }
+    fn numero(&self) -> u32 {
+        unsafe { GetClipboardSequenceNumber() }
+    }
+    fn programa(&self, janela: isize) -> Option<String> {
+        unsafe { exe_da_janela(HWND(janela as _)) }.map(|x| x.1)
+    }
+    fn responde(&self, janela: isize) -> bool {
+        unsafe { SendMessageTimeoutW(HWND(janela as _), WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 100, None) }.0 != 0
+    }
+    fn travado(&self, janela: isize) -> bool {
+        unsafe { IsHungAppWindow(HWND(janela as _)) }.as_bool()
+    }
+    fn formatos(&self) -> Vec<Formato> {
+        let mut v = vec![];
+        let mut f = 0;
+        unsafe {
+            loop {
+                f = EnumClipboardFormats(f);
+                if f == 0 {
+                    return v;
                 }
-                Some(Regra::Barrado) => false,
-                None => com_gesto || (!SHELLS.contains(&nome(exe).to_lowercase().as_str()) && em_uso(*pid, exe)),
-            },
-        };
-        if !ok {
-            return (self.avisar)(Evento::Barrado(quem.map(|q| q.1)));
-        }
-        let Some(h) = novo_global(dados) else { return };
-        if SetClipboardData(fmt, Some(h)).is_err() {
-            let _ = GlobalFree(Some(HGLOBAL(h.0)));
-            return;
-        }
-        // Recolher gera um aviso de mudança. Um programa que lê a cada aviso faria isto girar para sempre; sem gesto seu, a espera
-        // dobra a cada volta.
-        if com_gesto {
-            self.sozinhas = 0;
-        }
-        self.em(REARMAR, if monitor { RECOLHER_MS } else { RECOLHER_MS << self.sozinhas.min(5) });
-        if !monitor && !com_gesto && self.prometido.get() != 0 {
-            self.sozinhas += 1;
-            self.prometido.set(0);
+                v.push((f, nome_formato(f)));
+            }
         }
     }
-    /// Depois de entregar, recolhe os dados e volta à promessa.
-    unsafe fn rearmar(&mut self) {
-        if !self.e_minha() {
-            return self.parar(&[REARMAR]);
-        }
-        // Você ainda está colando.
-        if desde_gesto() < COLANDO_MS || !self.abrir(1) {
-            return self.em(REARMAR, 200);
-        }
-        self.parar(&[REARMAR]);
-        self.prometer();
-        let _ = CloseClipboard();
+    fn ler(&self, formato: u32, teto: usize) -> Lido {
+        unsafe { GetClipboardData(formato).map_or(Lido::Nada, |h| copiar_global(h, teto)) }
     }
-    unsafe fn expirar(&mut self) {
-        if !self.e_minha() {
-            return self.parar(&[EXPIRAR]);
+    fn esvaziar(&self) {
+        unsafe {
+            let _ = EmptyClipboard();
         }
-        if !self.abrir(1) {
-            return self.em(EXPIRAR, 20);
-        }
-        self.parar(&[EXPIRAR]);
-        self.atual = None;
-        let _ = EmptyClipboard();
-        let _ = CloseClipboard();
     }
-    unsafe fn por(&mut self, c: Copia) {
-        if !self.abrir(100) {
-            return;
+    fn prometer(&self, formato: u32) {
+        // Prometer sem dados devolve sempre um endereço nulo, que o Rust lê como erro.
+        unsafe {
+            let _ = SetClipboardData(formato, None);
         }
-        self.parar(&[EXPIRAR, REARMAR, CAPTURAR, FORMATAR]);
-        SO_TEXTO.store(false, Relaxed);
-        let formatos = c.0.into_iter().map(|(n, d)| (id_formato(&n), d)).filter(|f| f.0 != 0).collect();
-        self.atual = Some(Atual { formatos, origem: String::new(), lidos: HashMap::new() });
-        self.sozinhas = 0;
-        self.prometer();
-        let _ = CloseClipboard();
-        (self.avisar)(Evento::Pronto);
+    }
+    fn entregar(&self, formato: u32, d: &[u8]) -> bool {
+        unsafe {
+            let Some(h) = novo_global(d) else { return false };
+            let foi = SetClipboardData(formato, Some(h)).is_ok();
+            if !foi {
+                let _ = GlobalFree(Some(HGLOBAL(h.0)));
+            }
+            foi
+        }
+    }
+    fn leitor(&self) -> Leitor {
+        unsafe {
+            let j = GetOpenClipboardWindow().unwrap_or_default();
+            let (pid, exe) = exe_da_janela(j).map_or((0, None), |x| (x.0, Some(x.1)));
+            Leitor { pid, exe, eu: pid == GetCurrentProcessId(), console: console_da_frente(j) }
+        }
+    }
+    fn em_uso(&self, l: &Leitor) -> bool {
+        unsafe { em_uso(l.pid, l.exe.as_deref().unwrap_or("")) }
+    }
+    fn formato(&self, nome: &str) -> u32 {
+        match nome.strip_prefix('#') {
+            Some(x) => x.parse().unwrap_or(0),
+            None => unsafe { RegisterClipboardFormatW(&HSTRING::from(nome)) },
+        }
+    }
+    fn so_texto(&self, sim: bool) {
+        SO_TEXTO.store(sim, Relaxed);
+    }
+    fn repetir(&self) {
+        enviar(None);
+    }
+    fn colar(&self) {
+        colar_na_frente();
     }
 }
 
@@ -642,6 +493,124 @@ pub fn proteger_processo() {
         if ConvertStringSecurityDescriptorToSecurityDescriptorW(regra, SDDL_REVISION_1, &mut sd, None).is_ok() {
             let _ = SetKernelObjectSecurity(GetCurrentProcess(), DACL_SECURITY_INFORMATION, sd);
             let _ = LocalFree(Some(HLOCAL(sd.0)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use std::collections::BTreeSet;
+    /// Um teclado: as genéricas contam como as da esquerda.
+    fn aplicar(presas: &mut BTreeSet<u16>, (k, sobe): (VIRTUAL_KEY, bool)) {
+        let k = match k {
+            VK_SHIFT => VK_LSHIFT.0,
+            VK_CONTROL => VK_LCONTROL.0,
+            k => k.0,
+        };
+        if sobe {
+            presas.remove(&k);
+        } else {
+            presas.insert(k);
+        }
+    }
+    const TODOS: [Option<Atalho>; 4] = [None, Some(Atalho::CtrlV), Some(Atalho::CtrlShiftV), Some(Atalho::ShiftInsert)];
+    /// Com qualquer mistura de Ctrl e Shift no dedo, o programa vê o atalho certo uma vez, e no fim tudo está como você deixou.
+    #[test]
+    fn cola_com_o_que_estiver_no_dedo() {
+        for mistura in 0..16u16 {
+            let presas: [bool; 4] = std::array::from_fn(|i| mistura >> i & 1 == 1);
+            for a in TODOS {
+                let nome = format!("{a:?} com {presas:?}");
+                let suas: BTreeSet<u16> = MEXIDAS.iter().zip(presas).filter(|x| x.1).map(|x| x.0 .0).collect();
+                let (mut agora, mut vistos) = (suas.clone(), vec![]);
+                for p in passos(a, presas) {
+                    aplicar(&mut agora, p);
+                    if !p.1 && [VK_V, VK_INSERT].contains(&p.0) {
+                        let tem = |l: [VIRTUAL_KEY; 2]| l.iter().any(|k| agora.contains(&k.0));
+                        vistos.push((p.0, tem([VK_LCONTROL, VK_RCONTROL]), tem([VK_LSHIFT, VK_RSHIFT])));
+                    }
+                }
+                let certo = match a {
+                    None => (VK_V, true, presas[0] || presas[1]),
+                    Some(Atalho::CtrlV) => (VK_V, true, false),
+                    Some(Atalho::CtrlShiftV) => (VK_V, true, true),
+                    Some(Atalho::ShiftInsert) => (VK_INSERT, false, true),
+                };
+                assert_eq!((vistos, agora), (vec![certo], suas), "{nome}");
+            }
+        }
+    }
+    /// Você solta uma tecla entre a leitura do teclado e o envio. Sem o acerto do fim, ela ficaria presa até ser apertada de novo.
+    #[test]
+    fn soltar_no_meio_nao_prende() {
+        for mistura in 0..16u16 {
+            let presas: [bool; 4] = std::array::from_fn(|i| mistura >> i & 1 == 1);
+            for (a, soltou) in TODOS.into_iter().flat_map(|a| (0..4).map(move |i| (a, i))).filter(|x| presas[x.1]) {
+                let p = passos(a, presas);
+                let mut agora: BTreeSet<u16> = MEXIDAS.iter().zip(presas).filter(|x| x.1).map(|x| x.0 .0).collect();
+                // Sobe antes do que se envia, e o gancho viu.
+                agora.remove(&MEXIDAS[soltou].0);
+                let s = sobras(&p, 1 << soltou);
+                p.iter().chain(&s).for_each(|x| aplicar(&mut agora, *x));
+                assert!(!agora.contains(&MEXIDAS[soltou].0), "{a:?} com {presas:?}, soltou {soltou}");
+                assert_eq!(agora.len() + 1, presas.iter().filter(|x| **x).count(), "as outras continuam no dedo");
+            }
+            // Sem notícia de que alguma subiu, não se solta nada.
+            assert!(TODOS.iter().all(|a| sobras(&passos(*a, presas), 0).is_empty()));
+        }
+    }
+    #[test]
+    fn o_gancho_conta_o_que_voce_solta() {
+        let d = VK_RSHIFT.0;
+        mexeu(d, false);
+        assert_eq!(SOLTAS.load(Relaxed), 0b10);
+        mexeu(VK_V.0, false);
+        mexeu(VK_LCONTROL.0, false);
+        assert_eq!(SOLTAS.load(Relaxed), 0b110);
+        mexeu(d, true);
+        mexeu(VK_LCONTROL.0, true);
+        assert_eq!(SOLTAS.load(Relaxed), 0);
+    }
+    #[test]
+    fn cada_programa_com_as_suas_teclas() {
+        for (exe, a) in [
+            (r"C:\Windows\notepad.exe", Atalho::CtrlV),
+            (r"C:\Program Files\WindowsApps\x\WindowsTerminal.exe", Atalho::CtrlV),
+            (r"C:\Program Files\Alacritty\Alacritty.exe", Atalho::CtrlShiftV),
+            (r"C:\Program Files\WezTerm\wezterm-gui.exe", Atalho::CtrlShiftV),
+            (r"C:\Program Files\Git\usr\bin\mintty.exe", Atalho::ShiftInsert),
+            (r"C:\x\PUTTY.EXE", Atalho::ShiftInsert),
+            ("", Atalho::CtrlV),
+        ] {
+            assert_eq!(atalho_de_colar(exe), a, "{exe}");
+        }
+        // Passar Ctrl+Shift+V adiante só serve a quem cola com ele.
+        assert!(TERMINAIS.iter().all(|t| atalho_de_colar(t) != Atalho::ShiftInsert));
+    }
+    #[test]
+    fn que_teclas_sao_nossas() {
+        let (v, ins) = (VK_V.0, VK_INSERT.0);
+        let [ctrl, ctrl_shift, shift, nada] = [[true, false, false, false], [true, false, true, false], [false, false, true, false], [false; 4]];
+        // Tecla, o que a acompanha, só texto na oferta, em um terminal: conta como colar? é nossa?
+        for (k, com, so_texto, terminal, certo) in [
+            (v, ctrl, false, false, (true, None)),
+            (v, ctrl, true, false, (true, Some(false))),
+            (v, ctrl, true, true, (true, Some(false))),
+            (v, ctrl_shift, false, false, (true, Some(true))),
+            (v, ctrl_shift, true, false, (true, Some(true))),
+            (v, ctrl_shift, false, true, (true, None)),
+            (ins, shift, false, false, (true, None)),
+            (ins, ctrl, false, false, (false, None)),
+            (v, nada, true, false, (false, None)),
+            (v, shift, true, false, (false, None)),
+            (VK_C.0, ctrl, true, false, (false, None)),
+            // Com o Win é da barra; AltGr é Ctrl com Alt, e escreve uma letra em alguns teclados.
+            (v, [true, false, false, true], true, false, (false, None)),
+            (v, [true, true, false, false], true, false, (true, None)),
+            (v, [true, true, true, false], true, false, (true, None)),
+        ] {
+            assert_eq!(de_quem_e(k, com, so_texto, || terminal), certo, "{k:#x} {com:?} {so_texto} {terminal}");
         }
     }
 }

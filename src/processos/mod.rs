@@ -8,7 +8,7 @@ mod leitura;
 pub mod servicos;
 pub use acoes::*;
 pub use detalhe::*;
-pub use leitura::{caminho, descricao, Medidor};
+pub use leitura::{caminho, descricao, texto_do_executavel, Medidor};
 use std::collections::HashMap;
 
 /// O número de um processo é reaproveitado; junto com a hora em que ele começou, é único.
@@ -168,6 +168,22 @@ pub fn arvore(l: &[Processo], raiz: Id) -> Vec<Id> {
     }
     v
 }
+/// Devolve a barra do Windows se a nossa acabar de qualquer jeito.
+const GUARDA: &str = "winshell-guarda.exe";
+/// Os processos a encerrar com uma linha da lista. Com `tudo`, também o que eles abriram, menos o guarda: sem ele, encerrar o winshell deixaria o PC sem
+/// barra nenhuma. Encerrar o próprio guarda é escolha sua. `eu` é quem encerra: só entra se foi ele o escolhido, e por último, ou ninguém acabaria o resto.
+pub fn a_encerrar(l: &[Processo], linha: &[Id], tudo: bool, eu: u32) -> Vec<Id> {
+    let mut v = linha.to_vec();
+    if tudo {
+        for i in linha.iter().flat_map(|i| arvore(l, *i)) {
+            if i.pid != eu && !v.contains(&i) && !l.iter().any(|p| p.id == i && p.nome.eq_ignore_ascii_case(GUARDA)) {
+                v.push(i);
+            }
+        }
+    }
+    v.sort_by_key(|i| i.pid == eu);
+    v
+}
 /// Quem abriu este processo, se ainda está aberto.
 pub fn pai<'a>(l: &'a [Processo], p: &Processo) -> Option<&'a Processo> {
     l.iter().find(|x| x.id.pid == p.pai && x.id != p.id && x.id.criacao <= p.id.criacao)
@@ -192,10 +208,12 @@ pub fn em_graus(g: f64) -> String {
     format!("{g:.0} °C")
 }
 pub fn tamanho(b: f64) -> String {
-    let (v, u) = match b {
-        b if b >= 1073741824.0 => (b / 1073741824.0, "GB"),
-        b if b >= 1048576.0 => (b / 1048576.0, "MB"),
-        b => (b / 1024.0, "KB"),
+    // Um pouco antes de 1024, que é onde o arredondamento já escreveria "1024,0 KB".
+    const PASSA: f64 = 1023.95;
+    let (v, u) = match b / 1024.0 {
+        k if k >= PASSA * 1024.0 => (k / 1048576.0, "GB"),
+        k if k >= PASSA => (k / 1024.0, "MB"),
+        k => (k, "KB"),
     };
     crate::idioma::decimal(format!("{v:.1} {u}"))
 }
@@ -227,6 +245,29 @@ mod testes {
         assert_eq!(arvore(&a, a[0].id).len(), 2);
     }
     #[test]
+    fn encerrar_o_winshell_deixa_o_guarda() {
+        let casa = |n: &str| format!(r"C:\Program Files\winshell\{n}");
+        let mut l = vec![p(1, 1, 0, &casa("winshell.exe")), p(2, 2, 1, &casa("winshell-guarda.exe")), p(3, 3, 1, r"C:\jogo.exe"), p(4, 4, 3, r"C:\filho.exe"), p(5, 5, 9, r"C:\outro.exe")];
+        l.iter_mut().for_each(|x| x.nome = x.caminho.rsplit('\\').next().unwrap().into());
+        let linha = |n: &str| agrupar(&l).into_iter().find(|g| g.caminho.ends_with(n)).unwrap().ids;
+        let ids = |n: &str, tudo| a_encerrar(&l, &linha(n), tudo, 0).iter().map(|i| i.pid).collect::<Vec<_>>();
+        assert_eq!((ids("winshell.exe", false), ids("winshell.exe", true)), (vec![1], vec![1, 3, 4]));
+        assert_eq!(ids("winshell-guarda.exe", true), [2]);
+        // Um guarda do tempo em que ele era outro `winshell.exe` sairia junto, na mesma linha.
+        l[1].caminho = l[0].caminho.clone();
+        assert_eq!(agrupar(&l).iter().find(|g| g.caminho.ends_with("winshell.exe")).unwrap().ids.len(), 2);
+    }
+    /// Encerrado no meio, o Tarefas deixaria o resto da lista por encerrar e não contaria nada a ninguém.
+    #[test]
+    fn quem_encerra_nao_se_encerra_no_meio() {
+        let l = [p(1, 1, 0, r"C:\explorer.exe"), p(2, 2, 1, r"C:\tarefas.exe"), p(3, 3, 1, r"C:\jogo.exe"), p(4, 4, 2, r"C:\aberto-daqui.exe"), p(5, 5, 1, r"C:\tarefas.exe")];
+        let ids = |linha: &[u32], tudo| a_encerrar(&l, &linha.iter().map(|n| l[*n as usize - 1].id).collect::<Vec<_>>(), tudo, 2).iter().map(|i| i.pid).collect::<Vec<_>>();
+        assert_eq!(ids(&[1], true), [1, 3, 5, 4]);
+        // Escolhido de propósito, é o último.
+        assert_eq!((ids(&[2, 5], false), ids(&[2, 5], true)), (vec![5, 2], vec![5, 4, 2]));
+        assert_eq!(ids(&[2], false), [2]);
+    }
+    #[test]
     fn um_grupo_so_esta_pausado_se_todos_estao() {
         let mut l = [p(1, 1, 0, r"C:\A.exe"), p(2, 2, 1, r"c:\a.exe")];
         l[0].pausado = true;
@@ -244,5 +285,13 @@ mod testes {
     #[test]
     fn tamanhos() {
         assert_eq!((tamanho(1536.0).as_str(), tamanho(1572864.0).as_str()), ("1,5 KB", "1,5 MB"));
+        let t = |b: f64| tamanho(b);
+        assert_eq!([t(0.0), t(1048524.0), t(1048575.0), t(1048576.0), t(1073741823.0), t(1073741824.0), t(5e12)], ["0,0 KB", "1023,9 KB", "1,0 MB", "1,0 MB", "1,0 GB", "1,0 GB", "4656,6 GB"]);
+        assert_eq!([0.0, 51.9, 52.0, 1024.0, 3.5 * 1048576.0].map(por_segundo), ["0 KB/s", "0 KB/s", "0,1 KB/s", "1,0 KB/s", "3,5 MB/s"]);
+    }
+    #[test]
+    fn duracoes() {
+        let d = [0, 59, 60, 3599, 3600, 86399, 86400, 10 * 86400 + 7200].map(duracao);
+        assert_eq!(d, ["0 s", "59 s", "1 min", "59 min", "1 h 0 min", "23 h 59 min", "1 d 0 h", "10 d 2 h"]);
     }
 }

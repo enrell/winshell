@@ -12,14 +12,14 @@ Like changing the shell on Linux while keeping the compositor: DWM and the kerne
 | Voice typing | `src/voz/`, `src/bin/voz/`, `terceiros/tinyasr/` | Choices, models and messages; the program that listens and types; the recognition engine. Numbers in [voice.md](voice.md) |
 | Installer | `src/bin/instalador/` | Installs, updates, changes choices and removes. `src/pacote.rs` is the archive at its end |
 
-The executables have Portuguese names, as does the code: `arquivos` files, `ajustes` settings, `imagens` images, `notas` notes, `tarefas` tasks, `inicio` startup, `captura` screen capture, `player` player, `copias` clipboard, `voz` voice typing, `janelas` window helper, `sensores` sensor helper.
+The executables have Portuguese names, as does the code: `arquivos` files, `ajustes` settings, `imagens` images, `notas` notes, `tarefas` tasks, `inicio` startup, `captura` screen capture, `player` player, `copias` clipboard, `voz` voice typing, `guarda` taskbar guard, `janelas` window helper, `sensores` sensor helper.
 
 `build.rs` puts the icon, name, version and manifest in each executable without extra tools. `cargo run --example icones` redraws the icons.
 
 ## Choices
 
 - **Explorer runs underneath, unseen.** It still handles the desktop, notifications and startup programs. Replacing that too (`Winlogon\Shell`) is a future step.
-- **The native bar always comes back.** A second process waits for winshell to end, even by a crash, and restores it, along with any window left off screen.
+- **The native bar always comes back.** A second program, `winshell-guarda`, waits for winshell to end, even by a crash, and restores it, along with any window left off screen. It has its own name and isn't a child of winshell, so ending winshell in a task manager doesn't end it too.
 - **The tray is relayed.** Our `Shell_TrayWnd` receives the icons and forwards everything to Explorer, so nothing is lost on exit.
 - **One keyboard hook.** There's no other documented way to replace the Windows key menu. It only reacts to that key, its combinations, the paste ones and, when voice typing is on, the keys you hold or tap to speak. It stores nothing and doesn't enter other programs.
 - **Voice typing is two processes of one program.** The one that waits holds no model: the bar tells it when the keys go down and up, and it opens the microphone, shows the strip and types. The other (`--motor`) loads the model and recognizes, talks only through the pipes of who opened it, and leaves after a while without use, which gives Windows all the memory back, video driver included. If it crashes or the driver hangs, the sound of that phrase goes to a new one that uses only the processor.
@@ -31,6 +31,7 @@ The executables have Portuguese names, as does the code: `arquivos` files, `ajus
 - **Windows draw on the GPU, the bar on the CPU.** The video driver costs 40 to 60 MB per process. That's fine for a window that opens and closes, not for a bar that stays all day. The card can be chosen in Settings and is saved by maker and model, because the number Windows gives it changes at every start. If it's gone, Windows chooses.
 - **The player decodes with Media Foundation.** It comes with Windows, uses the GPU and adds nothing to the download; a bundled mpv would make it many times bigger. The engine draws on its own GPU device and hands over a shared texture, so a slow video never holds up the controls. Subtitles are ours: Media Foundation doesn't read the ones inside `.mkv`.
 - **Screen capture freezes first, asks later.** It copies the screen with GDI, once, and everything after that happens on the copy. Nothing is kept on disk unless you save it.
+- **Recording is made to be shared.** Windows.Graphics.Capture reads the monitor, Media Foundation writes H.264 Main without B-frames and AAC, and `video/mp4.rs` moves the index to the front, which WhatsApp, Telegram, Instagram and X accept as they are. The control strip and the frame around the area are left out of the picture. The sizes, colors and the timeline are plain math with tests; only `video/fonte.rs` (screen) and `video/som.rs` (sound) need a real PC.
 - **Updates ask first.** The bar only learns the number of the latest version, from where `releases/latest` redirects (`src/atualizacao.rs`). Asking, downloading and checking belong to the installer, which already had a window and the permission prompt. Offline, nothing happens.
 - **One outside dependency.** `windows`, from Microsoft. `unsafe` is confined, and each file that uses it says why at the top.
 

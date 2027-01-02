@@ -4,8 +4,8 @@ use super::rolar::{Caixa, Rolar};
 use winshell::atalhos::Fixo;
 
 pub trait Arranjo {
-    /// Tela sem a barra, tela inteira, espaço entre as janelas e largura das novas. Devolve se algo mudou.
-    fn vestir(&mut self, vista: Caixa, tela: Caixa, vao: f32, largura: f32) -> bool;
+    /// Tela sem a barra, tela inteira, os outros monitores, espaço entre as janelas e largura das novas. Devolve se algo mudou.
+    fn vestir(&mut self, vista: Caixa, tela: Caixa, outros: &[Caixa], vao: f32, largura: f32) -> bool;
     fn vista(&self) -> Caixa;
     /// Quem troca de um lado para o outro da tela passa à vista, por trás das outras.
     fn passa_por_tras(&self) -> bool;
@@ -42,9 +42,10 @@ pub trait Arranjo {
 }
 
 impl Arranjo for Rolar {
-    fn vestir(&mut self, vista: Caixa, tela: Caixa, vao: f32, largura: f32) -> bool {
-        let mudou = (self.vista, self.tela, self.vao, self.largura) != (vista, tela.a, vao, largura);
+    fn vestir(&mut self, vista: Caixa, tela: Caixa, outros: &[Caixa], vao: f32, largura: f32) -> bool {
+        let mudou = (self.vista, self.tela, self.vao, self.largura) != (vista, tela.a, vao, largura) || self.outros != outros;
         (self.vista, self.tela, self.vao, self.largura) = (vista, tela.a, vao, largura);
+        self.outros = outros.to_vec();
         mudou
     }
     fn vista(&self) -> Caixa {
@@ -134,5 +135,182 @@ impl Arranjo for Rolar {
     }
     fn de_texto(&mut self, t: &str, abertas: &[isize]) {
         Rolar::de_texto(self, t, abertas)
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::{super::ladrilho::Ladrilho, *};
+    const V: Caixa = Caixa { x: 0, y: 44, l: 1920, a: 1036 };
+    const T: Caixa = Caixa { x: 0, y: 0, l: 1920, a: 1080 };
+    type Um = Box<dyn Arranjo>;
+    fn os_dois() -> [(&'static str, Um); 2] {
+        [("rolar", Box::new(Rolar::novo(V, T.a, 8.0, 0.5))), ("ladrilho", Box::new(Ladrilho::novo(V, T, 8.0)))]
+    }
+    fn com(r: &mut Um, n: isize) {
+        for h in 1..=n {
+            r.sincronizar(&(1..=h).collect::<Vec<_>>(), &|_| true);
+            r.focou(h);
+        }
+    }
+    fn de(r: &mut Um, h: isize) -> Caixa {
+        r.arrumar().iter().find(|x| x.0 == h).unwrap().1
+    }
+    /// O mesmo atalho faz a mesma coisa nos dois jeitos de arrumar, e diz que mudou só quando mudou. Só a ponta de baixo é diferente: na faixa que
+    /// rola, depois da última vem a área seguinte.
+    #[test]
+    fn cada_tecla_faz_o_que_diz() {
+        use Fixo::*;
+        for (qual, mut r) in os_dois() {
+            com(&mut r, 2);
+            let lado_a_lado = |r: &mut Um, a: isize, b: isize| {
+                let (a, b) = (de(r, a), de(r, b));
+                assert!(a.direita() <= b.x && a.y == b.y && a.a == b.a, "{qual}: {a:?} {b:?}");
+            };
+            let fundo = |r: &mut Um| {
+                let passa = qual == "rolar";
+                assert_eq!((r.tecla(Abaixo), r.areas().1), (passa, passa as usize), "{qual}");
+                assert_eq!((r.tecla(Acima), r.areas().1, r.em_uso()), (passa, 0, Some(2)), "{qual}");
+            };
+            lado_a_lado(&mut r, 1, 2);
+            fundo(&mut r);
+            for (k, mudou, em_uso) in [(Esquerda, true, 1), (Esquerda, false, 1), (Direita, true, 2), (Direita, false, 2), (Acima, false, 2)] {
+                assert_eq!((r.tecla(k), r.em_uso()), (mudou, Some(em_uso)), "{qual}: {k:?}");
+            }
+            assert!(!r.tecla(LevarDireita) && r.tecla(LevarEsquerda) && r.em_uso() == Some(2), "{qual}");
+            lado_a_lado(&mut r, 2, 1);
+            assert!(r.tecla(LevarDireita), "{qual}");
+            lado_a_lado(&mut r, 1, 2);
+            let l = de(&mut r, 2).l;
+            assert!(r.tecla(MaisLarga) && de(&mut r, 2).l > l, "{qual}");
+            assert!(r.tecla(MaisEstreita) && r.tecla(MaisEstreita) && de(&mut r, 2).l < l, "{qual}");
+            assert!(r.tecla(Largura), "{qual}");
+            assert!(r.tecla(Encher) && de(&mut r, 2).l > 1850, "{qual}");
+            assert!(r.tecla(Encher) && de(&mut r, 2).l < 1400, "{qual}");
+            // Uma em cima da outra, e de volta.
+            let mut r = os_dois().into_iter().find(|x| x.0 == qual).unwrap().1;
+            com(&mut r, 2);
+            let empilhadas = |r: &mut Um, a: isize, b: isize| {
+                let (a, b) = (de(r, a), de(r, b));
+                assert!(a.base() <= b.y && a.x == b.x && a.l == b.l, "{qual}: {a:?} {b:?}");
+            };
+            assert!(r.tecla(Juntar), "{qual}");
+            empilhadas(&mut r, 1, 2);
+            for (k, mudou, em_uso) in [(Acima, true, 1), (Acima, false, 1), (Abaixo, true, 2), (Esquerda, false, 2), (Direita, false, 2)] {
+                assert_eq!((r.tecla(k), r.em_uso()), (mudou, Some(em_uso)), "{qual}: {k:?}");
+            }
+            assert!(r.tecla(LevarAcima) && !r.tecla(LevarAreaAcima), "{qual}");
+            empilhadas(&mut r, 2, 1);
+            assert!(r.tecla(LevarAbaixo), "{qual}");
+            empilhadas(&mut r, 1, 2);
+            let a = de(&mut r, 2).a;
+            assert!(r.tecla(MaisAlta) && de(&mut r, 2).a > a, "{qual}");
+            assert!(r.tecla(MaisBaixa) && r.tecla(MaisBaixa) && de(&mut r, 2).a < a, "{qual}");
+            assert!(r.tecla(Juntar), "{qual}");
+            lado_a_lado(&mut r, 1, 2);
+            // As áreas: ir e voltar não leva nada; com Shift, a janela em uso vai junto.
+            assert!(r.tecla(AreaAbaixo) && r.areas().1 == 1 && r.em_uso().is_none(), "{qual}");
+            assert!(r.tecla(AreaAcima) && r.areas().1 == 0 && r.em_uso() == Some(2) && !r.tecla(AreaAcima), "{qual}");
+            assert!(!r.tecla(LevarAreaAcima) && r.tecla(LevarAreaAbaixo), "{qual}");
+            assert_eq!((r.areas().1, r.em_uso(), r.por_area()[..2].to_vec()), (1, Some(2), vec![vec![1], vec![2]]), "{qual}");
+            assert!(r.tecla(LevarAreaAcima), "{qual}");
+            assert_eq!((r.areas().1, r.em_uso(), r.por_area()[0].len()), (0, Some(2), 2), "{qual}");
+            // As outras não são daqui.
+            let antes = r.para_texto();
+            assert!(Fixo::TODOS.into_iter().filter(|k| !k.da_rolagem() || matches!(k, Flutuar | Rolaveis)).all(|k| !r.tecla(k)), "{qual}");
+            assert_eq!(r.para_texto(), antes, "{qual}");
+        }
+    }
+    /// Quem devolve que nada mudou não muda nada: por causa disso, a tela nem é refeita. E o que se guarda volta igual.
+    #[test]
+    fn so_cala_quando_nada_mudou() {
+        for (qual, mut r) in os_dois() {
+            let mut s = 2026u32;
+            let mut acaso = |n: u32| {
+                s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+                (s >> 16) % n
+            };
+            let (mut abertas, mut todas): (Vec<isize>, Vec<isize>) = (vec![], vec![]);
+            let caixas = [V, Caixa { a: 980, ..V }, Caixa { y: 0, ..V }];
+            let mut vista = 0;
+            for passo in 1..5000isize {
+                let foto = |r: &mut Um| (r.arrumar(), r.em_uso(), r.areas(), r.da_coluna(), r.por_area());
+                r.acertar_foco();
+                let antes = foto(&mut r);
+                assert_eq!(foto(&mut r), antes, "{qual}, {passo}: arrumar duas vezes dá no mesmo");
+                let uma = |l: &[isize], n: u32| l.get(n as usize % l.len().max(1)).copied().unwrap_or(-1);
+                let (feito, mudou) = match acaso(12) {
+                    0 | 1 if todas.len() < 10 => {
+                        todas.push(passo);
+                        abertas.push(passo);
+                        ("abrir".into(), r.sincronizar(&abertas, &|_| true))
+                    }
+                    2 if !todas.is_empty() => {
+                        let h = todas.remove(acaso(todas.len() as u32) as usize);
+                        abertas.retain(|x| *x != h);
+                        ("fechar".into(), r.sincronizar(&abertas, &|x| x != h))
+                    }
+                    3 if !abertas.is_empty() => {
+                        abertas.remove(acaso(abertas.len() as u32) as usize);
+                        ("minimizar".into(), r.sincronizar(&abertas, &|_| true))
+                    }
+                    4 => {
+                        abertas = todas.clone();
+                        ("trazer todas".into(), r.sincronizar(&abertas, &|_| true))
+                    }
+                    5 => ("focar".into(), r.focou(uma(&abertas, acaso(99)))),
+                    6 => ("ir à área".into(), r.ir_area(acaso(11) as usize)),
+                    7 => ("levar à área".into(), r.levar_ate(acaso(11) as usize)),
+                    8 => ("encher".into(), r.encher(uma(&abertas, acaso(99)))),
+                    9 if acaso(4) == 0 => {
+                        vista = acaso(3) as usize;
+                        ("vestir".into(), r.vestir(caixas[vista], T, &[], 8.0, 0.5))
+                    }
+                    _ => {
+                        let k = Fixo::TODOS[acaso(Fixo::TODOS.len() as u32) as usize];
+                        (format!("{k:?}"), r.tecla(k))
+                    }
+                };
+                let depois = foto(&mut r);
+                assert!(mudou || depois == antes, "{qual}, {passo}, {feito}:\n{antes:?}\n{depois:?}");
+                let mut t = r.todas();
+                t.sort_unstable();
+                assert!(t == todas && todas.iter().all(|h| r.tem(*h)) && !r.tem(-1), "{qual}, {passo}, {feito}");
+                assert!(r.em_uso().is_none_or(|h| r.da_coluna().contains(&h) && r.por_area()[r.areas().1].contains(&h)), "{qual}, {passo}, {feito}");
+                if passo % 20 == 0 && abertas == todas {
+                    let mut novo = os_dois().into_iter().find(|x| x.0 == qual).unwrap().1;
+                    novo.vestir(caixas[vista], T, &[], 8.0, 0.5);
+                    novo.de_texto(&r.para_texto(), &abertas);
+                    r.acertar_foco();
+                    assert_eq!((novo.por_area(), novo.areas(), novo.em_uso()), (r.por_area(), r.areas(), r.em_uso()), "{qual}, {passo}");
+                }
+            }
+        }
+    }
+    /// Zero quer dizer que daquele lado coube: não apaga o que já se sabia do outro.
+    #[test]
+    fn o_minimo_de_cada_lado() {
+        for (qual, mut r) in os_dois() {
+            com(&mut r, 2);
+            assert!(!r.minimo(2, 0, 0) && !r.minimo(9, 500, 500), "{qual}");
+            assert!(r.minimo(2, 1300, 0) && !r.minimo(2, 1300, 0), "{qual}");
+            assert!(de(&mut r, 2).l >= 1300, "{qual}");
+            assert!(r.tecla(Fixo::Juntar) && r.minimo(2, 0, 700) && !r.minimo(2, 0, 700), "{qual}");
+            let c = de(&mut r, 2);
+            assert!(c.l >= 1300 && c.a >= 700, "{qual}: {c:?}");
+            assert!(r.tecla(Fixo::Juntar) && de(&mut r, 2).l >= 1300, "{qual}");
+        }
+    }
+    #[test]
+    fn vestir_diz_se_mudou() {
+        for (qual, mut r) in os_dois() {
+            com(&mut r, 2);
+            let outro = [Caixa { x: 1920, ..T }];
+            assert!(!r.vestir(V, T, &[], 8.0, 0.5), "{qual}");
+            for (vista, tela, outros, vao) in [(Caixa { a: 900, ..V }, T, &[][..], 8.0), (V, Caixa { a: 1200, ..T }, &[], 8.0), (V, T, &outro, 8.0), (V, T, &[], 20.0)] {
+                assert!(r.vestir(vista, tela, outros, vao, 0.5) && !r.vestir(vista, tela, outros, vao, 0.5) && r.vista() == vista, "{qual}");
+                assert!(r.vestir(V, T, &[], 8.0, 0.5), "{qual}");
+            }
+        }
     }
 }

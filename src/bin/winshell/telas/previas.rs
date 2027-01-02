@@ -11,19 +11,30 @@ const CARTAO: f32 = 194.0;
 const FOLGA: f32 = 10.0;
 const LINHA: f32 = 40.0;
 const NO_MAXIMO: usize = 12;
+/// O que a janela da prévia sempre deixa livre na altura da tela.
+pub const SOBRA: f32 = 120.0;
 /// Altura da prévia com imagens.
 const MAIOR: f32 = 32.0 + 116.0 + 2.0 * FOLGA;
 /// Altura de que a janela da prévia precisa agora.
 pub fn altura(e: &Estado) -> f32 {
     match modo(e) {
-        Some(Modo::Linhas(l)) => l.len() as f32 * LINHA + 12.0,
+        Some(Modo::Linhas(l, faltam)) => alto(&l, faltam),
         _ => MAIOR,
     }
 }
 enum Modo {
     Nome(String),
     Cartoes(Vec<Janela>),
-    Linhas(Vec<Janela>),
+    /// As que cabem, e quantas ficaram de fora.
+    Linhas(Vec<Janela>, usize),
+}
+fn alto(l: &[Janela], faltam: usize) -> f32 {
+    (l.len() + (faltam > 0) as usize) as f32 * LINHA + 12.0
+}
+/// Quantas linhas cabem entre a prévia e a outra ponta da tela.
+fn linhas(e: &Estado) -> usize {
+    let livre = if e.previa.da_doca { super::doca::acima(e, true) - e.dock.a - 2.0 * VAO } else { e.monitor.1 }.min(e.monitor.1 - SOBRA);
+    (((livre - 12.0) / LINHA) as usize).clamp(2, NO_MAXIMO)
 }
 fn modo(e: &Estado) -> Option<Modo> {
     let p = &e.previa;
@@ -38,7 +49,13 @@ fn modo(e: &Estado) -> Option<Modo> {
         return Some(Modo::Nome(v.app.nome.clone()));
     }
     let cabem = (((e.monitor.0 - 40.0 - FOLGA) / (CARTAO + FOLGA)) as usize).max(1);
-    Some(if v.janelas.len() <= cabem { Modo::Cartoes(v.janelas.clone()) } else { Modo::Linhas(v.janelas.iter().take(NO_MAXIMO).cloned().collect()) })
+    if v.janelas.len() <= cabem {
+        return Some(Modo::Cartoes(v.janelas.clone()));
+    }
+    // A última linha diz quantas faltam.
+    let cabem = linhas(e);
+    let n = if v.janelas.len() > cabem { cabem - 1 } else { cabem };
+    Some(Modo::Linhas(v.janelas.iter().take(n).cloned().collect(), v.janelas.len().saturating_sub(n)))
 }
 fn estilo() -> Estilo {
     Estilo::novo(13.0).centro().linhas()
@@ -50,7 +67,7 @@ fn tamanho(q: &Quadro, m: &Modo) -> (f32, f32) {
             (l + 28.0, q.d.altura(n, &estilo(), l + 2.0).min(110.0) + 16.0)
         }
         Modo::Cartoes(l) => (l.len() as f32 * (CARTAO + FOLGA) + FOLGA, MAIOR),
-        Modo::Linhas(l) => (320.0, l.len() as f32 * LINHA + 12.0),
+        Modo::Linhas(l, faltam) => (320.0, alto(l, *faltam)),
     }
 }
 
@@ -132,9 +149,20 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, o: (f32, f32)) -> Option<(Ret, V
                 agir(e, j.h, s.clicou, x.clicou || s.do_meio);
             }
         }
-        Modo::Linhas(l) => {
+        Modo::Linhas(l, faltam) => {
+            let casa = |i: usize| ret(r.x + 6.0, r.y + 6.0 + i as f32 * LINHA, r.l - 12.0, LINHA);
+            if faltam > 0 {
+                let c = casa(l.len());
+                let nome = tf!("{faltam} more windows", faltam);
+                let s = q.tocar(id("previa mais"), c, Papel::Item, &nome);
+                realce(q, &s, t.raio(8.0));
+                q.d.texto(c.recuar_xy(12.0, 0.0), &nome, &Estilo::novo(14.0), t.fraco);
+                if s.clicou {
+                    e.abrir_lancador(crate::estado::Modo::Janelas);
+                }
+            }
             for (i, j) in l.iter().enumerate() {
-                let c = ret(r.x + 6.0, r.y + 6.0 + i as f32 * LINHA, r.l - 12.0, LINHA);
+                let c = casa(i);
                 let s = q.tocar(id(("janela", j.h)), c, Papel::Item, &j.titulo);
                 realce(q, &s, t.raio(8.0));
                 let mut d = c.recuar_xy(12.0, 0.0);
@@ -173,4 +201,62 @@ fn amostra(q: &mut Quadro, i: usize, r: Ret) {
     q.d.caixa(ret(r.x + 124.0, r.y + 27.0, 58.0, 36.0), 3.0, c.1);
     q.d.caixa(ret(r.x + 60.0, r.y + 71.0, 122.0, 33.0), 3.0, LARANJA);
     q.d.fim_camada();
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::motor::Entrada;
+    fn com(monitor: (f32, f32), n: usize, da_doca: bool) -> Estado {
+        let mut e = Estado::novo(false, true);
+        e.monitor = monitor;
+        e.fixos = vec![Entrada { chave: "a".into(), nome: "Programa A".into(), abrir: "a".into() }];
+        e.por_janelas((0..n).map(|h| Janela { h: h as isize + 1, titulo: format!("t{h}"), chave: "a".into(), z: h }).collect(), 1);
+        e.montar();
+        e.previa = Previa { chave: "a".into(), aberta: true, da_doca, ..Default::default() };
+        e
+    }
+    /// Um nome, imagens ou linhas, conforme quantas são. Nenhuma janela some sem aviso, e a altura cabe em qualquer tela.
+    #[test]
+    fn a_previa_conta_todas_as_janelas() {
+        for m in [(1024.0, 600.0), (1366.0, 768.0), (2560.0, 1440.0)] {
+            for da_doca in [false, true] {
+                let mut foi_linhas = false;
+                for n in 0..60 {
+                    let e = com(m, n, da_doca);
+                    match modo(&e) {
+                        Some(Modo::Nome(x)) => assert!(n == 0 && x == "Programa A"),
+                        Some(Modo::Cartoes(l)) => {
+                            assert!(l.len() == n && !foi_linhas);
+                            assert!(n == 1 || n as f32 * (CARTAO + FOLGA) + FOLGA <= m.0 - 40.0 + 0.1);
+                        }
+                        Some(Modo::Linhas(l, faltam)) => {
+                            foi_linhas = true;
+                            assert_eq!(l.len() + faltam, n);
+                            assert!(l.len() >= 2 || faltam > 0);
+                            assert!(faltam != 1, "{n}: a linha que diz que falta uma podia ser ela");
+                        }
+                        None => panic!("{n}"),
+                    }
+                    assert!(altura(&e) <= m.1 - SOBRA, "{m:?} {n}: {}", altura(&e));
+                }
+                assert!(foi_linhas);
+            }
+        }
+    }
+    #[test]
+    fn sem_programa_ou_fechando_nao_ha_previa() {
+        let mut e = com((1366.0, 768.0), 3, false);
+        e.previa.rotulo = Some("Lixeira".into());
+        assert!(matches!(modo(&e), Some(Modo::Nome(x)) if x == "Lixeira"));
+        e.previa.rotulo = None;
+        e.previa.chave = "sumiu".into();
+        assert!(modo(&e).is_none());
+        e.previa.chave = "a".into();
+        assert!(modo(&e).is_some());
+        e.previa.aberta = false;
+        assert!(modo(&e).is_none(), "ainda espera o ponteiro parar");
+        (e.previa.aberta, e.fechando) = (true, true);
+        assert!(modo(&e).is_none());
+    }
 }

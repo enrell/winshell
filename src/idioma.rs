@@ -183,6 +183,16 @@ pub fn traduzir(k: &'static str) -> &'static str {
         Idioma::Portugues => PORTUGUES.get(k).copied().unwrap_or_else(|| limpo(k)),
     }
 }
+/// Para os testes de tela: a tradução de um texto que apareceu em inglês com o programa em português. É o que acontece quando alguém
+/// mostra o que só foi marcado com `marca!`. Uma palavra que também existe em português ("Total", "Data") não conta.
+#[cfg(debug_assertions)]
+pub fn sem_traduzir(t: &str) -> Option<&'static str> {
+    static CRUS: LazyLock<Tabela> = LazyLock::new(|| {
+        let certos: std::collections::HashSet<&str> = PORTUGUES.values().copied().collect();
+        PORTUGUES.iter().map(|(k, v)| (limpo(k), *v)).filter(|(k, _)| k.len() > 2 && !certos.contains(k)).collect()
+    });
+    (atual() == Idioma::Portugues).then(|| CRUS.get(t).copied()).flatten()
+}
 /// Troca `{nome}`, `{}` e `{0}` pelos valores. Um marcador que não existe fica como está: um erro na tradução não derruba nada.
 pub fn montar(modelo: &str, nomes: &[(&str, &dyn Display)], valores: &[&dyn Display]) -> String {
     let mut r = String::with_capacity(modelo.len() + 16);
@@ -261,6 +271,29 @@ mod testes {
     fn finais_somem() {
         assert_eq!((limpo("Blocked|f"), limpo("a | b"), limpo("A|B"), limpo("x|")), ("Blocked", "a | b", "A|B", "x|"));
         assert_eq!(fixo(r"a\tb\\c\n"), "a\tb\\c\n");
+    }
+    /// Com uma linha a mais ou a menos, daí em diante cada tradução seria o texto seguinte em inglês. E uma chave repetida esconde a outra.
+    #[test]
+    fn o_arquivo_esta_inteiro() {
+        let t = include_str!("../idiomas/pt-BR.txt");
+        let l: Vec<&str> = t.lines().filter(|l| !l.is_empty() && !l.starts_with("//")).collect();
+        assert_eq!(l.len() % 2, 0);
+        let mut vistas = HashSet::new();
+        let repetidas: Vec<_> = l.iter().step_by(2).filter(|k| !vistas.insert(**k)).collect();
+        assert!(repetidas.is_empty(), "{repetidas:#?}");
+        assert_eq!(vistas.len(), PORTUGUES.len());
+        // Espaço no começo ou no fim só quando o inglês também tem: " · SSD".
+        let pontas = |t: &str| (t.starts_with(' '), t.ends_with(' '));
+        let tortas: Vec<_> = PORTUGUES.iter().filter(|(k, v)| v.is_empty() || pontas(k) != pontas(v)).collect();
+        assert!(tortas.is_empty(), "{tortas:#?}");
+    }
+    #[test]
+    fn acha_o_que_ficou_em_ingles() {
+        usar(Idioma::Portugues);
+        assert_eq!(sem_traduzir("Close"), Some("Fechar"));
+        assert_eq!((sem_traduzir("Fechar"), sem_traduzir("nada disso"), sem_traduzir("")), (None, None, None));
+        // "Blocked|f" na tela é só "Blocked".
+        assert!(sem_traduzir("Blocked").is_some());
     }
     fn marcadores(t: &str) -> Vec<&str> {
         let mut v: Vec<&str> = t.split('{').skip(1).filter_map(|p| p.split_once('}')).map(|p| p.0).map(|m| if m.parse::<usize>().is_ok() { "" } else { m }).collect();

@@ -54,6 +54,10 @@ impl Novidade {
         self.passo.lock().map(|p| p.clone()).unwrap_or_default()
     }
     fn procurar(&self, tela: Avisador) {
+        #[cfg(test)]
+        if true {
+            return crate::tela::provas::anotar("procurar");
+        }
         let p = self.passo.clone();
         por(&p, tela, Passo::Procurando);
         std::thread::spawn(move || {
@@ -66,6 +70,10 @@ impl Novidade {
         });
     }
     fn baixar(&self, v: Versao, tela: Avisador) {
+        #[cfg(test)]
+        if true {
+            return crate::tela::provas::anotar(format!("baixar {v}"));
+        }
         let p = self.passo.clone();
         por(&p, tela, Passo::Baixando(0.0));
         std::thread::spawn(move || {

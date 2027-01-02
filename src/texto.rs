@@ -60,6 +60,20 @@ pub fn codificar(t: &[u16], cod: Codificacao, fim: Fim) -> Option<Vec<u8>> {
     })
 }
 
+/// Os bytes `b`, de onde saiu `l`, voltam iguais ao gravar? Fins de linha misturados não contam: viram um tipo só, e isso é avisado na hora de salvar.
+pub fn fiel(b: &[u8], l: &Lido) -> bool {
+    if !l.misto { return codificar(&l.texto, l.cod, l.fim).as_deref() == Some(b); }
+    codificar(&l.texto, l.cod, Fim::Lf).is_some_and(|v| v == so_lf(b, l.cod))
+}
+/// O mesmo arquivo com todos os fins de linha em `\n`.
+fn so_lf(b: &[u8], cod: Codificacao) -> Vec<u8> {
+    fn trocar<T: Copy + PartialEq>(v: impl Iterator<Item = T>, cr: T, lf: T) -> Vec<T> { let mut r = vec![]; let mut antes = false; for c in v { if c == cr { r.push(lf); } else if !(c == lf && antes) { r.push(c); } antes = c == cr; } r }
+    match cod {
+        Codificacao::Utf16Le | Codificacao::Utf16LeSemBom | Codificacao::Utf16Be => { let (cr, lf) = if cod == Codificacao::Utf16Be { ([0, 13], [0, 10]) } else { ([13, 0], [10, 0]) }; trocar(b.chunks_exact(2).map(|c| [c[0], c[1]]), cr, lf).concat() }
+        _ => trocar(b.iter().copied(), 13, 10),
+    }
+}
+
 fn minuscula(c: u16) -> u16 { if c < 128 { return (c as u8).to_ascii_lowercase() as u16; } char::from_u32(c as u32).and_then(|c| { let mut l = c.to_lowercase(); match (l.next(), l.next()) { (Some(x), None) if (x as u32) < 0x10000 => Some(x as u16), _ => None } }).unwrap_or(c) }
 fn letra(c: u16) -> bool { c == b'_' as u16 || (0xD800..0xE000).contains(&c) || char::from_u32(c as u32).is_some_and(char::is_alphanumeric) }
 
@@ -84,14 +98,18 @@ pub fn substituir_todos(t: &[u16], alvo: &[u16], por: &[u16], o: Opcoes) -> (Vec
 }
 
 #[derive(Debug, Default, PartialEq)]
-pub struct Pedido { pub arquivo: Option<String>, pub imprimir: bool }
+pub struct Pedido { pub arquivo: Option<String>, pub imprimir: bool, /// Com `/pt`, como ao soltar um arquivo em cima de uma impressora. `None`: a padrão.
+    pub impressora: Option<String> }
 /// Separa o primeiro argumento, com ou sem aspas.
 fn primeiro(s: &str) -> (&str, &str) { let s = s.trim_start(); if let Some(r) = s.strip_prefix('"') { r.split_once('"').unwrap_or((r, "")) } else { s.split_once([' ', '\t']).unwrap_or((s, "")) } }
 /// Aceita `notas C:\com espaço.txt` sem aspas, como o nativo. `--no-lugar-de` vem da troca: o argumento seguinte é o programa original.
 pub fn pedido(linha: &str) -> Pedido {
     let mut r = primeiro(linha).1.trim(); let mut p = Pedido::default();
     if let Some(x) = r.strip_prefix("--no-lugar-de") { r = primeiro(x).1.trim(); }
-    loop { let (a, resto) = primeiro(r); match a.to_ascii_lowercase().as_str() { "/p" => p.imprimir = true, "/a" | "/w" => {} _ => break } r = resto.trim(); }
+    let mut em = false;
+    loop { let (a, resto) = primeiro(r); match a.to_ascii_lowercase().as_str() { "/p" => p.imprimir = true, "/pt" => (p.imprimir, em) = (true, true), "/a" | "/w" => {} _ => break } r = resto.trim(); }
+    // `/pt arquivo impressora driver porta`: aqui um espaço fora das aspas separa.
+    if em { let texto = |s: &str| (!s.is_empty()).then(|| s.to_string()); let (a, resto) = primeiro(r); p.arquivo = texto(a); p.impressora = texto(primeiro(resto).0); return p; }
     let nome = r.strip_prefix('"').map(|x| x.split('"').next().unwrap_or(x)).unwrap_or(r).trim(); if !nome.is_empty() { p.arquivo = Some(nome.into()); } p
 }
 
@@ -103,9 +121,10 @@ fn um_nome_so(f: &File) -> bool { let mut i = BY_HANDLE_FILE_INFORMATION::defaul
 /// Grava ao lado e troca, mantendo permissões e atributos: uma queda no meio não deixa o arquivo pela metade.
 /// Quando a troca não é possível (atalho físico, pasta sem permissão), grava no próprio arquivo.
 pub fn gravar(caminho: &Path, dados: &[u8]) -> io::Result<()> {
-    let alvo = if caminho.exists() { std::fs::canonicalize(caminho)? } else { let mut f = OpenOptions::new().write(true).create_new(true).open(caminho)?; f.write_all(dados)?; return f.sync_all(); };
+    if !caminho.exists() { return gravar_novo(caminho, |f| f.write_all(dados)); }
+    let (alvo, troca) = alvo_de(caminho, std::fs::canonicalize(caminho));
     let mut f = OpenOptions::new().write(true).open(&alvo)?; // sem permissão de escrita, para aqui
-    if um_nome_so(&f) {
+    if troca && um_nome_so(&f) {
         let mut nome = std::ffi::OsString::from("."); nome.push(alvo.file_name().unwrap_or_default()); nome.push(format!(".{}.tmp", std::process::id())); let temp: PathBuf = alvo.with_file_name(nome);
         if let Ok(mut t) = OpenOptions::new().write(true).create_new(true).open(&temp) {
             if t.write_all(dados).and_then(|_| t.sync_all()).is_ok() {
@@ -117,7 +136,19 @@ pub fn gravar(caminho: &Path, dados: &[u8]) -> io::Result<()> {
             let _ = std::fs::remove_file(&temp);
         }
     }
+    // Daqui em diante é por cima do que existe: o lugar é reservado antes, para um disco cheio falhar sem estragar nada.
+    let cabe = f.metadata()?.len().max(dados.len() as u64); f.set_len(cabe)?;
     f.write_all(dados)?; f.set_len(dados.len() as u64)?; f.sync_all()
+}
+/// Um arquivo que nasce aqui e não chega ao fim, como em um disco cheio, não fica para trás pela metade.
+fn gravar_novo(caminho: &Path, escrever: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let mut f = OpenOptions::new().write(true).create_new(true).open(caminho)?; let r = escrever(&mut f).and_then(|_| f.sync_all());
+    drop(f); if r.is_err() { let _ = std::fs::remove_file(caminho); } r
+}
+/// O arquivo de verdade por trás de `caminho`, e se dá para trocar um pelo outro. Discos virtuais, como os de memória, não sabem dizer o nome
+/// final: vale o pedido. Só um atalho simbólico, que a troca substituiria por um arquivo comum, é gravado por dentro.
+fn alvo_de(caminho: &Path, certo: io::Result<PathBuf>) -> (PathBuf, bool) {
+    match certo { Ok(p) => (p, true), Err(_) => (caminho.into(), !std::fs::symlink_metadata(caminho).is_ok_and(|m| m.is_symlink())) }
 }
 
 #[cfg(test)]
@@ -136,6 +167,20 @@ mod testes {
         assert!(codificar(&u("日本"), Codificacao::Ansi, Fim::CrLf).is_none()); assert!(codificar(&[0xD800], Codificacao::Utf8, Fim::CrLf).is_none());
         assert!(decodificar(b"a\r\nb\nc").misto); assert!(decodificar(b"MZ\0\0\x01\0abc").nulos);
     }
+    /// Fins de linha misturados não podem esconder um byte que se perderia.
+    #[test] fn fiel_mesmo_com_fins_misturados() {
+        let u16s = |s: &str, f: fn(u16) -> [u8; 2]| s.encode_utf16().flat_map(f).collect::<Vec<u8>>();
+        for b in [&b"a\r\nb\nc\rd\r\r\n"[..], b"\n\r\n\r", b"\xEF\xBB\xBFa\nb\r\n", b"a\xE7\r\nb\n", b"a\r\nb", b""] { let l = decodificar(b); assert!(fiel(b, &l), "{b:?}"); }
+        for b in [u16s("\u{FEFF}a\r\nb\nc", u16::to_le_bytes), u16s("\u{FEFF}ação\r\nb\nc\r", u16::to_be_bytes), u16s("abcd\r\nef\ngh", u16::to_le_bytes)] { let l = decodificar(&b); assert!(l.misto && fiel(&b, &l), "{b:?}"); }
+        // Um conteúdo que não é o que está no arquivo, com e sem mistura.
+        for b in [&b"a\r\nb\nc"[..], b"a\nb\nc"] { let mut l = decodificar(b); l.texto[0] = b'x' as u16; assert!(!fiel(b, &l)); let mut l = decodificar(b); l.texto.pop(); assert!(!fiel(b, &l)); }
+        assert_eq!(so_lf(b"\r\n\r\r\n\n", Codificacao::Utf8), b"\n\n\n\n");
+    }
+    /// Metades soltas de um caractere e comprimentos ímpares: nada some em silêncio.
+    #[test] fn utf16_impar_ou_quebrado() {
+        for b in [&b"\xFF\xFEa\0b"[..], b"\xFF\xFE", b"\xFE\xFF\0", b"\xFF", b"a\0b\0c"] { let l = decodificar(b); assert!(fiel(b, &l) || l.nulos, "{b:?}: {l:?}"); }
+        let l = decodificar(b"\xFF\xFE\x3D\xD8a\0"); assert_eq!(l.texto, [0xD83D, b'a' as u16]); assert!(codificar(&l.texto, Codificacao::Utf8, l.fim).is_none());
+    }
     #[test] fn busca() {
         let t = u("Ação ação reação"); let o = Opcoes::default(); assert_eq!(achar_todos(&t, &u("AÇÃO"), o), [0, 5, 12]);
         assert_eq!(achar_todos(&t, &u("ação"), Opcoes { palavra: true, ..o }), [0, 5]); assert_eq!(achar_todos(&t, &u("ação"), Opcoes { maiusculas: true, ..o }), [5, 12]);
@@ -145,12 +190,39 @@ mod testes {
     #[test] fn linha_de_comando() {
         let a = |s: &str| pedido(s).arquivo; assert_eq!(a(r#""C:\x\notas.exe""#), None); assert_eq!(a(r#""C:\x\notas.exe" C:\meus textos\a.txt"#).unwrap(), r"C:\meus textos\a.txt"); assert_eq!(a(r#"notas "C:\a b.txt""#).unwrap(), r"C:\a b.txt");
         assert_eq!(a(r#""C:\n.exe" --no-lugar-de "C:\Windows\system32\notepad.exe" C:\a.txt"#).unwrap(), r"C:\a.txt"); assert_eq!(a(r#""C:\n.exe" --no-lugar-de notepad"#), None);
-        assert_eq!(pedido(r"notas /p C:\a.txt"), Pedido { arquivo: Some(r"C:\a.txt".into()), imprimir: true });
+        assert_eq!(pedido(r"notas /p C:\a.txt"), Pedido { arquivo: Some(r"C:\a.txt".into()), imprimir: true, impressora: None });
+    }
+    /// O que o Windows manda ao soltar um arquivo em cima de uma impressora.
+    #[test] fn impressora_escolhida() {
+        let p = |a: &str, i: Option<&str>| Pedido { arquivo: Some(a.into()), imprimir: true, impressora: i.map(Into::into) };
+        assert_eq!(pedido(r#""C:\n.exe" /pt "C:\a b.txt" "HP da sala" "winspool" "USB001""#), p(r"C:\a b.txt", Some("HP da sala")));
+        assert_eq!(pedido(r#"notas /PT C:\a.txt HP"#), p(r"C:\a.txt", Some("HP"))); assert_eq!(pedido(r#"notas /pt "C:\a.txt""#), p(r"C:\a.txt", None));
+        assert_eq!(pedido(r#""C:\n.exe" --no-lugar-de "C:\W\notepad.exe" /pt "C:\a.txt" "\\pc\HP""#), p(r"C:\a.txt", Some(r"\\pc\HP")));
+        assert_eq!(pedido("notas /pt"), Pedido { arquivo: None, imprimir: true, impressora: None });
+        assert_eq!(pedido(r"notas C:\/pt.txt").arquivo.as_deref(), Some(r"C:\/pt.txt"));
     }
     #[test] fn grava_e_preserva() {
         let p = pasta("gravar"); let a = p.join("a.txt"); gravar(&a, b"um").unwrap(); std::fs::write(format!("{}:marca", a.display()), "x").unwrap(); gravar(&a, b"dois maior").unwrap(); gravar(&a, b"3").unwrap();
         assert_eq!(std::fs::read(&a).unwrap(), b"3"); assert_eq!(std::fs::read(format!("{}:marca", a.display())).unwrap(), b"x"); assert_eq!(std::fs::read_dir(&p).unwrap().count(), 1);
         let b = p.join("b.txt"); std::fs::hard_link(&a, &b).unwrap(); gravar(&a, b"junto").unwrap(); assert_eq!(std::fs::read(&b).unwrap(), b"junto");
+        let _ = std::fs::remove_dir_all(p);
+    }
+    /// Disco cheio no meio de um arquivo novo: sem sobras de 0 byte com o nome que a pessoa escolheu.
+    #[test] fn novo_pela_metade_nao_fica() {
+        let p = pasta("novo"); let a = p.join("a.txt"); let cheio = |f: &mut File| { f.write_all(b"met")?; Err(io::Error::from(io::ErrorKind::StorageFull)) };
+        assert_eq!(gravar_novo(&a, cheio).unwrap_err().kind(), io::ErrorKind::StorageFull); assert_eq!(std::fs::read_dir(&p).unwrap().count(), 0);
+        // Um arquivo que apareceu nesse meio-tempo não é nosso para apagar.
+        std::fs::write(&a, "de outro").unwrap(); assert!(gravar_novo(&a, |f| f.write_all(b"x")).is_err()); assert_eq!(std::fs::read(&a).unwrap(), b"de outro");
+        assert!(gravar(&p.join("sem pasta").join("a.txt"), b"x").is_err()); let _ = std::fs::remove_dir_all(p);
+    }
+    /// Um disco de memória não responde ao nome final do arquivo, e mesmo assim o Notas tem de salvar nele de novo.
+    #[test] fn sem_o_nome_final_vale_o_pedido() {
+        let p = pasta("virtual"); let a = p.join("a.txt"); std::fs::write(&a, "x").unwrap(); let erro = || Err(io::Error::from_raw_os_error(1));
+        assert_eq!(alvo_de(&a, erro()), (a.clone(), true)); assert_eq!(alvo_de(&a, Ok(p.clone())), (p.clone(), true));
+        if std::os::windows::fs::symlink_file(&a, p.join("atalho.txt")).is_ok() {
+            let l = p.join("atalho.txt"); assert_eq!(alvo_de(&l, erro()), (l.clone(), false));
+            gravar(&l, b"pelo atalho").unwrap(); assert!(std::fs::symlink_metadata(&l).unwrap().is_symlink()); assert_eq!(std::fs::read(&a).unwrap(), b"pelo atalho");
+        }
         let _ = std::fs::remove_dir_all(p);
     }
     #[test] fn falha_ao_gravar_mantem_o_arquivo() {

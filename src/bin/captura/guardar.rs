@@ -34,13 +34,33 @@ fn pasta() -> Option<PathBuf> {
         t.map(PathBuf::from)
     }
 }
-fn agora() -> String {
+fn com_a_hora(nome: &str) -> String {
     let t = unsafe { GetLocalTime() };
-    format!("{} {:04}-{:02}-{:02} {:02}{:02}{:02}", t!("Screenshot"), t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+    format!("{nome} {:04}-{:02}-{:02} {:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+fn agora() -> String {
+    com_a_hora(t!("Screenshot"))
 }
 /// Um nome que ainda não existe na pasta.
-fn livre(pasta: &Path, nome: &str) -> PathBuf {
-    (1..).map(|i| pasta.join(if i == 1 { format!("{nome}.png") } else { format!("{nome} ({i}).png") })).find(|p| !p.exists()).unwrap_or_default()
+fn livre(pasta: &Path, nome: &str, fim: &str) -> PathBuf {
+    (1..).map(|i| pasta.join(if i == 1 { format!("{nome}.{fim}") } else { format!("{nome} ({i}).{fim}") })).find(|p| !p.exists()).unwrap_or_default()
+}
+
+/// Onde o vídeo vai ficar: "Gravações de Tela" na pasta de vídeos, a mesma que a captura do Windows usa.
+pub fn novo_video() -> Option<PathBuf> {
+    let videos = unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_Videos, KF_FLAG_CREATE, None).ok()?;
+        let t = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        t.map(PathBuf::from)
+    }?;
+    video_em(&videos.join("Screen Recordings"))
+}
+fn video_em(pasta: &Path) -> Option<PathBuf> {
+    std::fs::create_dir_all(pasta).ok()?;
+    let nome = com_a_hora(t!("Screen recording"));
+    // O nome provisório ao lado também precisa estar livre.
+    (1..).map(|i| pasta.join(if i == 1 { format!("{nome}.mp4") } else { format!("{nome} ({i}).mp4") })).find(|p| !p.exists() && !p.with_extension("partial.mp4").exists())
 }
 
 /// Tudo o que uma foto precisa depois de tirada. Demora um pouco: sempre em outra linha de execução.
@@ -56,7 +76,7 @@ pub fn preparar(p: &Pixels, salvar: bool) -> Pronta {
     Pronta { falhou: salvar && arquivo.is_none(), copia, arquivo }
 }
 fn guardar_em(pasta: &Path, png: &[u8]) -> Option<PathBuf> {
-    let c = livre(pasta, &agora());
+    let c = livre(pasta, &agora(), "png");
     std::fs::write(&c, png).ok().map(|_| c)
 }
 /// Troca o arquivo inteiro de uma vez: se faltar espaço no meio, o antigo continua lá.
@@ -90,6 +110,8 @@ pub fn salvar_como(dono: HWND) -> Option<PathBuf> {
         let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("PNG"), pszSpec: w!("*.png") }]).ok()?;
         d.SetDefaultExtension(w!("png")).ok()?;
+        // Um nome com outro final ganha o .png: o que sai daqui é sempre PNG.
+        d.SetOptions(d.GetOptions().ok()? | FOS_STRICTFILETYPES).ok()?;
         d.SetFileName(&HSTRING::from(agora())).ok()?;
         if let Some(i) = pasta().and_then(|p| SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(p.as_os_str()), None).ok()) {
             let _ = d.SetDefaultFolder(&i);
@@ -110,9 +132,9 @@ mod testes {
         let d = std::env::temp_dir().join(format!("winshell-captura-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let p = Pixels { l: 2, a: 1, dados: vec![1, 2, 3, 255, 4, 5, 6, 255] };
-        assert_eq!(livre(&d, "a"), d.join("a.png"));
+        assert_eq!(livre(&d, "a", "png"), d.join("a.png"));
         p.gravar_png(&d.join("a.png")).unwrap();
-        assert_eq!(livre(&d, "a"), d.join("a (2).png"));
+        assert_eq!(livre(&d, "a", "png"), d.join("a (2).png"));
         // Trocar mantém o nome e não deixa sobras.
         let q = Pixels { l: 1, a: 1, dados: vec![9, 9, 9, 255] };
         assert!(trocar(&q, &d.join("a.png")));
@@ -120,6 +142,22 @@ mod testes {
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
         assert!(!trocar(&q, &d.join("nao").join("ha.png")));
         assert!(guardar_em(&d.join("nao"), b"x").is_none());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn o_nome_do_video_nao_passa_por_cima_de_nada() {
+        let d = std::env::temp_dir().join(format!("winshell-captura-video-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let a = video_em(&d).unwrap();
+        assert_eq!(a.extension().unwrap(), "mp4");
+        assert!(a.file_name().unwrap().to_string_lossy().starts_with(t!("Screen recording")));
+        // Enquanto grava, só o provisório existe: o próximo nome é outro, mesmo no mesmo segundo.
+        std::fs::write(a.with_extension("partial.mp4"), b"").unwrap();
+        let b = video_em(&d).unwrap();
+        assert_ne!(a, b);
+        std::fs::write(&b, b"").unwrap();
+        let c = video_em(&d).unwrap();
+        assert!(c != a && c != b);
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

@@ -10,6 +10,8 @@ mod central;
 #[cfg(debug_assertions)]
 mod ensaio;
 mod estado;
+#[cfg(all(test, debug_assertions))]
+mod provas;
 mod servico;
 mod teclado;
 mod tela;

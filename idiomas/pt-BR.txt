@@ -34,6 +34,9 @@
  (read-only)
  (somente leitura)
 
+ 1 folder couldn't be read.
+ 1 pasta não deixou ler.
+
  and {} more
  e mais {}
 
@@ -49,11 +52,11 @@
  Metered connection: Windows holds back large downloads.
  Conexão limitada: o Windows segura downloads grandes.
 
- {} couldn't be read.
- {} não deixaram ler.
+ {} folders couldn't be read.
+ {} pastas não deixaram ler.
 
- · Battery {b}%{}
- · Bateria {b}%{}
+ · Battery {n}%{}
+ · Bateria {n}%{}
 
  · hard drive
  · HD
@@ -288,6 +291,300 @@ administrador
 
 Advanced network
 Rede avançada
+
+Another program changed “{nome}”, and the edit you hadn't saved is gone
+Outro programa mudou “{nome}”, e a edição que faltava salvar se perdeu
+
+Another program created “{}” while it was being saved. The original photo is now “{}”.
+Outro programa criou “{}” durante a gravação. A foto original agora é “{}”.
+
+Another program is using the clipboard. Try again.
+Outro programa está usando a área de transferência. Tente de novo.
+
+Another program, maybe the antivirus, is using part of the history. It comes back by itself.
+Outro programa, talvez o antivírus, está usando uma parte do histórico. Ela volta sozinha.
+
+calculating…
+calculando…
+
+Can't skip in this file
+Não dá para pular neste arquivo
+
+Click
+Clique
+
+Close some programs and try again. If it keeps happening, restart the PC.
+Feche alguns programas e tente de novo. Se continuar assim, reinicie o PC.
+
+Connected to {}
+Conectado a {}
+
+Copy the video
+Copiar o vídeo
+
+Couldn't find the file {}.
+Não encontrei o arquivo {}.
+
+Couldn't finish the video file
+Não consegui fechar o arquivo do vídeo
+
+Couldn't join {n}. Windows says: {porque}
+Não consegui entrar em {n}. O Windows diz: {porque}
+
+Couldn't read this file
+Não deu para ler este arquivo
+
+Couldn't record
+Não consegui gravar
+
+Couldn't remove the voice model: {e}
+Não consegui remover o modelo de voz: {e}
+
+Couldn't save this choice.
+Não consegui guardar esta escolha.
+
+Couldn't start a new history: {e}
+Não deu para começar outro histórico: {e}
+
+Couldn't start recording
+Não consegui começar a gravar
+
+Delete the old one for good?
+Excluir o antigo de vez?
+
+Delete the old ones for good?
+Excluir os antigos de vez?
+
+Discard
+Descartar
+
+Discard?
+Descartar?
+
+Drag an area or click a window to record
+Arraste uma área ou clique em uma janela para gravar
+
+Flat
+Chapado
+
+I don't have the code
+Não tenho o código
+
+It may have been moved or deleted, its disk may have been removed, or you may not have permission to open it.
+Ele pode ter sido movido ou apagado, o disco dele pode ter sido retirado, ou você não tem permissão para abri-lo.
+
+It started and then stopped by itself. Some services only run while there's work for them.
+Ele iniciou e depois parou sozinho. Alguns serviços só rodam enquanto há trabalho para eles.
+
+It started, but stopped right away: {}
+Ele iniciou, mas parou logo depois: {}
+
+Middle click
+Clique do meio
+
+No microphone
+Sem microfone
+
+No PC sound
+Sem som do PC
+
+Nothing was recorded
+Nada foi gravado
+
+Only the scrolling style has a width to choose: this one splits the whole screen.
+Só o estilo de janelas roláveis tem largura para escolher: este divide a tela inteira.
+
+Only the styles that place the windows for you have this. Choose one of them here first.
+Só os estilos que arrumam as janelas para você têm isto. Escolha um deles aqui primeiro.
+
+Opening the microphone…
+Abrindo o microfone…
+
+Page
+Página
+
+Part of this photo is missing, so the original was left alone. Save a copy instead.
+Falta uma parte desta foto, então o original ficou como está. Salve uma cópia.
+
+Paste text only
+Colar só o texto
+
+PC screen only
+Só a tela do PC
+
+PC sound
+Som do PC
+
+Pick what to record. Press it again to stop
+Escolha o que gravar. Aperte de novo para parar
+
+Play the video
+Tocar o vídeo
+
+Record the screen
+Gravar a tela
+
+Recording needs the Windows Media Feature Pack
+Para gravar, falta o Media Feature Pack do Windows
+
+records part of the screen
+grava um pedaço da tela
+
+Removing the voice model…
+Removendo o modelo de voz…
+
+replaced
+substituído
+
+Replacing {}
+Substituindo {}
+
+Resume
+Continuar
+
+Resuming {titulo}…
+Continuando {titulo}…
+
+Right click
+Clique direito
+
+Saved and copied
+Salvo e copiado
+
+Saved, but the recording stopped
+Salvo, mas a gravação parou
+
+Saving a photo
+Salvando uma foto
+
+Saving over this photo would lose some of its colors. Save a copy instead.
+Salvar por cima perderia parte das cores desta foto. Salve uma cópia.
+
+Screen recording
+Gravação de tela
+
+Scroll down
+Roda para baixo
+
+Scroll up
+Roda para cima
+
+Second screen only
+Só a segunda tela
+
+Some photos have changes that weren't saved
+Há fotos com mudanças por salvar
+
+Start a new history
+Começar outro
+
+Start a new history?
+Começar outro histórico?
+
+Starting…
+Começando…
+
+Stop|recording
+Parar
+
+The disk is almost full
+O disco está quase cheio
+
+The Dock is part of the macOS style. Choose that style here first.
+O Dock faz parte do estilo macOS. Escolha esse estilo aqui primeiro.
+
+The languages are ready. Turn voice typing on to use them
+As línguas estão prontas. Ligue o digitar falando para usar
+
+The name stayed as it was. {erro}
+O nome ficou como estava. {erro}
+
+The last copy wasn't saved: another program kept the clipboard busy.
+A última cópia não foi guardada: outro programa não largou a área de transferência.
+
+The last copy wasn't saved: it's too big.
+A última cópia não foi guardada: é grande demais.
+
+the name ends in a dot or a space: rename it first
+o nome termina em ponto ou espaço: renomeie antes
+
+The old one isn't deleted: it stays on this PC, locked, in a folder next to the new one. If you find the code, it still opens.
+O antigo não é apagado: fica neste PC, trancado, em uma pasta ao lado do novo. Se você achar o código, ele ainda abre.
+
+The photo on screen changed, so nothing was done
+A foto da tela mudou, então nada foi feito
+
+The Recycle Bin can't take this
+A Lixeira não aceita
+
+The Recycle Bin can't take {}. What just arrived is next to it, with a number in the name.
+A Lixeira não aceita {}. O que acabou de chegar está ao lado, com um número no nome.
+
+The save stopped halfway. The edited photo is in the same folder, named “{}”.
+A gravação parou no meio. A foto editada está na mesma pasta, com o nome “{}”.
+
+The save stopped halfway. The original photo is in the same folder, named “{}”.
+A gravação parou no meio. A foto original está na mesma pasta, com o nome “{}”.
+
+the screen always stays on and the PC sleeps {}
+a tela fica sempre ligada e o PC suspende {}
+
+The screen being recorded is gone
+O monitor gravado sumiu
+
+The screen couldn't be read anymore
+Não deu mais para ler a tela
+
+the screen turns off {} and the PC never sleeps
+a tela apaga {} e o PC nunca suspende
+
+The video file couldn't be written
+Não consegui escrever o arquivo do vídeo
+
+There isn't one in this place, or there's no room in it. Deleting {} is forever: it can't be undone.
+Este lugar não tem uma, ou não cabe nela. Excluir {} é para sempre: não dá para desfazer.
+
+There's no Recycle Bin in this place: Replace deletes what's here for good. Keep both renames what's arriving.
+Este lugar não tem Lixeira: Substituir apaga de vez o que está aqui. Manter os dois muda o nome do que chega.
+
+This file has more than one page, and only this one would be left. Save a copy instead.
+Este arquivo tem mais de uma página, e só esta ficaria. Salve uma cópia.
+
+This image is animated, and only the first frame would be left. Save a copy instead.
+Esta imagem é animada, e só o primeiro quadro ficaria. Salve uma cópia.
+
+This photo is marked as read-only. Save a copy instead.
+Esta foto está marcada como somente leitura. Salve uma cópia.
+
+Unidentified program
+Programa sem identificação
+
+Vim, scripts and a few others read without telling Windows who they are. Turning this on lets any of them read.
+O Vim, scripts e alguns outros leem sem dizer ao Windows quem são. Ligar isto deixa qualquer um deles ler.
+
+Wait for the photo to open
+Espere a foto abrir
+
+Win + Shift + R also stops
+Win + Shift + R também para
+
+Windows can't play the sound of this video
+O Windows não consegue tocar o som deste vídeo
+
+Windows can't play this sound track, so another one is playing
+O Windows não toca esta faixa de som, então está tocando outra
+
+Windows couldn't start playing
+O Windows não conseguiu começar a tocar
+
+Windows didn't list every device. If your mouse or keyboard uses Bluetooth, have another one at hand.
+O Windows não mostrou todos os aparelhos. Se o seu mouse ou teclado usa Bluetooth, tenha outro à mão.
+
+Windows doesn't allow changing this file. Save a copy instead.
+O Windows não deixa mudar este arquivo. Salve uma cópia.
+
+Windows only lets you turn it on from its own screen
+O Windows só deixa ligar pela tela dele
 
 With Half, the next window takes exactly the space left beside this one
 Com Metade, a próxima janela ocupa exatamente o que sobrou ao lado desta
@@ -632,7 +929,7 @@ Captions
 Legendas
 
 Capture part of the screen
-Recortar um pedaço da tela
+Capturar parte da tela
 
 Captures
 Capturas
@@ -1045,9 +1342,6 @@ Não consegui copiar: {}
 Couldn't create the plugins folder.
 Não deu para criar a pasta dos plugins.
 
-Couldn't create the shortcut: {}
-Não criei o atalho: {}
-
 Couldn't delete it: {e}
 Não deu para apagar: {e}
 
@@ -1239,9 +1533,6 @@ Excluído em
 
 Deleting {}
 Excluindo {}
-
-Deleting {} here is forever: it can't be undone.
-Excluir {} aqui é para sempre: não dá para desfazer.
 
 Delivery Optimization
 Otimização de Entrega
@@ -1606,9 +1897,6 @@ Foco
 Folder
 Pasta
 
-folder
-pasta
-
 Folder path copied
 Caminho da pasta copiado
 
@@ -1617,9 +1905,6 @@ Pasta: {pasta}
 
 Folders
 Pastas
-
-folders
-pastas
 
 Folders above
 Pastas acima
@@ -2281,9 +2566,6 @@ Principal
 Main monitor
 Monitor principal
 
-Main one only
-Só o principal
-
 Main volume
 Volume geral
 
@@ -2589,9 +2871,6 @@ Disco de rede
 
 Network, sound and battery
 Rede, som e bateria
-
-never
-nunca
 
 New &window\tCtrl+Shift+N
 Nova &janela\tCtrl+Shift+N
@@ -3241,9 +3520,6 @@ Outros tipos de arquivo
 Other files
 Outros arquivos
 
-Other one only
-Só o outro
-
 Other people
 Outras pessoas
 
@@ -3531,9 +3807,6 @@ Programas (x86)
 
 Programs on the bar
 Programas na barra
-
-Programs that don't identify themselves were blocked {}.
-Programas que não se identificam foram barrados {}.
 
 Programs that open files
 Programas que abrem arquivos
@@ -4822,13 +5095,10 @@ Este PC, {ip}
 This PC|network
 Este PC
 
-This place has no Recycle Bin
-Este lugar não tem Lixeira
-
 This plugin took more than 15 seconds and was stopped.
 Este plugin levou mais de 15 segundos e foi encerrado.
 
-This plugin's command didn't open. Check the \"comando\" line in its file.
+This plugin's command didn't open. Check the \"command\" line in its file.
 O comando deste plugin não abriu. Confira a linha \"comando\" do arquivo dele.
 
 This program
@@ -4879,9 +5149,6 @@ Lado a lado
 Tiling
 Lado a lado
 
-time
-vez
-
 Time and &date\tF5
 &Hora/data\tF5
 
@@ -4893,9 +5160,6 @@ Tempo de cada foto: {tempo}
 
 Time, date and notifications. Click to open the calendar
 Hora, dia e avisos. Clique abre o calendário
-
-times
-vezes
 
 Title
 Título
@@ -4917,9 +5181,6 @@ Escura demais para o fundo
 
 too hot
 quente demais
-
-too many files this month
-arquivos demais neste mês
 
 Top left corner
 Canto de cima à esquerda
@@ -5082,9 +5343,6 @@ Uso de cada núcleo
 
 Usage of each of the {n} cores
 Uso de cada um dos {n} núcleos
-
-Usage {}
-Uso {}
 
 USB drive
 Pendrive
@@ -5560,9 +5818,6 @@ O Windows voltou a ser como era. Se algo estava aberto, o arquivo some na próxi
 Windows key opens the menu
 Tecla Windows abre o menu
 
-Windows only lets you turn it on from its own screen, or with Win + N
-O Windows só deixa ligar na tela dele, ou com Win + N
-
 Windows only shows networks to programs that can see your location
 O Windows só mostra as redes a programas que podem ver a localização
 
@@ -5788,6 +6043,9 @@ Aproximar e afastar
 {e} opens in {a}
 {e} abre no {a}
 
+{faltam} more windows
+Mais {faltam} janelas
+
 {i} seconds
 {i} segundos
 
@@ -5929,6 +6187,9 @@ Mais {sobram} programas
 {} (main: {})
 {} (principal: {})
 
+{} [{} characters left out: open the file and read them first] {}
+{} [{} caracteres de fora: abra o arquivo e leia antes] {}
+
 {} ago
 há {}
 
@@ -5994,6 +6255,9 @@ Mais {}. Ao colar, vai tudo.
 
 {} now
 {} agora
+
+{} now means \"{fica}\". \"{perde}\" needs other keys.
+{} agora é de \"{fica}\". \"{perde}\" precisa de outras teclas.
 
 {} of the history is damaged on disk. The rest opens normally.
 {} do histórico estão danificados no disco. O resto abre normalmente.
@@ -6211,9 +6475,6 @@ Uso do computador
 Processor: {p}%, memory: {m}%
 Processador: {p}%, memória: {m}%
 
-{} of {}
-{} de {}
-
 The last two minutes
 Os últimos dois minutos
 
@@ -6225,9 +6486,6 @@ Memória da placa de vídeo: {}
 
 Using the most
 Quem mais usa
-
-Measuring…
-Medindo…
 
 On for {}
 Ligado há {}
@@ -6352,9 +6610,6 @@ Limpar esta lista
 Close this file
 Fechar este arquivo
 
-Couldn't open this file
-Não deu para abrir este arquivo
-
 Couldn't read these subtitles
 Não deu para ler esta legenda
 
@@ -6369,9 +6624,6 @@ Avançar 10 segundos
 
 Install the Media Feature Pack in Settings, Optional features, then open the player again.
 Instale o Pacote de Recursos de Mídia em Configurações, Recursos opcionais, e abra o player de novo.
-
-It may have been moved or deleted, or you may not have permission to open it.
-Ele pode ter sido movido ou apagado, ou você não tem permissão para abri-lo.
 
 It uses a format this PC doesn't have, or the file is damaged. Another player may be able to open it.
 Ele usa um formato que este PC não tem, ou está danificado. Outro player talvez consiga abrir.
@@ -6667,9 +6919,6 @@ O que mudou
 Skip this version
 Pular esta versão
 
-Downloading
-Baixando
-
 {}% so far. Closing this window cancels it.
 {}% até agora. Fechar esta janela cancela.
 
@@ -6885,6 +7134,9 @@ Escrevendo…
 
 Didn't hear anything
 Não ouvi nada
+
+There was nowhere to type, and the text couldn't be copied
+Não havia onde escrever, e o texto não pôde ser copiado
 
 There was nowhere to type, so the text was copied
 Não havia onde escrever, então o texto foi copiado

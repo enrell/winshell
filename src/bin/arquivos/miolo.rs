@@ -7,6 +7,7 @@ use super::{
     celulas::*,
     enderecos::*,
     fundo::*,
+    gestos::*,
     itens::{Tipo, *},
     lista::*,
     menus::*,
@@ -29,7 +30,9 @@ pub struct Coluna {
     /// Onde a largura fica guardada.
     pub n: usize,
 }
-/// Quais colunas cabem. O nome nunca fica com menos de 200; quem importa menos sai primeiro.
+/// O nome nunca fica com menos que isto.
+const MENOR_NOME: f32 = 200.0;
+/// Quais colunas cabem. Quem importa menos sai primeiro.
 pub fn colunas(forma: Forma, buscando: bool, largura: f32, l: &[f32; 4]) -> Vec<Coluna> {
     let larga = largura > 820.0;
     let mut v: Vec<(Ordem, &'static str, usize, u8)> = match forma {
@@ -41,7 +44,7 @@ pub fn colunas(forma: Forma, buscando: bool, largura: f32, l: &[f32; 4]) -> Vec<
         _ => vec![(Ordem::Data, t!("Modified"), 0, 2), (Ordem::Tamanho, t!("Size"), 2, 1)],
     };
     let soma = |v: &[(Ordem, &str, usize, u8)]| v.iter().map(|c| l[c.2] + 12.0).sum::<f32>();
-    while !v.is_empty() && largura - 24.0 - soma(&v) < 200.0 {
+    while !v.is_empty() && largura - 24.0 - soma(&v) < MENOR_NOME {
         let pior = v.iter().map(|c| c.3).max();
         v.retain(|c| Some(c.3) != pior);
     }
@@ -54,11 +57,15 @@ pub fn colunas(forma: Forma, buscando: bool, largura: f32, l: &[f32; 4]) -> Vec<
         })
         .collect()
 }
+/// Até onde uma coluna pode crescer sem que ela mesma, ou outra, tenha de sair. Sem fração, porque a largura é guardada inteira.
+fn largura_maxima(nome_l: f32, atual: f32) -> f32 {
+    (nome_l + atual - MENOR_NOME).floor().clamp(56.0, 600.0)
+}
 /// O que o mouse fez em um item. Resolvido depois do desenho, com a lista de volta no lugar.
 pub enum Toque {
     Aperta { pos: usize, vazio: bool, duplo: bool },
+    /// O botão subiu no mesmo item em que desceu.
     Solta(usize),
-    Vai(usize),
     Direito(usize),
     Meio(usize),
     Arrasta(usize),
@@ -66,8 +73,9 @@ pub enum Toque {
     Tocar(PathBuf),
     TocarGrupo(usize, bool),
     Faz(Acao),
+    /// Enter no nome, e a saída do campo sem Enter.
     NomePronto,
-    NomeCancelado,
+    NomeLargado,
 }
 
 impl Arquivos {
@@ -80,6 +88,7 @@ impl Arquivos {
         let linhas = matches!(forma, Forma::Detalhes | Forma::Datas | Forma::Lixeira);
         let cols = colunas(forma, buscando, largura, &self.gosto.colunas);
         self.preparar(q, largura, medidas);
+        self.cuidar_do_nome();
         if forma == Forma::Lixeira && !self.a().v().lista.vazia() {
             let f = area.topo(44.0);
             self.faixa_da_lixeira(q, ret(f.x, f.y, largura, f.a));
@@ -91,6 +100,7 @@ impl Arquivos {
         self.altura_miolo = area.a - SOBRA;
         // A lista sai do lugar enquanto é desenhada: assim desenhar pode mexer no resto do programa.
         let mut v = std::mem::take(self.am().vm());
+        self.am().vm().carga = v.carga;
         let chave = id(("miolo", v.carga));
         if q.mods().ctrl && v.estado == Estado::Pronta {
             if let Some(n) = q.roda(area) {
@@ -183,13 +193,19 @@ impl Arquivos {
             q.d.contorno(area.recuar_xy(-2.0, 0.0), q.t.raio(10.0), q.t.destaque, 2.0);
         }
         self.borda_que_rola(q, chave, area, y, total);
-        self.laco_e_fundo(q, &mut v, &fundo, origem);
         *self.am().vm() = v;
         q.barra_rolagem(chave, area);
+        self.no_fundo(q, &fundo, origem);
         for t in toques {
             self.resolver_toque(q, t, origem);
         }
+        self.cercar(q, origem);
+        // Rolou para longe: é como sair do campo.
+        if self.renomeando.as_ref().is_some_and(|r| r.focou && !self.visiveis.iter().any(|v| v.1 == r.quem.id)) {
+            self.largar_nome();
+        }
         if fundo.direito {
+            self.largar_nome();
             self.am().vm().lista.nenhum();
             self.abrir_menu(Qual::Fundo, q.rato().unwrap_or_default());
         }
@@ -203,9 +219,12 @@ impl Arquivos {
         let (ocultos, relogio) = (self.gosto.ocultos, self.relogio);
         let a = self.am();
         let (o, desc) = a.ordem();
-        let modo = Modo { forma: a.forma(), ordem: o, desc, agrupar: a.jeito.agrupar, ocultos, misto: a.misto(), filtro: String::new() };
+        let modo = Modo { forma: a.forma(), ordem: o, desc, agrupar: a.jeito.agrupar, ocultos, misto: a.misto(), filtro: a.filtro().to_string() };
         let buscando = a.buscando();
         let v = a.vm();
+        if v.escolher.as_ref().is_some_and(|e| v.tocada > e.desde) {
+            v.escolher = None;
+        }
         if let Some(t) = v.refazer_em {
             if q.agora >= t {
                 v.refazer_em = None;
@@ -215,25 +234,20 @@ impl Arquivos {
             }
         }
         // Resultados de busca chegam aos poucos: reordenar cem mil a cada lote travaria.
-        let mut mudou = false;
+        let (mut mudou, mut surgiu) = (false, None);
         if v.sujo {
-            let tinha = !v.lista.vazia();
             v.lista.arrumar(&Modo { ocultos: ocultos || buscando, ..modo.clone() }, &relogio);
             v.sujo = false;
             v.arrumacoes += 1;
             mudou = true;
-            if !v.escolher.is_empty() {
-                if v.lista.escolher_nomes(&v.escolher).is_some() {
-                    v.escolher.clear();
-                    v.mostrar = true;
-                    // Quem voltou para esta pasta já tem a rolagem certa.
-                    if !tinha && v.rola.is_some_and(|y| y > 0.0) {
-                        v.mostrar = false;
-                    }
-                } else if v.estado != Estado::Carregando && v.tentou {
-                    v.escolher.clear();
+            if let Some(mut e) = v.escolher.take() {
+                if let Some(pos) = v.lista.escolher_nomes(&mut e.nomes, e.achou) {
+                    v.mostrar |= e.mostrar && !e.achou;
+                    e.achou = true;
+                    surgiu = e.criando.take().map(|c| (pos, c));
                 }
-                v.tentou = !v.escolher.is_empty() && v.estado != Estado::Carregando;
+                // Os que faltam podem vir no próximo aviso do disco.
+                v.escolher = Some(e).filter(|e| !e.achou || !e.nomes.is_empty());
             }
         }
         if mudou || v.largura != largura || v.medida != m.tam {
@@ -242,16 +256,28 @@ impl Arquivos {
             let l = &v.lista;
             v.arranjo = Arranjo::novo(&l.grupos, largura, &m, |p| aspecto(l.em(p)));
         }
-        if mudou {
-            if let Some(p) = self.renomear_ao_surgir.clone() {
-                let base = self.base();
-                let l = &self.a().v().lista;
-                if let Some(pos) = (0..l.len()).find(|k| l.em(*k).is_some_and(|i| mesmo(&i.onde(&base), &p))) {
-                    self.renomear_ao_surgir = None;
-                    self.renomear_em(pos);
-                }
+        if let Some((pos, c)) = surgiu {
+            self.renomear_em(pos);
+            if let Some(r) = self.renomeando.as_mut().filter(|_| !c.letras.is_empty()) {
+                r.campo.inserir(&c.letras, true);
+            }
+            if c.pronto {
+                self.confirmar_nome();
             }
         }
+    }
+    /// O campo do nome só existe enquanto o item dele estiver à vista.
+    fn cuidar_do_nome(&mut self) {
+        let Some(r) = &self.renomeando else { return };
+        let (v, id) = (self.a().v(), r.quem.id);
+        if v.carga != r.quem.carga || v.lista.pos(id).is_some() {
+            return;
+        }
+        if v.lista.itens.iter().any(|i| i.id == id) {
+            return self.largar_nome();
+        }
+        self.renomeando = None;
+        self.avisar(t!("The file no longer exists"));
     }
     /// Arrastar perto da beirada rola a lista.
     fn borda_que_rola(&mut self, q: &mut Quadro, chave: Id, area: Ret, y: f32, total: f32) {
@@ -267,54 +293,90 @@ impl Arquivos {
             q.animar();
         }
     }
-    fn laco_e_fundo(&mut self, q: &mut Quadro, v: &mut Vista, s: &Resposta, origem: (f32, f32)) {
-        let m = q.mods();
-        if s.apertou && !m.ctrl && !m.shift {
-            v.lista.nenhum();
+    /// O botão desceu onde não há item: tira a seleção, e arrastar dali faz um laço.
+    fn no_fundo(&mut self, q: &mut Quadro, s: &Resposta, origem: (f32, f32)) {
+        if s.apertou {
+            let m = q.mods();
+            self.apertou_em = q.rato().map_or((0.0, 0.0), |p| (p.0 - origem.0, p.1 - origem.1));
+            self.gesto.no_fundo(self.soma(m));
+            if !m.ctrl && !m.shift {
+                self.am().vm().lista.nenhum();
+            }
+        } else if s.arrasta.is_some() {
+            let f = self.gesto.andou(None, true);
+            self.obedecer(q, f);
         }
-        if let (Some((dx, dy)), None, Some(p)) = (s.arrasta, &self.laco, q.rato()) {
-            let antes = v.lista.itens.iter().filter(|i| i.sel).map(|i| i.id).collect();
-            self.laco = Some(Laco { de: (p.0 - dx - origem.0, p.1 - dy - origem.1), antes });
+    }
+    /// Quem já está escolhido, se o gesto soma à seleção.
+    fn soma(&self, m: Mods) -> Vec<u32> {
+        let itens = if m.ctrl || m.shift { &self.a().v().lista.itens[..] } else { &[] };
+        itens.iter().filter(|i| i.sel).map(|i| i.id).collect()
+    }
+    /// Com o laço aberto, a seleção é o que ele cerca e mais o que já havia.
+    fn cercar(&mut self, q: &Quadro, origem: (f32, f32)) {
+        let (Some(l), Some(p)) = (self.laco.take(), q.rato()) else { return };
+        let v = self.am().vm();
+        v.lista.marcar(&v.arranjo.dentro(entre(l.de, (p.0 - origem.0, p.1 - origem.1))), &l.antes);
+        self.laco = Some(l);
+    }
+    /// Faz o que o gesto pediu. O item pode já não estar na lista.
+    pub fn obedecer(&mut self, q: &mut Quadro, f: Faz) {
+        let v = self.a().v();
+        let pos = |x: Quem| if x.carga == v.carga { v.lista.pos(x.id) } else { None };
+        match f {
+            Faz::Nada => {}
+            Faz::Clicar { quem, ctrl, shift } => {
+                if let Some(p) = pos(quem) {
+                    self.am().vm().lista.clicar(p, ctrl, shift);
+                }
+            }
+            Faz::Abrir(quem) => {
+                if let Some(p) = pos(quem) {
+                    self.am().vm().lista.so(p);
+                    self.fazer(q, Acao::Abrir);
+                }
+            }
+            Faz::Levar(_) => {
+                let itens = self.excluiveis();
+                let caminhos = itens.iter().map(|i| i.caminho.clone()).collect();
+                self.arrastando = Some(Arrastando { itens, caminhos });
+            }
+            Faz::Cercar(antes) => {
+                self.laco = Some(Laco { de: self.apertou_em, antes });
+                q.animar();
+            }
+            Faz::Voltar(antes) => self.am().vm().lista.marcar(&[], &antes),
+            Faz::Largar => {
+                if let Some(p) = q.rato() {
+                    self.soltou(p, q.mods());
+                }
+            }
         }
-        let Some(l) = &self.laco else { return };
-        if self.soltou_agora {
-            self.laco = None;
-            return;
-        }
-        let Some(p) = q.rato() else { return };
-        let f = entre(l.de, (p.0 - origem.0, p.1 - origem.1));
-        v.lista.marcar(&v.arranjo.dentro(f), &l.antes);
+    }
+    /// Esc, o outro botão ou o mouse que saiu da janela: o gesto é cancelado, e nada vale até o botão subir.
+    pub fn desistir(&mut self, q: &mut Quadro) {
+        self.arrastando = None;
+        self.laco = None;
+        let f = self.gesto.desistir();
+        self.obedecer(q, f);
     }
     fn resolver_toque(&mut self, q: &mut Quadro, t: Toque, origem: (f32, f32)) {
-        let m = q.mods();
         let inicio = self.a().local == Local::Inicio && !self.a().buscando();
+        let quem = |v: &Vista, pos| v.lista.em(pos).map(|i| Quem { carga: v.carga, id: i.id });
         match t {
             Toque::Aperta { pos, vazio, duplo } => {
-                let l = &mut self.am().vm().lista;
-                let Some(i) = l.em(pos) else { return };
-                let (chave, ja) = (i.id, i.sel);
-                if duplo && !m.ctrl && !m.shift {
-                    l.so(pos);
-                    return self.fazer(q, Acao::Abrir);
-                }
-                // Se já estava escolhido, espera soltar: pode ser o começo de um arraste com todos.
-                if m.ctrl || m.shift || !ja {
-                    l.clicar(pos, m.ctrl, m.shift);
-                }
-                self.aperto = Some(Aperto { id: chave, ja_estava: ja, vazio });
-                self.foco_item = self.id_item(chave);
+                let (m, v) = (q.mods(), self.a().v());
+                let (Some(quem), l) = (quem(v, pos), &v.lista) else { return };
+                let um_clique = l.grupo_de(pos).is_some_and(|g| l.grupos[g].celula == Celula::Fixada);
+                let a = Aperto { quem, ja: l.em(pos).is_some_and(|i| i.sel), vazio, um_clique, ctrl: m.ctrl, shift: m.shift };
+                self.apertou_em = q.rato().map_or((0.0, 0.0), |p| (p.0 - origem.0, p.1 - origem.1));
+                self.foco_item = self.id_item(quem.id);
+                let f = self.gesto.no_item(a, duplo, self.soma(m));
+                self.obedecer(q, f);
             }
-            Toque::Solta(pos) => {
-                let a = self.aperto.take();
-                if self.laco.is_none() && self.arrastando.is_none() && !m.ctrl && !m.shift && a.is_some_and(|a| a.ja_estava) {
-                    self.am().vm().lista.so(pos);
-                }
-            }
-            Toque::Vai(pos) => {
-                self.am().vm().lista.so(pos);
-                self.fazer(q, Acao::Abrir);
-            }
+            Toque::Solta(pos) => self.soltou_em = quem(self.a().v(), pos),
             Toque::Direito(pos) => {
+                self.largar_nome();
                 let l = &mut self.am().vm().lista;
                 if !l.em(pos).is_some_and(|i| i.sel) {
                     l.so(pos);
@@ -328,25 +390,12 @@ impl Arquivos {
                 }
             }
             Toque::Arrasta(pos) => {
-                if self.laco.is_some() || self.arrastando.is_some() {
-                    return;
-                }
-                let Some(a) = self.aperto else { return };
-                let l = &self.a().v().lista;
-                let Some(i) = l.em(pos) else { return };
-                if a.vazio && !a.ja_estava {
-                    // Começou no vazio da linha, longe do nome: é um laço, não um arraste.
-                    let (Some(p), Some(r)) = (q.rato(), self.rets.iter().find(|r| r.0 == a.id)) else { return };
-                    self.laco = Some(Laco { de: (p.0.max(r.1.x) - origem.0, r.1.meio().1 - origem.1), antes: vec![] });
-                    return;
-                }
+                let v = self.a().v();
+                let Some(i) = v.lista.em(pos) else { return };
                 // Levar "Documentos" ou um disco embora por engano seria um desastre.
-                if matches!(i.tipo, Tipo::Disco | Tipo::Computador | Tipo::Aparelho) || (inicio && i.pasta) || self.renomeando.is_some() {
-                    return;
-                }
-                let itens = self.escolhidos();
-                let caminhos = itens.iter().map(|i| i.caminho.clone()).collect();
-                self.arrastando = Some(Arrastando { itens, caminhos });
+                let fixo = matches!(i.tipo, Tipo::Disco | Tipo::Computador | Tipo::Aparelho) || (inicio && i.pasta) || self.renomeando.is_some();
+                let f = self.gesto.andou(quem(v, pos), !fixo);
+                self.obedecer(q, f);
             }
             Toque::Grupo(g) => {
                 let l = &mut self.am().vm().lista;
@@ -375,12 +424,12 @@ impl Arquivos {
             }
             Toque::Faz(a) => self.fazer(q, a),
             Toque::NomePronto => {
-                self.confirmar_nome();
+                if self.confirmar_nome() {
+                    self.am().vm().mostrar = true;
+                    self.focar_conteudo(q);
+                }
             }
-            Toque::NomeCancelado => {
-                self.renomeando = None;
-                self.focar_conteudo(q);
-            }
+            Toque::NomeLargado => self.largar_nome(),
         }
     }
 
@@ -433,8 +482,7 @@ impl Arquivos {
             }
             if let (Some((dx, _)), Some((n, de))) = (s.arrasta, self.coluna) {
                 if n == c.n {
-                    let max = (nome_l + c.l - 160.0).max(60.0);
-                    let nova = (de - dx).clamp(56.0, max.min(600.0));
+                    let nova = (de - dx).clamp(56.0, largura_maxima(nome_l, c.l));
                     if s.soltou {
                         self.gosto.colunas[n] = de;
                         self.mudar_gosto(|g| g.colunas[n] = nova.round());
@@ -525,6 +573,7 @@ impl Arquivos {
                 };
                 (Figura::Lupa, if t.is_empty() { t!("Nothing found").into() } else { tf!("Nothing found for “{t}”", t) }, texto.into(), None)
             }
+            Estado::Pronta if !self.a().filtro().is_empty() => (Figura::Lupa, tf!("Nothing found for “{t}”", t = self.a().filtro()), String::new(), None),
             Estado::Pronta if v.lista.escondidos > 0 => {
                 let n = v.lista.escondidos;
                 let t = if n == 1 { t!("There's 1 hidden file here.").into() } else { tf!("There are {} hidden files here."; milhar(n as u64)) };
@@ -675,6 +724,16 @@ mod testes {
                     assert!(c[0].x >= 200.0);
                 }
                 assert!(c.windows(2).all(|w| (w[0].x + w[0].l + 12.0 - w[1].x).abs() < 0.1));
+            }
+        }
+        // Alargada o quanto se deixa, nenhuma coluna sai, nem a janela com fração.
+        for l in [420.0, 431.3, 600.0, 830.7, 2000.0] {
+            for n in 0..4 {
+                let mut g = LARGURAS;
+                let antes = colunas(Forma::Detalhes, false, l, &g);
+                let Some(c) = antes.iter().find(|c| c.n == n) else { continue };
+                g[n] = largura_maxima(antes[0].x - 24.0, c.l).round();
+                assert!(g[n] + 1.0 >= c.l && colunas(Forma::Detalhes, false, l, &g).len() == antes.len(), "{l} {n}");
             }
         }
         assert_eq!(colunas(Forma::Detalhes, false, 500.0, &LARGURAS).len(), 2);

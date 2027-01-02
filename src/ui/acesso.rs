@@ -23,10 +23,11 @@ impl Peca {
         janela::ler_nucleo(self.h(), f).ok_or_else(sumiu)
     }
     fn zona(&self) -> Result<Zona> { self.ler(|n| n.zonas.iter().find(|z| z.id == self.id).cloned())?.ok_or_else(sumiu) }
+    fn pedir(&self, p: janela::PedidoAcesso) -> Result<()> { if janela::pedir(self.h(), p) { Ok(()) } else { Err(sumiu()) } }
     fn outra(&self, id: Id) -> Result<IRawElementProviderFragment> { Ok(Peca { j: self.j, id }.into()) }
     /// A primeira ou a última peça, ou a vizinha desta.
     fn vizinha(&self, frente: bool) -> Result<IRawElementProviderFragment> {
-        let l: Vec<Id> = self.ler(|n| n.zonas.iter().filter(|z| conta(z)).map(|z| z.id).collect())?;
+        let l: Vec<Id> = self.ler(|n| n.ao_alcance().iter().filter(|z| conta(z)).map(|z| z.id).collect())?;
         let i = l.iter().position(|i| *i == self.id); let alvo = match (i, frente) { (None, true) => l.first(), (None, false) => l.last(), (Some(i), true) => l.get(i + 1), (Some(i), false) => i.checked_sub(1).and_then(|i| l.get(i)) };
         // Vazio com sucesso é como a interface diz "não há".
         self.outra(*alvo.ok_or_else(Error::empty)?)
@@ -64,7 +65,7 @@ impl IRawElementProviderFragment_Impl for Peca_Impl {
         Ok(UiaRect { left: p.x as f64 + (r.x * e) as f64, top: p.y as f64 + (r.y * e) as f64, width: (r.l * e) as f64, height: (r.a * e) as f64 })
     }
     fn GetEmbeddedFragmentRoots(&self) -> Result<*mut SAFEARRAY> { Err(Error::empty()) }
-    fn SetFocus(&self) -> Result<()> { if self.id != 0 { janela::pedir(self.h(), janela::PedidoAcesso::Foco(self.id)); } Ok(()) }
+    fn SetFocus(&self) -> Result<()> { if self.id == 0 { return Ok(()); } self.pedir(janela::PedidoAcesso::Foco(self.id)) }
     fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> { Ok(Peca { j: self.j, id: 0 }.into()) }
 }
 impl IRawElementProviderFragmentRoot_Impl for Peca_Impl {
@@ -75,18 +76,18 @@ impl IRawElementProviderFragmentRoot_Impl for Peca_Impl {
     fn GetFocus(&self) -> Result<IRawElementProviderFragment> { match self.ler(|n| n.foco)? { 0 => Err(Error::empty()), i => self.outra(i) } }
 }
 // As ações só são anotadas aqui e acontecem depois: quem pediu não pode ficar preso esperando um diálogo fechar.
-impl IInvokeProvider_Impl for Peca_Impl { fn Invoke(&self) -> Result<()> { self.zona()?; janela::pedir(self.h(), janela::PedidoAcesso::Acionar(self.id)); Ok(()) } }
+impl IInvokeProvider_Impl for Peca_Impl { fn Invoke(&self) -> Result<()> { self.zona()?; self.pedir(janela::PedidoAcesso::Acionar(self.id)) } }
 impl IToggleProvider_Impl for Peca_Impl {
     fn Toggle(&self) -> Result<()> { self.Invoke() }
     fn ToggleState(&self) -> Result<ToggleState> { Ok(if self.zona()?.estado == Estado::Ligado(true) { ToggleState_On } else { ToggleState_Off }) }
 }
 impl IRangeValueProvider_Impl for Peca_Impl {
-    fn SetValue(&self, v: f64) -> Result<()> { if !(0.0..=100.0).contains(&v) { return Err(E_INVALIDARG.into()); } janela::pedir(self.h(), janela::PedidoAcesso::Valor(self.id, v as f32 / 100.0)); Ok(()) }
+    fn SetValue(&self, v: f64) -> Result<()> { if !(0.0..=100.0).contains(&v) { return Err(E_INVALIDARG.into()); } self.pedir(janela::PedidoAcesso::Valor(self.id, v as f32 / 100.0)) }
     fn Value(&self) -> Result<f64> { match self.zona()?.estado { Estado::Valor(v) => Ok((v as f64 * 100.0).round()), _ => Err(sumiu()) } }
     fn IsReadOnly(&self) -> Result<BOOL> { Ok(false.into()) } fn Maximum(&self) -> Result<f64> { Ok(100.0) } fn Minimum(&self) -> Result<f64> { Ok(0.0) } fn LargeChange(&self) -> Result<f64> { Ok(10.0) } fn SmallChange(&self) -> Result<f64> { Ok(5.0) }
 }
 impl IValueProvider_Impl for Peca_Impl {
-    fn SetValue(&self, v: &PCWSTR) -> Result<()> { let t = if v.is_null() { String::new() } else { unsafe { v.to_string()? } }; janela::pedir(self.h(), janela::PedidoAcesso::Texto(self.id, t.into())); Ok(()) }
+    fn SetValue(&self, v: &PCWSTR) -> Result<()> { let t = if v.is_null() { String::new() } else { unsafe { v.to_string()? } }; self.pedir(janela::PedidoAcesso::Texto(self.id, t.into())) }
     fn Value(&self) -> Result<BSTR> { match self.zona()?.estado { Estado::Texto(t) => Ok(BSTR::from(&*t)), _ => Err(sumiu()) } }
     fn IsReadOnly(&self) -> Result<BOOL> { Ok(false.into()) }
 }

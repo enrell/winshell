@@ -2,7 +2,11 @@
 //! Windows que mude o lugar delas, sem esperar resposta, então um programa travado não trava ninguém. A única pergunta que se faz a uma
 //! janela é o menor tamanho que ela aceita, a mesma que o Windows faz quando você puxa a borda, e com prazo curto.
 //! `unsafe` aqui: perguntas e pedidos simples ao Windows sobre janelas que podem sumir a qualquer momento; todos toleram isso.
-use super::{ajudante, janelas, rolar::Caixa};
+use super::{
+    ajudante, janelas,
+    monitores::{self, Monitor},
+    rolar::Caixa,
+};
 use std::{
     collections::HashMap,
     sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError},
@@ -13,9 +17,10 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
+pub use winshell::lugares::de_administrador;
 use winshell::{
     maos::{Como, Lugar, Recado},
     tela::Preferencias,
@@ -30,12 +35,17 @@ const DURA_IMPULSO: f32 = 0.36;
 /// Quanto esperar para olhar se todas chegaram, e quantas vezes insistir com uma lenta antes de acreditar que ela não encolhe mais.
 const OLHAR: Duration = Duration::from_millis(180);
 const INSISTIR: u32 = 5;
+/// De quanto em quanto tempo olhar se a que parou de responder já voltou.
+const PARADA: Duration = Duration::from_secs(1);
 
 fn hwnd(h: isize) -> HWND {
     HWND(h as _)
 }
 fn caixa(r: RECT) -> Caixa {
     Caixa { x: r.left, y: r.top, l: r.right - r.left, a: r.bottom - r.top }
+}
+fn ret(c: Caixa) -> RECT {
+    RECT { left: c.x, top: c.y, right: c.direita(), bottom: c.base() }
 }
 fn estilo(h: HWND) -> (u32, u32) {
     unsafe { (GetWindowLongPtrW(h, GWL_STYLE) as u32, GetWindowLongPtrW(h, GWL_EXSTYLE) as u32) }
@@ -53,9 +63,43 @@ pub fn monitor() -> (Caixa, Caixa) {
         (caixa(i.rcMonitor), caixa(i.rcWork))
     }
 }
-/// Só há um monitor: o que sai pelos lados não aparece em outro.
-pub fn um_monitor() -> bool {
-    unsafe { GetSystemMetrics(SM_CMONITORS) <= 1 }
+unsafe fn monitor_por(m: HMONITOR) -> Monitor {
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let (mut x, mut y) = (96, 96);
+    let _ = GetMonitorInfoW(m, &mut i);
+    let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+    Monitor { tela: caixa(i.rcMonitor), livre: caixa(i.rcWork), escala: x.max(48) as f32 / 96.0 }
+}
+pub fn monitores() -> Vec<Monitor> {
+    unsafe extern "system" fn um(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
+        (*(l.0 as *mut Vec<Monitor>)).push(monitor_por(m));
+        true.into()
+    }
+    let mut v = vec![];
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(um), LPARAM(&mut v as *mut _ as isize));
+    }
+    v
+}
+/// O monitor em que está a maior parte da janela, do retângulo ou do ponto; fora de todos, o mais próximo.
+pub fn monitor_de(h: isize) -> Monitor {
+    unsafe { monitor_por(MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST)) }
+}
+pub fn monitor_da(r: Caixa) -> Monitor {
+    unsafe { monitor_por(MonitorFromRect(&ret(r), MONITOR_DEFAULTTONEAREST)) }
+}
+pub fn monitor_em((x, y): (i32, i32)) -> Monitor {
+    unsafe { monitor_por(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST)) }
+}
+/// O monitor da janela e o daquele lado (-1 ou 1), se houver.
+pub fn ao_lado(h: isize, lado: i32) -> Option<(Monitor, Monitor)> {
+    let de = monitor_de(h);
+    Some((de, monitores::vizinho(&monitores(), &de, lado)?))
+}
+/// Os monitores em que a barra não está.
+pub fn outros() -> Vec<Caixa> {
+    let eu = monitor().0;
+    monitores().into_iter().map(|m| m.tela).filter(|t| *t != eu).collect()
 }
 pub fn ponteiro() -> (i32, i32) {
     let mut p = POINT::default();
@@ -69,7 +113,7 @@ pub fn existe(h: isize) -> bool {
 }
 /// À mostra: nem minimizada, nem escondida, nem em outra área do Windows.
 pub fn a_mostra(h: isize) -> bool {
-    let w = hwnd(h);
+    let w = hwnd(janelas::copia(h));
     unsafe {
         let mut oculta = 0u32;
         let _ = DwmGetWindowAttribute(w, DWMWA_CLOAKED, &mut oculta as *mut _ as _, 4);
@@ -78,28 +122,28 @@ pub fn a_mostra(h: isize) -> bool {
 }
 /// Fechada, escondida ou minimizada. Estar em outra área do Windows não conta.
 pub fn foi_embora(h: isize) -> bool {
-    let w = hwnd(h);
+    let w = hwnd(janelas::copia(h));
     unsafe { !IsWindow(Some(w)).as_bool() || !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() }
 }
+/// Entra na arrumação? Ela é só do monitor da barra: nos outros, as janelas ficam onde você as pôs.
 pub fn serve(h: isize) -> bool {
+    no_principal(h) && obedece(h)
+}
+/// Uma janela comum, em qualquer monitor, que dá para mover.
+pub fn obedece(h: isize) -> bool {
     comum(h) && (!de_administrador(h) || ajudante::pronto())
 }
-/// Janelas comuns, que mudam de tamanho. Diálogos, avisos, janelas sempre por cima e as de outro monitor ficam onde estão.
+pub fn no_principal(h: isize) -> bool {
+    unsafe { MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST) == MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) }
+}
+/// Janelas comuns, que mudam de tamanho. Diálogos, avisos e janelas sempre por cima ficam onde estão.
 pub fn comum(h: isize) -> bool {
     let w = hwnd(h);
     let (e, x) = estilo(w);
     if e & WS_THICKFRAME.0 == 0 || e & WS_CHILD.0 != 0 || x & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW).0 != 0 {
         return false;
     }
-    unsafe {
-        if GetWindow(w, GW_OWNER).is_ok_and(|d| !d.is_invalid()) || matches!(classe(w).as_str(), "#32770" | "OperationStatusWindow" | "Shell_TrayWnd") {
-            return false;
-        }
-        if MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) != MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) {
-            return false;
-        }
-    }
-    true
+    unsafe { GetWindow(w, GW_OWNER) }.map_or(true, |d| d.is_invalid()) && !matches!(classe(w).as_str(), "#32770" | "OperationStatusWindow" | "Shell_TrayWnd")
 }
 /// Dá para levar com Win e o mouse: qualquer janela de programa com título ou borda, em qualquer monitor, menos as de tela cheia.
 pub fn arrastavel(h: isize) -> bool {
@@ -121,11 +165,6 @@ pub fn inteira(h: isize) -> Option<Caixa> {
 pub fn levar(h: isize, x: i32, y: i32) {
     por(h, Caixa { x, y, ..Default::default() }, [0; 4], true);
 }
-/// Aberta como administrador: não obedece a um programa que não é, só ao ajudante.
-pub fn de_administrador(h: isize) -> bool {
-    let nada = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | SWP_NOSENDCHANGING;
-    unsafe { SetWindowPos(hwnd(h), None, 0, 0, 0, 0, nada) }.is_err_and(|e| e.code() == E_ACCESSDENIED)
-}
 /// O que se vê da janela e quanto a moldura invisível passa disso em cada lado (esquerda, topo, direita, base).
 fn visivel(h: isize) -> Option<(Caixa, [i32; 4])> {
     let (mut r, mut v) = (RECT::default(), RECT::default());
@@ -143,12 +182,10 @@ pub fn lugar(h: isize) -> Option<Caixa> {
 pub fn maximizada(h: isize) -> bool {
     unsafe { IsZoomed(hwnd(h)).as_bool() }
 }
-/// Vídeo ou jogo cobrindo a tela inteira, sem título.
+/// Vídeo ou jogo do tamanho da tela inteira, sem título: a do monitor da barra, mesmo esperando fora dele, ou a do monitor em que está.
 pub fn tela_cheia(h: isize) -> bool {
-    let (m, _) = monitor();
-    let mut r = RECT::default();
-    let _ = unsafe { GetWindowRect(hwnd(h), &mut r) };
-    r.right - r.left >= m.l && r.bottom - r.top >= m.a && estilo(hwnd(h)).0 & WS_CAPTION.0 != WS_CAPTION.0
+    let r = inteira(h).unwrap_or_default();
+    estilo(hwnd(h)).0 & WS_CAPTION.0 != WS_CAPTION.0 && [monitor().0, monitor_de(h).tela].iter().any(|m| r.l >= m.l && r.a >= m.a)
 }
 /// Deixa de estar maximizada, sem tomar o teclado de ninguém.
 pub fn restaurar(h: isize) {
@@ -162,45 +199,54 @@ pub fn restaurar(h: isize) {
         let _ = ShowWindowAsync(hwnd(h), SW_SHOWNOACTIVATE);
     }
 }
-pub fn minimizar(h: isize) {
-    unsafe {
-        let _ = ShowWindowAsync(hwnd(h), SW_MINIMIZE);
+/// Maximiza no monitor em que ela está ou, com `solta`, no monitor desse lugar, que é onde ela fica quando deixar de estar maximizada.
+pub fn maximizar(h: isize, solta: Option<Caixa>) {
+    if let Some(r) = solta {
+        // O Windows não leva uma maximizada de um monitor para outro: antes ela se solta lá.
+        return por_estado(h, Some(r), &[SW_SHOWNORMAL, SW_SHOWMAXIMIZED]);
     }
-}
-pub fn maximizar(h: isize) {
     if de_administrador(h) {
-        let r = normal(h).unwrap_or_default();
-        return ajudante::mandar(Recado::Devolver { h: h as i64, r: Lugar { x: r.x, y: r.y, l: r.l, a: r.a }, como: Como::Maximizada });
+        return por_estado(h, None, &[SW_SHOWMAXIMIZED]);
     }
     unsafe {
         let _ = ShowWindowAsync(hwnd(h), SW_MAXIMIZE);
     }
 }
-/// O que se vê dela quando não está maximizada, mesmo que esteja agora.
+/// Deixa a janela solta em `r`, que conta a moldura invisível, mesmo que ela esteja maximizada.
+pub fn soltar_em(h: isize, r: Caixa) {
+    por_estado(h, Some(r), &[SW_SHOWNORMAL]);
+}
+fn por_estado(h: isize, r: Option<Caixa>, estados: &[SHOW_WINDOW_CMD]) {
+    let Some(p) = guardar(h) else { return };
+    for e in estados {
+        devolver(h, &WINDOWPLACEMENT { rcNormalPosition: r.map_or(p.rcNormalPosition, ret), showCmd: e.0 as u32, ..p });
+    }
+}
+/// Onde ela fica quando não está maximizada, mesmo que esteja agora. Com a moldura invisível nos dois casos: contada em um só, a janela
+/// cresceria um pouco a cada ida e volta.
 pub fn normal(h: isize) -> Option<Caixa> {
     if !maximizada(h) {
-        return lugar(h);
+        return inteira(h);
     }
     Some(caixa(guardar(h)?.rcNormalPosition)).filter(|r| r.l > 0 && r.a > 0)
 }
-/// Leva a janela para o monitor daquele lado, no mesmo ponto dele. Sem outro monitor, nada muda.
-pub fn outro_monitor(h: isize, lado: i8) {
-    unsafe extern "system" fn um(_: HMONITOR, _: HDC, r: *mut RECT, l: LPARAM) -> BOOL {
-        (*(l.0 as *mut Vec<Caixa>)).push(caixa(*r));
-        true.into()
+/// O que se verá dela em `r`, que conta a moldura. Maximizada, ela não tem moldura para medir.
+pub fn sem_moldura(h: isize, r: Caixa) -> Caixa {
+    let [e, t, d, b] = visivel(h).map_or([0; 4], |v| v.1);
+    Caixa { x: r.x + e, y: r.y + t, l: r.l - e - d, a: r.a - t - b }
+}
+/// Leva uma janela solta para outro monitor. A maximizada chega maximizada.
+pub fn levar_para(h: isize, de: &Monitor, para: &Monitor) {
+    if maximizada(h) {
+        return maximizar(h, normal(h).map(|r| monitores::levar(r, de, para)));
     }
-    let mut v: Vec<Caixa> = vec![];
     let Some((r, m)) = visivel(h) else { return };
-    unsafe {
-        let _ = EnumDisplayMonitors(None, None, Some(um), LPARAM(&mut v as *mut _ as isize));
-    }
-    v.sort_by_key(|m| (m.x, m.y));
-    let meio = (r.x + r.l / 2, r.y + r.a / 2);
-    let Some(i) = v.iter().position(|m| meio.0 >= m.x && meio.0 < m.direita() && meio.1 >= m.y && meio.1 < m.base()) else { return };
-    let Some(j) = i.checked_add_signed(lado as isize).filter(|j| *j < v.len()) else { return };
-    let x = (r.x - v[i].x).min((v[j].l - r.l).max(0)) + v[j].x;
-    let y = (r.y - v[i].y).min((v[j].a - r.a).max(0)) + v[j].y;
-    por(h, Caixa { x, y, ..r }, m, true);
+    chegar(h, monitores::levar(r, de, para), m, false);
+}
+/// Primeiro o lugar, depois o tamanho: em um monitor de outra escala o programa muda o próprio tamanho assim que chega.
+fn chegar(h: isize, c: Caixa, m: [i32; 4], so_lugar: bool) {
+    por(h, c, m, true);
+    por(h, c, m, so_lugar);
 }
 /// A janela inteira que está embaixo desse ponto da tela.
 pub fn sob((x, y): (i32, i32)) -> isize {
@@ -247,16 +293,16 @@ pub fn largar_teclado() {
 }
 
 // Lugar de antes --------------------------------------------------------------------------------------------------------------
-/// O Windows conta estes lugares a partir da área livre, e ela muda com a barra e o Dock. Aqui ficam guardados a partir da tela.
-fn contar_da_tela(p: &mut WINDOWPLACEMENT, sinal: i32) {
-    let l = monitor().1;
-    let r = &mut p.rcNormalPosition;
-    (r.left, r.right, r.top, r.bottom) = (r.left + l.x * sinal, r.right + l.x * sinal, r.top + l.y * sinal, r.bottom + l.y * sinal);
+/// O Windows conta estes lugares a partir da área livre do monitor em que estão, e ela muda com a barra e o Dock. Aqui ficam guardados a
+/// partir da tela.
+fn contar_da_tela(r: RECT, m: &Monitor, sinal: i32) -> RECT {
+    let (x, y) = ((m.livre.x - m.tela.x) * sinal, (m.livre.y - m.tela.y) * sinal);
+    RECT { left: r.left + x, top: r.top + y, right: r.right + x, bottom: r.bottom + y }
 }
 pub fn guardar(h: isize) -> Option<WINDOWPLACEMENT> {
     let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
     unsafe { GetWindowPlacement(hwnd(h), &mut p) }.ok()?;
-    contar_da_tela(&mut p, 1);
+    p.rcNormalPosition = contar_da_tela(p.rcNormalPosition, &monitor_da(caixa(p.rcNormalPosition)), 1);
     Some(p)
 }
 pub fn devolver(h: isize, p: &WINDOWPLACEMENT) {
@@ -265,7 +311,7 @@ pub fn devolver(h: isize, p: &WINDOWPLACEMENT) {
         return;
     }
     let mut p = *p;
-    contar_da_tela(&mut p, -1);
+    p.rcNormalPosition = contar_da_tela(p.rcNormalPosition, &monitor_da(caixa(p.rcNormalPosition)), -1);
     let mini = unsafe { IsIconic(hwnd(h)) }.as_bool();
     p.flags = WPF_ASYNCWINDOWPLACEMENT;
     p.showCmd = if mini {
@@ -298,10 +344,13 @@ unsafe extern "system" fn uma(h: HWND, l: LPARAM) -> BOOL {
     (*(l.0 as *mut Vec<isize>)).push(h.0 as isize);
     true.into()
 }
-/// Onde uma janela perdida deve reaparecer. `None`: ela já está bem à vista.
-fn de_volta(r: Caixa, tela: Caixa, i: i32) -> Option<Caixa> {
-    let ve = (r.direita().min(tela.direita()) - r.x.max(tela.x), r.base().min(tela.base()) - r.y.max(tela.y));
-    if ve.0 >= 160.min(r.l) && ve.1 >= 80.min(r.a) && r.y > tela.y - 20 {
+/// Onde uma janela perdida deve reaparecer. `None`: ela já está bem à vista em algum monitor.
+fn de_volta(r: Caixa, todos: &[Monitor], tela: Caixa, i: i32) -> Option<Caixa> {
+    let ve = |t: Caixa| {
+        let (l, a) = (r.direita().min(t.direita()) - r.x.max(t.x), r.base().min(t.base()) - r.y.max(t.y));
+        l >= 160.min(r.l) && a >= 80.min(r.a) && r.y > t.y - 20
+    };
+    if todos.iter().any(|m| ve(m.livre)) {
         return None;
     }
     let (l, a) = (r.l.min(tela.l * 9 / 10), r.a.min(tela.a * 9 / 10));
@@ -317,11 +366,11 @@ pub fn resgatar() {
     unsafe {
         let _ = EnumWindows(Some(uma), LPARAM(&mut v as *mut _ as isize));
     }
-    let mut i = 0;
-    for h in v.into_iter().filter(|h| a_mostra(*h) && serve(*h)) {
+    let (mut i, todos, tela) = (0, monitores(), monitor().1);
+    for h in v.into_iter().filter(|h| a_mostra(*h) && obedece(*h)) {
         contornar(h, None);
         let Some((r, m)) = visivel(h) else { continue };
-        if let Some(c) = de_volta(r, monitor().1, i) {
+        if let Some(c) = de_volta(r, &todos, tela, i) {
             i += 1;
             por(h, c, m, false);
         }
@@ -343,6 +392,8 @@ pub struct Pedido {
     pub desliza: bool,
     /// Vê-se quem vai de um lado para o outro da tela. Sem isto, uma área que não é a de antes nem a de agora cruzaria a tela.
     pub atravessa: bool,
+    /// Os monitores por cima dos quais ninguém desliza. O que está neles não tem nada com isto.
+    pub outros: Vec<Caixa>,
     /// Estas janelas dão um impulso para um lado e voltam: mostra para onde a coluna foi quando ela termina no mesmo ponto da tela.
     pub impulso: Option<Impulso>,
 }
@@ -381,7 +432,7 @@ fn nao_vao_caber(p: &Pedido, teimosas: &HashMap<isize, (i32, i32)>, central: isi
     for (h, para) in p.lugares.iter().filter(|x| x.1.cruza(&p.vista)) {
         let Some((de, m)) = visivel(*h).filter(|v| (v.0.l, v.0.a) != (para.l, para.a)) else { continue };
         // Programas ocupados não seguram as outras: sem resposta, vale o que se vir depois.
-        if t.elapsed().as_millis() > 90 || unsafe { IsHungAppWindow(hwnd(*h)) }.as_bool() || tela_cheia(*h) {
+        if t.elapsed().as_millis() > 90 || janelas::parada(*h) || tela_cheia(*h) {
             continue;
         }
         let Some(diz) = minimo_que_diz(*h, m, 40) else { continue };
@@ -416,31 +467,53 @@ fn atravessa(de: Caixa, para: Caixa, v: &Caixa, por_tras: bool) -> bool {
 fn curva(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(4)
 }
+fn invade(c: Caixa, outros: &[Caixa]) -> bool {
+    outros.iter().any(|o| o.cruza(&c))
+}
+/// Vê-se a janela indo? Se não, ou se no caminho há outro monitor, ela aparece já no lugar.
+fn desliza(de: Caixa, para: Caixa, p: &Pedido) -> bool {
+    let (x, y) = (de.x.min(para.x), de.y.min(para.y));
+    let caminho = Caixa { x, y, l: de.direita().max(para.direita()) - x, a: de.base().max(para.base()) - y };
+    p.desliza && !invade(caminho, &p.outros) && atravessa(de, para, &p.vista, p.atravessa)
+}
+/// O lugar de espera é do tamanho da coluna. A de tela cheia, que é maior, encosta nele por fora, para nenhuma ponta aparecer.
+fn esperar(lugar: Caixa, (l, a): (i32, i32), v: &Caixa) -> Caixa {
+    let x = if lugar.direita() <= v.x { lugar.direita() - l } else { lugar.x };
+    let y = if lugar.base() <= v.y { lugar.base() - a } else { lugar.y };
+    Caixa { x, y, l, a }
+}
 /// Põe já no lugar o que ninguém vê andar e devolve o que ainda vai deslizar.
 fn comecar(p: &Pedido) -> Vec<Indo> {
     let mut indo = vec![];
     for &(h, mut para) in &p.lugares {
-        if unsafe { IsHungAppWindow(hwnd(h)) }.as_bool() {
+        let empurra = p.impulso.as_ref().filter(|i| p.desliza && i.janelas.contains(&h));
+        // A que parou não obedece: anda a cópia que o Windows pôs no lugar dela, se já há uma.
+        let anda = janelas::copia(h);
+        if anda == h && janelas::parada(h) {
             continue;
         }
+        let h = anda;
         let Some((de, m)) = visivel(h) else { continue };
         let cheia = tela_cheia(h);
         if cheia {
             let (t, _) = monitor();
-            para = if para.cruza(&p.vista) { t } else { Caixa { l: de.l, a: de.a, ..para } };
+            para = if para.cruza(&p.vista) { t } else { esperar(para, (de.l, de.a), &p.vista) };
         }
         // Quem já vai andar bastante não precisa de empurrão.
-        let impulso = p
-            .impulso
-            .as_ref()
-            .filter(|i| p.desliza && i.janelas.contains(&h) && ((para.x - de.x).abs() as f32) < i.x.abs().max(1.0) && ((para.y - de.y).abs() as f32) < i.y.abs().max(1.0))
+        let impulso = empurra
+            .filter(|i| ((para.x - de.x).abs() as f32) < i.x.abs().max(1.0) && ((para.y - de.y).abs() as f32) < i.y.abs().max(1.0))
+            .filter(|i| !invade(Caixa { x: para.x + i.x as i32, y: para.y + i.y as i32, ..para }, &p.outros))
             .map_or((0.0, 0.0), |i| (i.x, i.y));
         if de == para && impulso == (0.0, 0.0) {
             continue;
         }
         let x = Indo { h, de, para, m, cheia, impulso };
-        if !p.desliza || !atravessa(de, para, &p.vista, p.atravessa) {
-            por(h, para, m, cheia);
+        if !desliza(de, para, p) {
+            if invade(de, &p.outros) || invade(para, &p.outros) {
+                chegar(h, para, m, cheia);
+            } else {
+                por(h, para, m, cheia);
+            }
             continue;
         }
         // O tamanho muda de uma vez, no começo: refazer o desenho a cada quadro custaria caro ao programa.
@@ -475,6 +548,15 @@ fn rodar(rx: Receiver<Pedido>, central: isize) {
             if unsafe { DwmFlush() }.is_err() {
                 std::thread::sleep(Duration::from_millis(15));
             }
+            // Antes de mover mais um quadro: quem saiu da arrumação nesse meio tempo não pode ser puxada de volta.
+            match rx.try_recv() {
+                Ok(n) => {
+                    proximo = Some(n);
+                    break;
+                }
+                Err(TryRecvError::Disconnected) => return,
+                Err(_) => {}
+            }
             let f = t.elapsed().as_secs_f32() / dura;
             let (k, v) = (curva(f), vai_e_volta(f));
             for i in &indo {
@@ -485,21 +567,13 @@ fn rodar(rx: Receiver<Pedido>, central: isize) {
             if f >= 1.0 {
                 break;
             }
-            match rx.try_recv() {
-                Ok(n) => {
-                    proximo = Some(n);
-                    break;
-                }
-                Err(TryRecvError::Disconnected) => return,
-                Err(_) => {}
-            }
         }
         if proximo.is_some() {
             continue;
         }
-        let (mut vez, mut quieto) = (0, true);
-        while vez < INSISTIR {
-            match rx.recv_timeout(OLHAR) {
+        let (mut vez, mut espera, mut quieto) = (0, OLHAR, true);
+        loop {
+            match rx.recv_timeout(espera) {
                 Ok(n) => {
                     proximo = Some(n);
                     break;
@@ -514,20 +588,45 @@ fn rodar(rx: Receiver<Pedido>, central: isize) {
                 continue;
             }
             vez += 1;
-            if conferir(&p, &mut teimosas, vez == INSISTIR, central) {
-                break;
+            match de_novo(vez, conferir(&p, &mut teimosas, vez == INSISTIR, central)) {
+                Some(n) => (vez, espera) = n,
+                None => break,
             }
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Falta {
+    Nada,
+    /// Alguma ainda não obedeceu.
+    Tempo,
+    /// Uma está fora do lugar e o programa dela não responde.
+    Resposta,
+}
+/// Olhar de novo? Com que conta e daqui a quanto tempo. Uma parada não é esquecida: vai para o lugar quando voltar.
+fn de_novo(vez: u32, f: Falta) -> Option<(u32, Duration)> {
+    match f {
+        Falta::Nada => None,
+        Falta::Tempo => (vez < INSISTIR).then_some((vez, OLHAR)),
+        Falta::Resposta => Some((0, PARADA)),
+    }
+}
 /// Depois de tudo parar: quem não coube avisa o mínimo dele, e quem ficou torto é acertado. Um programa ocupado demora a obedecer, e isso
-/// não quer dizer que ele não encolhe: só depois de insistir (`ultima`) o tamanho que ele tem vale como mínimo. Devolve se acabou.
-fn conferir(p: &Pedido, teimosas: &mut HashMap<isize, (i32, i32)>, ultima: bool, central: isize) -> bool {
+/// não quer dizer que ele não encolhe: só depois de insistir (`ultima`) o tamanho que ele tem vale como mínimo.
+fn conferir(p: &Pedido, teimosas: &mut HashMap<isize, (i32, i32)>, ultima: bool, central: isize) -> Falta {
     teimosas.retain(|h, _| existe(*h));
-    let mut acabou = true;
+    let mut falta = Falta::Nada;
     for (h, para) in p.lugares.iter().filter(|x| x.1.cruza(&p.vista)) {
         let Some((r, m)) = visivel(*h) else { continue };
         if !a_mostra(*h) || maximizada(*h) || tela_cheia(*h) || mouse_apertado() {
+            continue;
+        }
+        let torta = (r.x - para.x).abs() > 1 || (r.y - para.y).abs() > 1 || (r.l - para.l).abs() > 1 || (r.a - para.a).abs() > 1;
+        // O tamanho da que parou não diz nada sobre ela.
+        if janelas::parada(*h) {
+            if torta && falta == Falta::Nada {
+                falta = Falta::Resposta;
+            }
             continue;
         }
         let (larga, alta) = (r.l > para.l + 2, r.a > para.a + 2);
@@ -545,14 +644,14 @@ fn conferir(p: &Pedido, teimosas: &mut HashMap<isize, (i32, i32)>, ultima: bool,
                 teimosas.insert(*h, min);
                 avisar_minimo(central, *h, min);
             } else {
-                acabou = false;
+                falta = Falta::Tempo;
                 por(*h, *para, m, false);
             }
-        } else if (r.x - para.x).abs() > 1 || (r.y - para.y).abs() > 1 || (r.l - para.l).abs() > 1 || (r.a - para.a).abs() > 1 {
+        } else if torta {
             por(*h, *para, m, false);
         }
     }
-    acabou
+    falta
 }
 /// A linha que move. Dorme enquanto não há pedido. Solto, espera ela acabar: depois disso nada mais muda de lugar.
 pub struct Mover(Option<Sender<Pedido>>, Option<std::thread::JoinHandle<()>>);
@@ -584,13 +683,72 @@ mod testes {
     #[test]
     fn perdidas_voltam() {
         let c = |x, y| Caixa { x, y, l: 900, a: 700 };
-        assert_eq!(de_volta(c(10, 60), T, 0), None);
+        let m = |livre| Monitor { tela: livre, livre, escala: 1.0 };
+        let um = [m(T)];
+        assert_eq!(de_volta(c(10, 60), &um, T, 0), None);
         for (x, y) in [(0, 1200), (0, -1100), (-1000, 100), (1980, 100), (1900, 100), (5, -300)] {
-            let v = de_volta(c(x, y), T, 3).unwrap();
+            let v = de_volta(c(x, y), &um, T, 3).unwrap();
             assert!(v.x >= T.x && v.y >= T.y && v.direita() <= T.direita() && v.base() <= T.base());
         }
-        let v = de_volta(Caixa { x: 3000, y: 0, l: 4000, a: 3000 }, T, 9).unwrap();
+        let v = de_volta(Caixa { x: 3000, y: 0, l: 4000, a: 3000 }, &um, T, 9).unwrap();
         assert!(v.direita() <= T.direita() && v.base() <= T.base());
+        // À vista em outro monitor ela não está perdida; embaixo de todos, sim, mesmo mais perto do outro que do da barra.
+        let dois = [m(T), m(Caixa { x: 1920, y: 0, l: 1920, a: 1080 })];
+        assert_eq!(de_volta(c(2200, 100), &dois, T, 0), None);
+        assert!(de_volta(c(2200, 1200), &dois, T, 0).is_some_and(|v| v.direita() <= T.direita() && v.y >= T.y));
+    }
+    /// Um monitor ao lado não vê nada passar: quem iria por cima dele aparece já no lugar.
+    #[test]
+    fn nada_desliza_por_cima_do_outro_monitor() {
+        let c = |x, y, l, a| Caixa { x, y, l, a };
+        let p = |outros: &[Caixa]| Pedido { lugares: vec![], vista: T, desliza: true, atravessa: true, outros: outros.to_vec(), impulso: None };
+        let (so, lado) = (p(&[]), p(&[c(1920, 0, 1920, 1080)]));
+        let (a, b, fora, embaixo) = (c(8, 52, 944, 1020), c(968, 52, 944, 1020), c(1980, 52, 944, 1020), c(1980, 1192, 944, 1020));
+        assert!(desliza(a, b, &so) && desliza(b, fora, &so));
+        // Dentro do monitor da barra nada muda; para a direita, só sem vizinho. As áreas descem e sobem na mesma coluna.
+        assert!(desliza(a, b, &lado) && !desliza(b, fora, &lado) && !desliza(b, embaixo, &lado) && !desliza(embaixo, a, &lado));
+        assert!(desliza(a, c(8, 1192, 944, 1020), &lado));
+        assert!(!desliza(a, c(8, 2400, 944, 1020), &p(&[c(0, 1080, 1920, 1080)])));
+        assert!(!desliza(a, b, &Pedido { desliza: false, ..p(&[]) }));
+    }
+    /// Um vídeo em tela cheia é maior do que a coluna dele: esperando ao lado ou em cima, não sobra um pedaço na tela.
+    #[test]
+    fn a_de_tela_cheia_espera_inteira_fora() {
+        let (cheia, tela) = ((1920, 1080), Caixa { x: 0, y: 0, l: 1920, a: 1080 });
+        for (x, y) in [(-1012, 52), (1980, 52), (8, -1088), (8, 1192), (-1012, -1088), (1980, 1192)] {
+            let r = esperar(Caixa { x, y, l: 952, a: 1020 }, cheia, &T);
+            assert!(!r.cruza(&tela) && (r.l, r.a) == cheia, "{x},{y}: {r:?}");
+        }
+    }
+    /// O Windows conta a partir da área livre de cada monitor; o da barra começa embaixo dela.
+    #[test]
+    fn lugares_guardados_contam_da_tela() {
+        let m = |tela: Caixa, livre| Monitor { tela, livre, escala: 1.0 };
+        let da_barra = m(Caixa { x: 0, y: 0, l: 1920, a: 1080 }, T);
+        let outro = m(Caixa { x: 1920, y: -200, l: 2560, a: 1440 }, Caixa { x: 1970, y: -200, l: 2510, a: 1400 });
+        let r = RECT { left: 2000, top: 100, right: 2900, bottom: 800 };
+        assert_eq!(contar_da_tela(r, &da_barra, 1), RECT { left: 2000, top: 144, right: 2900, bottom: 844 });
+        assert_eq!(contar_da_tela(r, &outro, 1), RECT { left: 2050, top: 100, right: 2950, bottom: 800 });
+        for m in [da_barra, outro] {
+            assert_eq!(contar_da_tela(contar_da_tela(r, &m, 1), &m, -1), r);
+        }
+    }
+    /// Maximizar e voltar não muda o tamanho de antes: a moldura invisível conta nos dois estados.
+    #[test]
+    fn o_lugar_de_antes_nao_cresce() {
+        unsafe {
+            let h = CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), w!("teste"), WS_OVERLAPPEDWINDOW, -20000, 3000, 500, 400, None, None, None, None).unwrap();
+            let i = h.0 as isize;
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            let (r, ve) = (normal(i).unwrap(), lugar(i).unwrap());
+            assert!(ve.l < r.l, "sem moldura invisível este teste não prova nada");
+            assert_eq!(sem_moldura(i, r), ve);
+            // Só o estilo muda: ela continua longe da tela.
+            SetWindowLongPtrW(h, GWL_STYLE, GetWindowLongPtrW(h, GWL_STYLE) | WS_MAXIMIZE.0 as isize);
+            assert!(maximizada(i));
+            assert_eq!(normal(i), Some(r));
+            let _ = DestroyWindow(h);
+        }
     }
     #[test]
     fn a_curva_chega() {
@@ -658,7 +816,7 @@ mod testes {
             let vista = Caixa { x: -20000, y: 2000, l: 1920, a: 1036 };
             let alvo = |x| Caixa { x: -20000 + x, y: 2010, l: 500, a: 400 };
             let m = Mover::novo(central.0 as isize);
-            m.mandar(Pedido { lugares: vec![(a.0 as isize, alvo(8)), (b.0 as isize, alvo(620))], vista, desliza: false, atravessa: true, impulso: None });
+            m.mandar(Pedido { lugares: vec![(a.0 as isize, alvo(8)), (b.0 as isize, alvo(620))], vista, desliza: false, atravessa: true, outros: vec![], impulso: None });
             let (inicio, mut avisos) = (Instant::now(), vec![]);
             while inicio.elapsed() < Duration::from_secs(8) && avisos.is_empty() {
                 let mut g = MSG::default();
@@ -676,6 +834,61 @@ mod testes {
                 let _ = DestroyWindow(h);
             }
         }
+    }
+    /// Enquanto o programa não responde, anda a cópia que o Windows mostra. Quando ele volta, a janela vai para onde devia estar, e o tamanho que ela
+    /// tinha nesse meio tempo não vale como mínimo.
+    #[test]
+    fn a_que_parou_e_esperada() {
+        unsafe {
+            let nova = || {
+                let h = CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), w!("teste"), WS_OVERLAPPEDWINDOW, -20000, 2000, 900, 700, None, None, None, None).unwrap();
+                let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                h.0 as isize
+            };
+            let (a, copia) = (nova(), nova());
+            let (era, para) = (lugar(a), Caixa { x: -19500, y: 2010, l: 500, a: 400 });
+            let p = Pedido { lugares: vec![(a, para)], vista: Caixa { x: -20000, y: 2000, l: 1920, a: 1036 }, desliza: false, atravessa: true, outros: vec![], impulso: None };
+            let mut teimosas = HashMap::new();
+            // Parou, e o Windows ainda não pôs nada no lugar: ninguém anda.
+            janelas::PARES.set(vec![(a, a)]);
+            assert!(comecar(&p).is_empty());
+            assert_eq!((lugar(a), conferir(&p, &mut teimosas, true, 0)), (era, Falta::Resposta));
+            // Agora é a cópia que se vê. Para a arrumação a janela não saiu.
+            janelas::PARES.set(vec![(a, copia)]);
+            let _ = ShowWindow(hwnd(a), SW_HIDE);
+            assert!(a_mostra(a) && !foi_embora(a));
+            assert!(comecar(&p).is_empty());
+            assert_eq!((lugar(a), lugar(copia)), (era, Some(para)));
+            for ultima in [false, true] {
+                assert_eq!(conferir(&p, &mut teimosas, ultima, 0), Falta::Resposta);
+            }
+            assert!(teimosas.is_empty());
+            // Voltou.
+            janelas::PARES.take();
+            let _ = DestroyWindow(hwnd(copia));
+            assert!(!a_mostra(a) && foi_embora(a));
+            let _ = ShowWindow(hwnd(a), SW_SHOWNOACTIVATE);
+            assert_eq!(conferir(&p, &mut teimosas, false, 0), Falta::Tempo);
+            assert_eq!((lugar(a), conferir(&p, &mut teimosas, false, 0)), (Some(para), Falta::Nada));
+            let _ = DestroyWindow(hwnd(a));
+        }
+    }
+    /// Uma lenta tem um número certo de chances; por uma parada se espera o quanto for, e depois ela tem as mesmas chances.
+    #[test]
+    fn so_desiste_de_quem_responde() {
+        let segue = |f: &dyn Fn(u32) -> Falta, n: u32| {
+            let mut vez = 0;
+            (1..=n).find(|i| {
+                let Some((v, _)) = de_novo(vez + 1, f(*i)) else { return true };
+                vez = v;
+                false
+            })
+        };
+        assert_eq!(segue(&|_| Falta::Nada, 9), Some(1));
+        assert_eq!(segue(&|_| Falta::Tempo, 99), Some(INSISTIR));
+        assert_eq!(segue(&|_| Falta::Resposta, 999), None);
+        assert_eq!(segue(&|i| if i <= 50 { Falta::Resposta } else { Falta::Tempo }, 99), Some(50 + INSISTIR));
+        assert!(de_novo(1, Falta::Resposta).unwrap().1 > de_novo(1, Falta::Tempo).unwrap().1);
     }
     /// Janelas de verdade, nossas, bem longe da tela: chegam ao lugar pedido, e a que tem mínimo avisa.
     #[test]
@@ -703,7 +916,7 @@ mod testes {
             let alvo = |x| Caixa { x: LONGE + x, y: 10, l: 600, a: 600 };
             let m = Mover::novo(central.0 as isize);
             let lugares = vec![(a.0 as isize, alvo(8)), (b.0 as isize, alvo(620)), (999_999_999, alvo(0))];
-            m.mandar(Pedido { lugares, vista, desliza: true, atravessa: true, impulso: Some(Impulso { janelas: vec![a.0 as isize], x: 900.0, y: 0.0 }) });
+            m.mandar(Pedido { lugares, vista, desliza: true, atravessa: true, outros: vec![], impulso: Some(Impulso { janelas: vec![a.0 as isize], x: 900.0, y: 0.0 }) });
             // Ao menos 900 ms, para ver onde ela para; mais que isso só num PC ocupado.
             let (inicio, mut minimo) = (Instant::now(), None);
             while inicio.elapsed() < Duration::from_millis(900)

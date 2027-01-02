@@ -266,8 +266,14 @@ impl Ajustes {
             q.d.fim_transformar();
             q.marca_foco(&s, raio);
             if s.clicou && !sel {
+                let antes = self.rolagem.cfg.modo;
                 self.rolagem.cfg.escolher(j);
                 self.gravar_rolagem(q);
+                // Cada jeito tem a barra dele: um "Desfazer" de antes montaria a de um no outro.
+                self.sem_desfazer();
+                if j.arruma() && !antes.arruma() {
+                    self.avisar_repetida(q.agora);
+                }
             }
         }
     }

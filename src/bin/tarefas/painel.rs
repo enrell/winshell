@@ -191,23 +191,25 @@ impl Tarefas {
         q.d.texto(ret(c.x, c.y, c.l - 40.0, c.a), &s.titulo, &e, t.texto);
         d.topo(16.0);
         let mut b = d.topo(38.0);
-        let rodando = s.situacao == Situacao::Rodando;
-        let muda = s.situacao == Situacao::Mudando;
         let l = (b.l - 8.0) / 2.0;
-        if muda {
-            q.d.texto(b, t!("The service is changing…"), &Estilo::novo(14.0), t.fraco);
-        } else if rodando {
-            if q.botao(id("parar servico"), b.esq(l), t!("Stop"), Botao::Perigo) {
-                self.pedidos.push(Fazer::Servico(servicos::Pedido::Parar));
+        match s.situacao {
+            Situacao::Mudando => q.d.texto(b, t!("The service is changing…"), &Estilo::novo(14.0), t.fraco),
+            Situacao::Rodando | Situacao::Pausado => {
+                if q.botao(id("parar servico"), b.esq(l), t!("Stop"), Botao::Perigo) {
+                    self.pedidos.push(Fazer::Servico(servicos::Pedido::Parar));
+                }
+                b.esq(8.0);
+                let (nome, p) = if s.situacao == Situacao::Pausado { (t!("Continue"), servicos::Pedido::Continuar) } else { (t!("Restart"), servicos::Pedido::Reiniciar) };
+                if q.botao(id("reiniciar servico"), b, nome, Botao::Comum) {
+                    self.pedidos.push(Fazer::Servico(p));
+                }
             }
-            b.esq(8.0);
-            if q.botao(id("reiniciar servico"), b, t!("Restart"), Botao::Comum) {
-                self.pedidos.push(Fazer::Servico(servicos::Pedido::Reiniciar));
+            Situacao::Parado if s.inicio == Inicio::Desativado => q.d.texto(b, t!("Disabled: it can't be started"), &Estilo::novo(14.0), t.fraco),
+            Situacao::Parado => {
+                if q.botao(id("iniciar servico"), b, t!("Start"), Botao::Principal) {
+                    self.pedidos.push(Fazer::Servico(servicos::Pedido::Iniciar));
+                }
             }
-        } else if s.inicio == Inicio::Desativado {
-            q.d.texto(b, t!("Disabled: it can't be started"), &Estilo::novo(14.0), t.fraco);
-        } else if q.botao(id("iniciar servico"), b, t!("Start"), Botao::Principal) {
-            self.pedidos.push(Fazer::Servico(servicos::Pedido::Iniciar));
         }
         d.topo(18.0);
         if let Some(x) = self.descricoes.get(&s.nome).filter(|x| !x.is_empty()) {

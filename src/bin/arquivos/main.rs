@@ -16,6 +16,7 @@ mod dialogos;
 mod discos;
 mod enderecos;
 mod fundo;
+mod gestos;
 mod itens;
 mod lateral;
 mod lista;
@@ -28,6 +29,8 @@ mod operacoes;
 mod painel;
 mod pecas;
 mod previa;
+#[cfg(test)]
+mod provas;
 mod rapida;
 mod rodape;
 mod som;
@@ -36,7 +39,7 @@ mod teclas;
 mod transferencia;
 mod vigia;
 
-use app::{Arquivos, Dialogo};
+use app::Arquivos;
 use std::process::ExitCode;
 use windows::{
     core::*,
@@ -61,14 +64,7 @@ impl App for Janela {
         self.dentro.get_or_insert_with(|| Arquivos::novo(p, pedido.take())).quadro(q);
     }
     fn fechar(&mut self, _: Punho) -> bool {
-        let Some(a) = &mut self.dentro else { return true };
-        if !a.trabalhos.is_empty() && !a.pode_fechar {
-            a.dialogo = Some(Dialogo::Fechar);
-            a.punho.redesenhar();
-            return false;
-        }
-        a.encerrar();
-        true
+        self.dentro.as_mut().is_none_or(Arquivos::quer_fechar)
     }
     fn dispositivo_novo(&mut self) {
         if let Some(a) = &mut self.dentro {
@@ -79,6 +75,14 @@ impl App for Janela {
     fn mensagem(&mut self, _: Punho, m: u32, w: usize, l: isize) -> Option<isize> {
         if let Some(r) = nativo::mensagem(m, w, l) {
             return Some(r);
+        }
+        if let Some(a) = &mut self.dentro {
+            match m {
+                WM_QUERYENDSESSION if a.segurar_o_pc() => return Some(0),
+                WM_ENDSESSION => a.fim_da_sessao(w != 0),
+                WM_TIMER if w == nativo::SAIR => a.cuidar_da_saida(),
+                _ => {}
+            }
         }
         if m == nativo::MUDOU || m == WM_DEVICECHANGE {
             if let Some(a) = &mut self.dentro {
@@ -93,6 +97,20 @@ impl App for Janela {
 impl Arquivos {
     fn quadro(&mut self, q: &mut Quadro) {
         self.soltou_agora = matches!(q.evento(), Some(Evento::Solta { botao: 0 }));
+        self.tocou(q);
+        match q.evento() {
+            Some(Evento::Aperta { botao: 0, duplo }) => {
+                self.segundo_clique = duplo;
+                self.gesto.desceu();
+            }
+            Some(Evento::Tecla { .. }) => self.segundo_clique = false,
+            // Outro botão no meio de um gesto é para desistir dele, e não abre menu nem volta de pasta.
+            Some(Evento::Aperta { .. } | Evento::Solta { botao: 1.. }) if self.gesto.apertado() => {
+                q.consumir();
+                self.desistir(q);
+            }
+            _ => {}
+        }
         self.cor_erro = q.t.erro;
         self.minis.comecar();
         self.receber(q);
@@ -115,13 +133,16 @@ impl Arquivos {
         let l = d.esq(if q.area.l < 720.0 { lateral::ESTREITA } else { lateral::LARGURA });
         self.lateral(q, l);
         // O painel só entra quando sobra lugar para os arquivos, e nos discos não teria o que dizer.
-        let cabe = d.l - self.gosto.painel_l - 8.0 >= 400.0;
-        self.painel_a_vista = self.gosto.painel && cabe && !(self.a().local == enderecos::Local::Computador && !self.a().buscando());
-        if self.painel_a_vista {
-            let p = d.dir(self.gosto.painel_l + 8.0);
-            self.painel(q, p);
+        let cabe = painel::largura(d.l, self.gosto.painel_l);
+        let quer = self.gosto.painel && !(self.a().local == enderecos::Local::Computador && !self.a().buscando());
+        let painel = cabe.filter(|_| quer);
+        self.painel_a_vista = painel.is_some();
+        if let Some(l) = painel {
+            let livre = d.l;
+            let p = d.dir(l + 8.0);
+            self.painel(q, p, livre);
         }
-        if self.a().busca.is_some() {
+        if self.a().busca.is_some() && !self.a().na_lista() {
             let f = d.topo(40.0);
             self.filtros(q, winshell::ui::ret(f.x + 8.0, f.y + 2.0, f.l - 24.0, 32.0));
         }
@@ -145,24 +166,24 @@ impl Arquivos {
     fn arraste_interno(&mut self, q: &mut Quadro) {
         self.etiqueta(q);
         self.abrir_aba_pairada(q);
-        if self.arrastando.is_none() {
-            return;
-        }
-        let Some(p) = q.rato() else {
+        // Só aqui o botão sobe para os itens: todos os lugares que aceitam algo já foram anotados.
+        if self.soltou_agora {
+            self.laco = None;
+            let f = self.gesto.subiu(self.soltou_em.take());
+            self.obedecer(q, f);
             self.arrastando = None;
             return;
-        };
-        if self.soltou_agora {
-            return self.soltou(p, q.mods());
         }
-        if !q.area.recuar(1.0).contem(p) {
-            if let Some(a) = self.arrastando.take() {
-                self.aperto = None;
-                let c = self.canal.clone();
-                q.depois("arrastar para fora", move |punho| {
-                    c.mandar(fundo::Novidade::Arrastou(arraste::levar_para_fora(punho, &a.itens)));
-                });
-            }
+        if self.arrastando.is_none() || q.rato().is_some_and(|p| q.area.recuar(1.0).contem(p)) {
+            return;
+        }
+        let a = self.arrastando.take();
+        self.desistir(q);
+        if let (Some(a), Some(_)) = (a, q.rato()) {
+            let c = self.canal.clone();
+            q.depois("arrastar para fora", move |punho| {
+                c.mandar(fundo::Novidade::Arrastou(arraste::levar_para_fora(punho, &a.itens)));
+            });
         }
     }
 }

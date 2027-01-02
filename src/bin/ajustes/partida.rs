@@ -87,6 +87,8 @@ pub enum Pedido {
     /// A página abriu: vale a pena ler tudo.
     Completo,
     Reler,
+    /// A janela voltou: outro programa pode ter ligado ou desligado um item. Só as marcas, sem examinar os arquivos.
+    Marcas,
     Ligar(String, bool),
 }
 
@@ -288,6 +290,7 @@ fn converter(i: &inventario::Item) -> Option<Item> {
     })
 }
 /// Aplicativos da Loja: o Windows guarda o estado por aplicativo. Só mostramos; quem muda é a tela dele.
+const DA_LOJA: &str = "Loja|";
 fn da_loja() -> Vec<Item> {
     let base = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
     let Ok(k) = Chave::usuario().abrir(base) else { return vec![] };
@@ -309,7 +312,7 @@ fn da_loja() -> Vec<Item> {
     v.into_iter()
         .filter_map(|(p, t, ativo)| {
             Some(Item {
-                id: format!("Loja|{p}|{t}"),
+                id: format!("{DA_LOJA}{p}|{t}"),
                 nome: nomes.get(&p.to_lowercase())?.clone(),
                 grupo: Grupo::Programa,
                 ativo,
@@ -399,8 +402,11 @@ pub fn ler() -> Estado {
             }
         }
     }
-    itens.sort_by_key(|i| (i.grupo as u8, !i.ativo, i.nome.to_lowercase()));
+    itens.sort_by_key(ordem);
     Estado { itens, pronto, lacunas: inv.lacunas }
+}
+fn ordem(i: &Item) -> (u8, bool, String) {
+    (i.grupo as u8, !i.ativo, i.nome.to_lowercase())
 }
 /// Quantos programas abrem com o PC, sem examinar arquivos: só para o resumo.
 pub fn contar() -> usize {
@@ -464,6 +470,7 @@ pub struct Partida<C: Cofre> {
     pub tarefa: Box<dyn FnMut(&str, bool) -> Res<()>>,
     pub ler: Box<dyn FnMut() -> Estado>,
     pub contar: Box<dyn FnMut() -> usize>,
+    pub loja: Box<dyn FnMut() -> Vec<Item>>,
     pub e: Option<Estado>,
 }
 impl<C: Cofre> Servico for Partida<C> {
@@ -479,6 +486,28 @@ impl<C: Cofre> Servico for Partida<C> {
             Pedido::Reler => {
                 if self.e.is_some() {
                     self.e = Some((self.ler)());
+                }
+                Ok(None)
+            }
+            Pedido::Marcas => {
+                if let Some(e) = &mut self.e {
+                    for i in &mut e.itens {
+                        i.ativo = ligado(&self.cofre, &i.como).unwrap_or(i.ativo);
+                    }
+                    // Os da Loja não têm a mesma marca: a lista deles é curta e vem inteira.
+                    let loja = (self.loja)();
+                    e.itens.retain_mut(|i| match loja.iter().find(|l| l.id == i.id) {
+                        Some(l) => {
+                            i.ativo = l.ativo;
+                            true
+                        }
+                        None => !i.id.starts_with(DA_LOJA),
+                    });
+                    let novos: Vec<Item> = loja.into_iter().filter(|l| !e.itens.iter().any(|i| i.id == l.id)).collect();
+                    if !novos.is_empty() {
+                        e.itens.extend(novos);
+                        e.itens.sort_by_key(ordem);
+                    }
                 }
                 Ok(None)
             }
@@ -513,7 +542,7 @@ impl<C: Cofre> Servico for Partida<C> {
 }
 pub fn iniciar(canal: &Canal, rx: Receiver<Pedido>) {
     canal.rodar(move |c| {
-        servir(&mut Partida { cofre: Registro, tarefa: Box::new(ligar_tarefa), ler: Box::new(ler), contar: Box::new(contar), e: None }, &rx, c)
+        servir(&mut Partida { cofre: Registro, tarefa: Box::new(ligar_tarefa), ler: Box::new(ler), contar: Box::new(contar), loja: Box::new(da_loja), e: None }, &rx, c)
     });
 }
 
@@ -615,6 +644,7 @@ mod testes {
             }),
             ler: Box::new(move || e.clone()),
             contar: Box::new(|| 3),
+            loja: Box::new(Vec::new),
             e: None,
         };
         assert!(matches!(s.estado(), Some(Novidade::Contagem(3))));
@@ -643,6 +673,40 @@ mod testes {
         let n: Vec<_> = r.iter().collect();
         assert!(matches!(&n[1], Novidade::Falhou(_)));
         assert!(matches!(&n[2], Novidade::Partida(e) if e.itens[0].ativo));
+    }
+    /// O Gerenciador de Tarefas desligou um item com os Ajustes abertos: ao voltar, a chave mostra o de agora, sem examinar tudo de novo.
+    #[test]
+    fn voltar_para_a_janela_rele_as_marcas() {
+        let como = Como::Marca { raiz: Raiz::Conta, chave: "K".into(), nome: "App".into() };
+        let loja = |n: &str, ativo| Item { ativo, ..item(&format!("{DA_LOJA}{n}"), Como::Nao("loja")) };
+        let na_loja = Rc::new(RefCell::new(vec![loja("Fica", true), loja("Sai", true)]));
+        let (l, mut lidas) = (na_loja.clone(), 0);
+        let e = Estado { itens: vec![item("App", como.clone()), loja("Fica", true), loja("Sai", true), item("S", Como::Nao("não"))], ..Default::default() };
+        let mut s = Partida {
+            cofre: Mapa::default(),
+            tarefa: Box::new(|_, _| Ok(())),
+            ler: Box::new(move || {
+                lidas += 1;
+                assert_eq!(lidas, 1, "só a primeira leitura é completa");
+                e.clone()
+            }),
+            contar: Box::new(|| 3),
+            loja: Box::new(move || l.borrow().clone()),
+            e: None,
+        };
+        // Antes de a página abrir não há o que reler.
+        s.atender(Pedido::Marcas).unwrap();
+        assert!(matches!(s.estado(), Some(Novidade::Contagem(3))));
+        s.atender(Pedido::Completo).unwrap();
+        s.cofre.gravar(Raiz::Conta, "K", "App", REG_BINARY, &bytes_da_marca(None, false, 1)).unwrap();
+        *na_loja.borrow_mut() = vec![loja("Fica", false)];
+        s.atender(Pedido::Marcas).unwrap();
+        let visto = |s: &Partida<Mapa>| s.e.as_ref().unwrap().itens.iter().map(|i| format!("{}{}", i.id.trim_start_matches(DA_LOJA), if i.ativo { "+" } else { "-" })).collect::<Vec<_>>().join(" ");
+        assert_eq!(visto(&s), "App- Fica- S+", "ninguém muda de lugar");
+        // Um aplicativo da Loja instalado nesse meio-tempo entra na ordem da página.
+        *na_loja.borrow_mut() = vec![loja("Fica", false), loja("Novo", true)];
+        s.atender(Pedido::Marcas).unwrap();
+        assert_eq!(visto(&s), "Novo+ S+ App- Fica-");
     }
     #[test]
     fn tarefa_com_nome_perigoso() {

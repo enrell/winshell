@@ -97,6 +97,23 @@ pub enum Pedido {
     Voltar,
 }
 
+impl Pedido {
+    /// Muda a imagem: vira uma experiência, que volta sozinha sem resposta.
+    pub fn experimenta(&self) -> bool {
+        matches!(self, Pedido::Modo(..) | Pedido::Girar(..) | Pedido::Arranjo(_) | Pedido::Topologia(_))
+    }
+    /// Pede o que já é assim. Não há o que mudar, nem por que perguntar se ficou bom.
+    pub fn a_toa(&self, ms: &[Monitor]) -> bool {
+        let tela = |s: &str| ms.iter().find(|m| m.saida == s);
+        match self {
+            Pedido::Modo(s, n) => tela(s).is_some_and(|m| m.atual == *n),
+            Pedido::Girar(s, g) => tela(s).is_some_and(|m| m.giro % 4 == g % 4),
+            Pedido::Arranjo(l) => l.iter().all(|(s, x, y)| tela(s).is_some_and(|m| (m.x, m.y) == (*x, *y))),
+            _ => false,
+        }
+    }
+}
+
 /// O que dá para fazer com os monitores. A de verdade fala com o Windows; a dos testes, com a memória.
 pub trait Telas {
     fn ler(&mut self) -> Vec<Monitor>;
@@ -108,17 +125,24 @@ pub trait Telas {
 }
 
 /// Atende até a janela fechar. Se ela fechar no meio de uma experiência, desfaz antes de sair.
+/// Toda experiência pedida acaba em um `Confirmar(None)`, dê certo ou não: a janela espera por ele antes de fechar.
 pub fn laco(t: &mut dyn Telas, rx: &Receiver<Pedido>, canal: &Canal, prazo: Duration) {
     if !canal.mandar(Novidade::Telas(t.ler())) {
         return;
     }
-    while let Ok(p) = rx.recv() {
+    let mut guardado = None;
+    while let Some(p) = guardado.take().or_else(|| rx.recv().ok()) {
         match p {
             Pedido::Reler => {
+                // Uma troca de monitor avisa várias vezes seguidas: espera assentar e lê uma vez só.
                 std::thread::sleep(Duration::from_millis(60));
-                while let Ok(Pedido::Reler) = rx.try_recv() {}
+                // Quem interrompe a sequência já saiu da fila: é o próximo a ser atendido.
+                guardado = rx.try_iter().find(|p| *p != Pedido::Reler);
             }
-            Pedido::Manter | Pedido::Voltar => {}
+            // Não há experiência em curso, mas quem perguntou espera a resposta.
+            Pedido::Manter | Pedido::Voltar => {
+                canal.mandar(Novidade::Confirmar(None));
+            }
             Pedido::Hdr(s, l) => {
                 if let Err(e) = t.hdr(&s, l) {
                     canal.falhou(e);
@@ -127,6 +151,7 @@ pub fn laco(t: &mut dyn Telas, rx: &Receiver<Pedido>, canal: &Canal, prazo: Dura
             p => match t.experimentar(&p) {
                 Err(e) => {
                     let _ = t.voltar();
+                    canal.mandar(Novidade::Confirmar(None));
                     canal.falhou(e);
                 }
                 Ok(()) => {
@@ -291,7 +316,44 @@ fn saida_de(p: &DISPLAYCONFIG_PATH_INFO) -> String {
     }
     ate_zero(&s.viewGdiDeviceName)
 }
+// O Windows 11 24H2 separou o HDR da gama ampla, que a cor automática também liga. Ainda não estão na biblioteca `windows`:
+// DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 (tipo 15) e DISPLAYCONFIG_SET_HDR_STATE (tipo 16), do wingdi.h.
+const LER_COR_2: DISPLAYCONFIG_DEVICE_INFO_TYPE = DISPLAYCONFIG_DEVICE_INFO_TYPE(15);
+const POR_HDR: DISPLAYCONFIG_DEVICE_INFO_TYPE = DISPLAYCONFIG_DEVICE_INFO_TYPE(16);
+#[repr(C)]
+#[derive(Default)]
+struct Cor2 {
+    header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    /// Bits: 1 aceita, 2 ligada, 8 limitada por política, 16 aceita HDR, 32 a pessoa ligou o HDR, 64 aceita gama ampla, 128 ligou a gama ampla.
+    bits: u32,
+    codificacao: i32,
+    por_canal: u32,
+    /// 0 comum, 1 gama ampla, 2 HDR.
+    modo: i32,
+}
+#[repr(C)]
+struct PorHdr {
+    header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    liga: u32,
+}
+/// `None`: este Windows é de antes do 24H2.
+fn cor_2(p: &DISPLAYCONFIG_PATH_INFO) -> Option<Cor2> {
+    let mut c = Cor2 { header: cabeca::<Cor2>(LER_COR_2, p.targetInfo.adapterId, p.targetInfo.id), ..Default::default() };
+    (unsafe { DisplayConfigGetDeviceInfo(&mut c.header) } == 0).then_some(c)
+}
+fn hdr_da_cor(bits: u32) -> Hdr {
+    if bits & 16 == 0 || bits & 8 != 0 {
+        Hdr::NaoTem
+    } else if bits & 32 != 0 {
+        Hdr::Ligado
+    } else {
+        Hdr::Desligado
+    }
+}
 fn hdr_de(p: &DISPLAYCONFIG_PATH_INFO) -> Hdr {
+    if let Some(c) = cor_2(p) {
+        return hdr_da_cor(c.bits);
+    }
     let mut c = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO {
         header: cabeca::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>(DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, p.targetInfo.adapterId, p.targetInfo.id),
         ..Default::default()
@@ -505,6 +567,10 @@ impl Telas for TelasReais {
         permitido()?;
         let c = config().ok_or(t!("Windows didn't list the monitors."))?;
         let p = c.0.iter().find(|p| saida_de(p) == saida).ok_or(t!("That monitor is no longer connected."))?;
+        if cor_2(p).is_some() {
+            let s = PorHdr { header: cabeca::<PorHdr>(POR_HDR, p.targetInfo.adapterId, p.targetInfo.id), liga: liga as u32 };
+            return if unsafe { DisplayConfigSetDeviceInfo(&s.header) } == 0 { Ok(()) } else { Err(t!("The monitor didn't accept the HDR change.").into()) };
+        }
         let mut s = DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE {
             header: cabeca::<DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE>(
                 DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE,
@@ -666,5 +732,73 @@ pub mod testes {
         let n = correr(&mut f, vec![p()], false);
         assert!(n.iter().any(|x| matches!(x, Novidade::Falhou(_))));
         assert!(!n.iter().any(|x| matches!(x, Novidade::Confirmar(Some(_)))));
+        assert!(n.iter().any(|x| matches!(x, Novidade::Confirmar(None))), "recusada também acaba: a janela pode estar esperando para fechar");
+        // Voltar sem nada em curso também responde.
+        let n = correr(&mut base(), vec![Pedido::Voltar], false);
+        assert!(n.iter().any(|x| matches!(x, Novidade::Confirmar(None))));
+    }
+    #[test]
+    fn hdr_nao_se_confunde_com_a_gama_ampla() {
+        // A cor automática liga a "cor avançada" em um monitor com HDR: o botão continua à vista, desligado.
+        assert_eq!(hdr_da_cor(1 | 2 | 16 | 64 | 128), Hdr::Desligado);
+        assert_eq!(hdr_da_cor(1 | 2 | 16 | 32), Hdr::Ligado);
+        assert_eq!(hdr_da_cor(1 | 2 | 64 | 128), Hdr::NaoTem, "só gama ampla");
+        assert_eq!(hdr_da_cor(1 | 8 | 16), Hdr::NaoTem, "a empresa não deixa");
+        assert_eq!(hdr_da_cor(0), Hdr::NaoTem);
+        assert_eq!((size_of::<Cor2>(), size_of::<PorHdr>()), (36, 24), "os tamanhos do wingdi.h");
+    }
+    /// Um clique dado logo depois de o Windows avisar que um monitor mudou não pode se perder.
+    #[test]
+    fn pedido_depois_de_reler_nao_se_perde() {
+        let novo = Modo { l: 1280, a: 720, hz: 60 };
+        for antes in 1..4 {
+            let mut f = Falsas { m: vec![m("A", 0, 0, 1920, 1080, true)], ..Default::default() };
+            let mut v = vec![Pedido::Reler; antes];
+            v.extend([Pedido::Modo("A".into(), novo), Pedido::Manter]);
+            correr(&mut f, v, false);
+            assert_eq!(f.m[0].atual, novo, "{antes} releituras antes");
+        }
+    }
+    #[test]
+    fn o_que_ja_e_assim_nao_vira_experiencia() {
+        let v = [m("A", 0, 0, 1920, 1080, true), Monitor { giro: 1, ..m("B", 1920, 0, 1080, 1920, false) }];
+        let modo = |l, a, hz| Pedido::Modo("A".into(), Modo { l, a, hz });
+        for (p, toa) in [
+            (modo(1920, 1080, 60), true),
+            (modo(1920, 1080, 144), false),
+            (Pedido::Girar("B".into(), 1), true),
+            (Pedido::Girar("B".into(), 0), false),
+            (Pedido::Girar("sumiu".into(), 0), false),
+            (Pedido::Arranjo(vec![("A".into(), 0, 0), ("B".into(), 1920, 0)]), true),
+            (Pedido::Arranjo(vec![("A".into(), 0, 0), ("B".into(), 1920, 40)]), false),
+            (Pedido::Topologia(Topologia::Estender), false),
+        ] {
+            assert!(p.experimenta());
+            assert_eq!(p.a_toa(&v), toa, "{p:?}");
+        }
+        assert!(!Pedido::Reler.experimenta() && !Pedido::Hdr("A".into(), true).experimenta());
+    }
+    /// Três e quatro monitores, também à esquerda e acima do principal: nenhum em cima de outro, todos encostados, o principal na origem.
+    #[test]
+    fn muitos_monitores_soltos_em_qualquer_lugar() {
+        let quatro = vec![
+            m("A", 0, 0, 2560, 1440, true),
+            m("B", -1080, -300, 1080, 1920, false),
+            m("C", 2560, 200, 1920, 1080, false),
+            m("D", 400, -1080, 1920, 1080, false),
+        ];
+        for v in [&quatro[..3], &quatro[..]] {
+            for i in 0..v.len() {
+                for p in [(0, 0), (-4000, -4000), (9000, 300), (700, 5000), (1280, 720), (-500, -900), (2560, -1080)] {
+                    let r = arranjar(v, i, p);
+                    let c: Vec<Caixa> = r.iter().zip(v).map(|(p, m)| (p.0, p.1, m.atual.l as i32, m.atual.a as i32)).collect();
+                    assert_eq!(r[0], (0, 0), "{i} em {p:?}: {r:?}");
+                    for a in 0..c.len() {
+                        assert!((0..c.len()).any(|b| a != b && encostam(c[a], c[b])), "{i} em {p:?}: {a} ficou solto em {r:?}");
+                        assert!((a + 1..c.len()).all(|b| !sobrepoe(c[a], c[b])), "{i} em {p:?}: {r:?}");
+                    }
+                }
+            }
+        }
     }
 }

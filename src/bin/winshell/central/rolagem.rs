@@ -1,9 +1,10 @@
 //! As janelas que o winshell arruma: liga os avisos do Windows à conta de `rolar` ou de `ladrilho` e manda `mover` pôr cada janela no lugar.
 //! Diálogos e janelas de tamanho fixo ficam soltos. As abertas como administrador só entram com o ajudante. Ao desligar ou sair, cada janela
-//! volta para onde estava.
+//! volta para onde estava. A arrumação é a do monitor da barra: levada para outro, com o mouse ou pelas teclas, a janela fica solta lá, e volta
+//! a entrar quando você a traz.
 use super::*;
 use crate::motor::{
-    ajudante,
+    ajudante, monitores,
     mover::{self, Impulso, Mover, Pedido},
     arranjo::Arranjo,
     ladrilho::Ladrilho,
@@ -24,6 +25,8 @@ pub struct Faixa {
     antes: HashMap<isize, WINDOWPLACEMENT>,
     /// Você tirou da faixa, ou elas não servem para ela.
     soltas: HashSet<isize>,
+    /// A caminho de outro monitor, desde quando. O Windows as move sem pressa: até chegarem, elas não voltam a entrar.
+    saindo: Vec<(isize, Caixa, Instant)>,
     /// A última janela da faixa que esteve em uso.
     foco: isize,
     contornada: isize,
@@ -39,11 +42,20 @@ pub struct Faixa {
     /// Onde o ponteiro estava quando as janelas andaram. Até ele sair dali, quem mudou de lugar foram elas, e não ele.
     parado: Option<(i32, i32)>,
 }
+impl Faixa {
+    /// Esquece as que já chegaram ao outro monitor, e as que não vão chegar.
+    fn por_saindo(&mut self) {
+        self.saindo.retain(|(h, _, q)| q.elapsed().as_millis() < 1500 && mover::existe(*h) && mover::no_principal(*h));
+    }
+}
 pub type Devolvida = (isize, WINDOWPLACEMENT, Vec<Caixa>);
-/// Está onde a arrumação a pôs? O tamanho é o mesmo; o lugar pode vir empurrado pela altura de uma barra, para caber na área nova.
+/// O tamanho é o mesmo; o lugar pode vir empurrado pela altura de uma barra, para caber na área nova.
+fn no_lugar(a: Caixa, b: Caixa) -> bool {
+    (a.l - b.l).abs() <= 3 && (a.a - b.a).abs() <= 3 && (a.x - b.x).abs() <= 3 && (a.y - b.y).abs() <= 80
+}
+/// Está onde a arrumação a pôs?
 fn ainda_arrumada(h: isize, arrumadas: &[Caixa]) -> bool {
-    let perto = |a: Caixa, b: Caixa| (a.l - b.l).abs() <= 3 && (a.a - b.a).abs() <= 3 && (a.x - b.x).abs() <= 3 && (a.y - b.y).abs() <= 80;
-    !mover::maximizada(h) && mover::a_mostra(h) && mover::lugar(h).is_some_and(|r| arrumadas.iter().any(|a| perto(r, *a)))
+    !mover::maximizada(h) && mover::a_mostra(h) && mover::lugar(h).is_some_and(|r| arrumadas.iter().any(|a| no_lugar(r, *a)))
 }
 /// Cada jeito lembra a própria arrumação.
 fn chave_dos_lugares(m: Jeito) -> &'static str {
@@ -58,13 +70,15 @@ fn guardar_lugares(f: &Faixa, guarda: bool) {
         p.apagar(k);
     }
 }
-/// As mesmas janelas, nas mesmas áreas, com a mesma em uso.
+/// As mesmas janelas, nas mesmas áreas e na mesma ordem, com a mesma em uso.
 fn passar_para(velho: &dyn Arranjo, novo: &mut dyn Arranjo) {
     let (_, ativa) = velho.areas();
     for (i, l) in velho.por_area().into_iter().enumerate() {
         novo.ir_area(i);
         for h in l {
             novo.entrar(h, false);
+            // A próxima entra depois desta.
+            novo.focou(h);
         }
     }
     novo.ir_area(ativa);
@@ -101,19 +115,21 @@ impl Central {
             return;
         }
         self.ligar_encaixe(None);
-        let (tela, livre) = mover::monitor();
+        let ((tela, livre), outros) = (mover::monitor(), mover::outros());
         let vao = cfg.vao as f32 * self.escala();
         let largura = LARGURAS[cfg.largura].1;
-        let novo = || -> Box<dyn Arranjo> {
-            match cfg.modo {
-                Jeito::Lado => Box::new(Ladrilho::novo(livre, tela, vao, mover::um_monitor())),
+        let novo = || {
+            let mut r: Box<dyn Arranjo> = match cfg.modo {
+                Jeito::Lado => Box::new(Ladrilho::novo(livre, tela, vao)),
                 _ => Box::new(Rolar::novo(livre, tela.a, vao, largura)),
-            }
+            };
+            r.vestir(livre, tela, &outros, vao, largura);
+            r
         };
         if self
             .com_faixa(|f| {
                 if f.cfg.modo == cfg.modo {
-                    f.r.vestir(livre, tela, vao, largura);
+                    f.r.vestir(livre, tela, &outros, vao, largura);
                 } else {
                     // De um jeito para o outro as janelas não voltam ao lugar antigo: cada uma vai direto ao novo, na mesma área.
                     guardar_lugares(f, true);
@@ -143,6 +159,7 @@ impl Central {
             mover: Mover::novo(self.h.0 as isize),
             antes,
             soltas: HashSet::new(),
+            saindo: vec![],
             foco: 0,
             contornada: 0,
             na_mao: 0,
@@ -211,11 +228,20 @@ impl Central {
     }
     /// A lista de janelas mudou.
     pub(super) fn faixa_reler(&self) {
-        let Some((soltas, dentro)) = self.com_faixa(|f| {
+        let Some((soltas, dentro, fora)) = self.com_faixa(|f| {
             f.soltas.retain(|h| mover::existe(*h));
             f.antes.retain(|h, _| mover::existe(*h));
-            (f.soltas.clone(), f.r.todas())
+            if !mover::existe(f.na_mao) {
+                f.na_mao = 0;
+            }
+            f.por_saindo();
+            // Uma que ainda está na sua mão só entra quando você a soltar.
+            (f.soltas.clone(), f.r.todas(), f.saindo.iter().map(|s| s.0).chain([f.na_mao]).collect::<Vec<_>>())
         }) else {
+            // Soltas, quem o ligou foi o encaixe de uma delas.
+            if ajudante::pronto() && !self.com(|e| e.janelas.iter().any(|j| mover::de_administrador(j.h))).unwrap_or(true) {
+                ajudante::largar();
+            }
             return;
         };
         let l: Vec<isize> = self.com(|e| e.janelas.iter().map(|j| j.h).collect()).unwrap_or_default();
@@ -226,8 +252,8 @@ impl Central {
             ajudante::largar();
         }
         // Quem já entrou fica, mesmo que mude de jeito, como um vídeo que ocupa a tela.
-        let abertas: Vec<isize> =
-            l.into_iter().filter(|h| !soltas.contains(h) && mover::a_mostra(*h) && (dentro.contains(h) || mover::serve(*h) && !mover::tela_cheia(*h))).collect();
+        let entra = |h: isize| !fora.contains(&h) && mover::serve(h) && !mover::tela_cheia(h);
+        let abertas: Vec<isize> = l.into_iter().filter(|h| !soltas.contains(h) && mover::a_mostra(*h) && (dentro.contains(h) || entra(*h))).collect();
         let frente = janelas::da_frente();
         let mudou = self.com_faixa(|f| {
             // Título novo ou janela solta não mexem na faixa, e chegam o tempo todo.
@@ -251,9 +277,6 @@ impl Central {
                 f.foco = frente;
             } else {
                 f.r.acertar_foco();
-            }
-            if f.na_mao != 0 && !mover::existe(f.na_mao) {
-                f.na_mao = 0;
             }
             true
         });
@@ -307,10 +330,13 @@ impl Central {
         let Some((n, atual)) = self.com_faixa(|f| {
             let mut lugares = f.r.arrumar();
             lugares.retain(|x| x.0 != f.na_mao);
+            // Quem move é sempre a mesma linha: assim um pedido antigo não traz de volta a que está saindo.
+            f.por_saindo();
+            lugares.extend(f.saindo.iter().map(|s| (s.0, s.1)));
             f.parado = Some(mover::ponteiro());
             let v = f.r.vista();
             let impulso = impulso.map(|(x, y)| Impulso { janelas: f.r.da_coluna(), x: x * v.l as f32 * 0.09, y: y * v.a as f32 * 0.11 });
-            f.mover.mandar(Pedido { lugares, vista: v, desliza, atravessa: f.r.passa_por_tras(), impulso });
+            f.mover.mandar(Pedido { lugares, vista: v, desliza, atravessa: f.r.passa_por_tras(), outros: mover::outros(), impulso });
             f.r.areas()
         }) else {
             return;
@@ -337,7 +363,7 @@ impl Central {
         let e = self.escala();
         if self.com_faixa(|f| {
             let (tela, livre) = mover::monitor();
-            f.r.vestir(livre, tela, f.cfg.vao as f32 * e, LARGURAS[f.cfg.largura].1)
+            f.r.vestir(livre, tela, &mover::outros(), f.cfg.vao as f32 * e, LARGURAS[f.cfg.largura].1)
         }) == Some(true)
         {
             self.arrumar();
@@ -368,7 +394,7 @@ impl Central {
         }
         let frente = janelas::da_frente();
         let p = mover::ponteiro();
-        let h = mover::sob(p);
+        let h = janelas::original(mover::sob(p));
         let vai = self.com_faixa(|f| {
             if !f.cfg.foco_mouse || f.na_mao != 0 {
                 return false;
@@ -392,36 +418,91 @@ impl Central {
 
     // Com o mouse ------------------------------------------------------------------------------------------------------------
     pub(super) fn faixa_pegou(&self, h: isize) {
-        self.com_faixa(|f| {
-            if f.r.tem(h) {
-                f.na_mao = h;
-                f.pegou = mover::lugar(h).map_or((0, 0), |r| (r.l, r.a));
-            }
-        });
+        if self.com_faixa(|f| {
+            f.na_mao = h;
+            f.pegou = mover::lugar(h).map_or((0, 0), |r| (r.l, r.a));
+            f.r.tem(h)
+        }) == Some(true)
+        {
+            // Sem ela no pedido, nada mais a puxa da sua mão.
+            self.arrumar();
+        }
     }
     pub(super) fn faixa_soltou(&self, h: isize) {
-        if self.com_faixa(|f| {
-            if std::mem::take(&mut f.na_mao) != h {
-                return false;
+        let Some((true, dentro, solta)) = self.com_faixa(|f| (std::mem::take(&mut f.na_mao) == h, f.r.tem(h), f.soltas.contains(&h))) else { return };
+        let solto = mover::lugar(h);
+        match (dentro, mover::no_principal(h)) {
+            (true, true) => {}
+            (true, false) => return self.sair_da_faixa(h, None),
+            // Trazida de outro monitor: entra onde você a soltou.
+            (false, true) if !solta && mover::serve(h) && !mover::tela_cheia(h) => {
+                if !self.entrar_na_faixa(h) {
+                    return;
+                }
             }
+            _ => return,
+        }
+        self.com_faixa(|f| {
             // Solta no topo da tela, o Windows a maximiza: isso é tratado como o botão de maximizar.
             if !mover::maximizada(h) {
                 let era = f.r.arrumar().into_iter().find(|x| x.0 == h);
-                if let (Some((_, era)), Some(mut r)) = (era, mover::lugar(h)) {
+                if let (Some((_, era)), Some(mut r)) = (era, solto) {
                     // Só arrastada: se ela ainda não tinha o tamanho certo, isso não foi pedido seu.
-                    if (r.l - f.pegou.0).abs() <= 2 && (r.a - f.pegou.1).abs() <= 2 {
+                    if !dentro || (r.l - f.pegou.0).abs() <= 2 && (r.a - f.pegou.1).abs() <= 2 {
                         (r.l, r.a) = (era.l, era.a);
                     }
                     f.r.soltou(h, r, era, mover::ponteiro());
                     f.r.focou(h);
                 }
             }
-            true
-        }) == Some(true)
-        {
-            self.arrumar();
-            self.juntar(CHEIA, 120);
+        });
+        self.arrumar();
+        self.juntar(CHEIA, 120);
+    }
+
+    // Outros monitores -------------------------------------------------------------------------------------------------------
+    /// Foi para outro monitor e lá fica solta. `para`: onde pôr, se ela ainda não está lá.
+    fn sair_da_faixa(&self, h: isize, para: Option<Caixa>) {
+        self.com_faixa(|f| {
+            f.r.sair(h);
+            f.antes.remove(&h);
+            if f.foco == h {
+                f.foco = 0;
+            }
+            f.saindo.extend(para.map(|c| (h, c, Instant::now())));
+        });
+        self.arrumar();
+        self.contornar();
+    }
+    /// Veio de outro monitor: entra na arrumação, ao lado da que está em uso. Devolve se ela é das que entram.
+    fn entrar_na_faixa(&self, h: isize) -> bool {
+        if self.com(|e| e.janelas.iter().any(|j| j.h == h)) != Some(true) {
+            return false;
         }
+        self.com_faixa(|f| {
+            f.saindo.retain(|s| s.0 != h);
+            if !f.r.tem(h) {
+                f.r.entrar(h, false);
+            }
+        });
+        self.faixa_reler();
+        true
+    }
+    /// Leva a janela para o monitor daquele lado: a que está na ponta da faixa sai dela, e a que volta ao da barra entra. Devolve se havia
+    /// para onde ir.
+    fn para_o_monitor(&self, h: isize, lado: i32) -> bool {
+        if !mover::obedece(h) || mover::tela_cheia(h) {
+            return false;
+        }
+        let Some((de, para)) = mover::ao_lado(h, lado) else { return false };
+        let barra = mover::monitor().0;
+        if de.tela == barra {
+            let Some(r) = mover::lugar(h) else { return false };
+            self.sair_da_faixa(h, Some(monitores::levar(r, &de, &para)));
+        } else if para.tela != barra || !self.entrar_na_faixa(h) {
+            mover::levar_para(h, &de, &para);
+        }
+        true
     }
     /// O botão de maximizar faz a coluna ocupar a tela, e de novo desfaz.
     pub(super) fn faixa_maximizou(&self) {
@@ -496,6 +577,16 @@ impl Central {
         if k == Fixo::Flutuar {
             return self.flutuar(frente);
         }
+        let para = match k {
+            Fixo::LevarEsquerda => -1,
+            Fixo::LevarDireita => 1,
+            _ => 0,
+        };
+        // Com você em outro monitor, levar mexe com a janela que você está usando, e não com uma que ficou na faixa.
+        if para != 0 && mover::comum(frente) && !mover::no_principal(frente) && self.com_faixa(|f| !f.r.tem(frente)) == Some(true) {
+            self.para_o_monitor(frente, para);
+            return;
+        }
         let Some(depois) = self.com_faixa(|f| {
             f.r.tecla(k).then(|| f.r.em_uso())
         })
@@ -511,6 +602,10 @@ impl Central {
             _ => None,
         };
         let Some(depois) = depois else {
+            let em_uso = self.com_faixa(|f| f.r.em_uso()).flatten().filter(|_| para != 0);
+            if em_uso.is_some_and(|h| self.para_o_monitor(h, para)) {
+                return;
+            }
             return self.arrumar_com(lado.map(|(x, y)| (x * 0.2, y * 0.2)));
         };
         let leva = matches!(k, Fixo::LevarEsquerda | Fixo::LevarDireita | Fixo::LevarAcima | Fixo::LevarAbaixo | Fixo::LevarAreaAcima | Fixo::LevarAreaAbaixo);
@@ -537,6 +632,54 @@ impl Central {
         };
         if mudou {
             self.faixa_reler();
+        }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use winshell::atalhos::Fixo;
+    /// Trocar o jeito de arrumar não perde janela nenhuma, nem a muda de área ou de ordem, e a que está em uso continua a mesma.
+    #[test]
+    fn de_um_jeito_para_o_outro() {
+        let (v, t) = (Caixa { x: 0, y: 44, l: 1920, a: 1036 }, Caixa { x: 0, y: 0, l: 1920, a: 1080 });
+        let mut s = 31u32;
+        let mut acaso = |n: usize| {
+            s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+            (s >> 16) as usize % n
+        };
+        for vez in 0..400 {
+            let (mut velho, mut novo): (Box<dyn Arranjo>, Box<dyn Arranjo>) = (Box::new(Rolar::novo(v, t.a, 8.0, 0.5)), Box::new(Ladrilho::novo(v, t, 8.0)));
+            if vez % 2 == 1 {
+                std::mem::swap(&mut velho, &mut novo);
+            }
+            for h in 1..=acaso(12) as isize {
+                velho.ir_area(acaso(4));
+                velho.entrar(h, false);
+                velho.focou(h);
+                for _ in 0..3 {
+                    velho.tecla(Fixo::TODOS[acaso(Fixo::TODOS.len())]);
+                }
+            }
+            passar_para(&*velho, &mut *novo);
+            let areas = |r: &dyn Arranjo| {
+                let mut l = r.por_area();
+                l.truncate(l.iter().rposition(|a| !a.is_empty()).map_or(0, |i| i + 1));
+                (l, r.areas().1, r.em_uso())
+            };
+            assert_eq!(areas(&*novo), areas(&*velho), "{vez}");
+        }
+    }
+    /// Ao soltar todas, só volta ao lugar antigo quem ainda está onde a arrumação pôs: a que você mudou fica onde você deixou.
+    #[test]
+    fn a_que_voce_mudou_fica() {
+        let a = Caixa { x: 8, y: 52, l: 948, a: 1020 };
+        for b in [a, Caixa { y: 8, ..a }, Caixa { y: 96, ..a }, Caixa { x: 10, l: 946, ..a }] {
+            assert!(no_lugar(b, a), "{b:?}");
+        }
+        for b in [Caixa { x: 40, ..a }, Caixa { y: 200, ..a }, Caixa { l: 900, ..a }, Caixa { a: 900, ..a }] {
+            assert!(!no_lugar(b, a), "{b:?}");
         }
     }
 }

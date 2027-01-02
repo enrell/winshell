@@ -67,7 +67,7 @@ impl Filtros {
             Tipos::Compactados => matches!(i.tipo, Tipo::Compactado | Tipo::ImagemDisco),
         };
         let desde = match self.quando {
-            Quando::Sempre => 0,
+            Quando::Sempre => i64::MIN,
             Quando::Hoje => r.hoje,
             Quando::Semana => r.agora - 7 * DIA,
             Quando::Mes => r.agora - 31 * DIA,
@@ -215,8 +215,7 @@ impl Busca<'_> {
                 if self.ocultos || c.atrib & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0) == 0 {
                     nome.clear();
                     nome.extend(char::decode_utf16(c.nome.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)));
-                    // Pontes para outras pastas dariam voltas sem fim.
-                    if c.pasta() && c.atrib & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 {
+                    if c.entra() {
                         dentro.push(d.join(&nome));
                     }
                     // Só o que combina vira item de lista.
@@ -326,6 +325,56 @@ mod testes {
                 && !f(Tipos::Imagens, Quando::Sempre, Tamanhos::Todos)
                 && !f(Tipos::Todos, Quando::Sempre, Tamanhos::Medios)
         );
+    }
+    /// Nos limites: cada arquivo cabe em um tamanho só, e o que mudou bem na virada do dia é de hoje.
+    #[test]
+    fn filtros_nos_limites() {
+        let r = Relogio::novo();
+        let item = |nome: &str, pasta, tam, modif| Item::novo(nome.into(), pasta, tam, modif, 0, 0);
+        let tamanhos = |tam, pasta| [Tamanhos::Pequenos, Tamanhos::Medios, Tamanhos::Grandes].map(|tamanho| Filtros { tamanho, ..Default::default() }.aceita(&item("a", pasta, tam, 1), &r));
+        let (mb, cem) = (1u64 << 20, 100u64 << 20);
+        for (tam, qual) in [(0, 0), (mb - 1, 0), (mb, 1), (cem - 1, 1), (cem, 2), (u64::MAX, 2)] {
+            assert_eq!(tamanhos(tam, false), [0, 1, 2].map(|k| k == qual), "{tam}");
+        }
+        assert_eq!(tamanhos(0, true), [false; 3]);
+        // Do mais largo para o mais estreito. Uma data estragada, antes de todas, não esconde o arquivo de quem não filtrou por data.
+        let quando = |modif| [Quando::Sempre, Quando::Ano, Quando::Mes, Quando::Semana, Quando::Hoje].map(|quando| Filtros { quando, ..Default::default() }.aceita(&item("a", false, 1, modif), &r));
+        let atras = |dias| r.agora - dias * DIA;
+        for (modif, quantos) in [(atras(-1), 5), (r.hoje, 5), (r.hoje - 1, 4), (atras(7), 4), (atras(7) - 1, 3), (atras(31), 3), (atras(31) - 1, 2), (atras(366), 2), (atras(366) - 1, 1), (0, 1), (-1, 1)] {
+            assert_eq!(quando(modif), [0, 1, 2, 3, 4].map(|k| k < quantos), "{modif}");
+        }
+        let tipos = [Tipos::Todos, Tipos::Pastas, Tipos::Documentos, Tipos::Imagens, Tipos::Musicas, Tipos::Videos, Tipos::Compactados];
+        for (nome, pasta, qual) in [
+            ("a", true, 1),
+            ("fotos.zip", true, 1),
+            ("a.pdf", false, 2),
+            ("a.docx", false, 2),
+            ("a.xlsx", false, 2),
+            ("a.pptx", false, 2),
+            ("a.JPG", false, 3),
+            ("a.mp3", false, 4),
+            ("a.mkv", false, 5),
+            ("a.zip", false, 6),
+            ("a.iso", false, 6),
+            ("a.exe", false, 0),
+            ("sem ponto", false, 0),
+        ] {
+            let aceitos = tipos.map(|tipo| Filtros { tipo, ..Default::default() }.aceita(&item(nome, pasta, 1, 1), &r));
+            assert_eq!(aceitos, [0, 1, 2, 3, 4, 5, 6].map(|k| k == 0 || k == qual), "{nome}");
+        }
+    }
+    #[test]
+    fn procura_nas_pastas_do_onedrive() {
+        let m = crate::operacoes::provas::com_onedrive("busca onedrive");
+        let (tx, rx) = channel();
+        let c = Canal { tx, av: winshell::ui::Punho { h: Default::default() }.avisador() };
+        buscar("*.txt".into(), vec![m.join("raiz")], Filtros::default(), false, 3, c, Parar::default());
+        let mut n: Vec<String> = vec![];
+        while let Novidade::Itens(_, v) = rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+            n.extend(v.into_iter().map(|i| i.nome));
+        }
+        n.sort();
+        assert_eq!(n, ["contrato.txt", "nota.txt", "solto.txt"]);
     }
     #[test]
     fn procura_nas_subpastas_e_para() {

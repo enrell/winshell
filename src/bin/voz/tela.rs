@@ -11,6 +11,11 @@ pub const ALTURA: f32 = 60.0;
 pub const FOLGA: f32 = 16.0;
 const TEXTO: Estilo = Estilo::novo(17.0).meio();
 const LINGUA: Estilo = Estilo::novo(13.0).forte();
+/// Para um aviso que não cabe em uma linha: duas, ou três.
+const AVISO: [Estilo; 2] = [Estilo::novo(15.0).meio().linhas(), Estilo::novo(13.0).meio().linhas()];
+
+/// Em segundos: o microfone costuma abrir antes disto, e aí não há por que falar em esperar.
+const ABRE: f64 = 0.35;
 
 /// O fim do texto que cabe em `l`, sem cortar palavra: o que interessa é o que você acabou de dizer.
 pub fn cauda(t: &str, l: f32, mede: impl Fn(&str) -> f32) -> String {
@@ -42,8 +47,18 @@ pub fn faixa(q: &mut Quadro, e: &Estado, r: Ret) -> Option<Ret> {
     let lingua = e.lingua.as_deref().filter(|_| recado.is_none()).map(nome_da_lingua).unwrap_or_default();
     let fim = if lingua.is_empty() { 24.0 } else { q.d.largura(&lingua, &LINGUA) + 42.0 };
     let cabe = r.l - 72.0 - fim;
-    // Quem não está segurando nada precisa saber como acaba.
+    let falta = ABRE - (e.agora - e.desde);
     let ouvindo = match e.solto.as_ref().filter(|t| !t.is_empty()) {
+        // Um fone sem fio pode levar um segundo para abrir, e o que você diz antes disso se perde.
+        _ if e.fase == Fase::Ouvindo && !e.ouve => {
+            if falta > 0.0 {
+                q.acordar_em(falta);
+                String::new()
+            } else {
+                t!("Opening the microphone…").into()
+            }
+        }
+        // Quem não está segurando nada precisa saber como acaba.
         Some(t) => tf!("Listening. {t} again to write, Esc to throw away", t),
         None => t!("Listening…").into(),
     };
@@ -53,8 +68,14 @@ pub fn faixa(q: &mut Quadro, e: &Estado, r: Ret) -> Option<Ret> {
         (None, true) => (ouvindo.as_str(), t.fraco),
         (None, false) => (e.texto.as_str(), t.texto),
     };
-    let mostra = cauda(dito, cabe, |t| q.d.largura(t, &TEXTO));
-    let largo = (72.0 + q.d.largura(&mostra, &TEXTO) + fim + 2.0).clamp(190.0, r.l);
+    // Do que você diz interessa o fim; um aviso tem de ser lido inteiro.
+    let aviso = recado.filter(|t| q.d.largura(t, &TEXTO) > cabe).map(|t| {
+        let alto = |e: &Estilo| q.d.altura(t, e, cabe);
+        let e = AVISO.into_iter().find(|e| alto(e) <= r.a - 8.0).unwrap_or(AVISO[1]);
+        (e, alto(&e).min(r.a - 8.0))
+    });
+    let mostra = if aviso.is_some() { dito.into() } else { cauda(dito, cabe, |t| q.d.largura(t, &TEXTO)) };
+    let largo = if aviso.is_some() { r.l } else { (72.0 + q.d.largura(&mostra, &TEXTO) + fim + 2.0).clamp(190.0, r.l) };
     // Cresce junto com o texto e não encolhe no meio de uma frase, quando a prévia troca uma palavra por outra menor.
     let chave = id("largura da faixa");
     let l = q.mola_de(chave, 190.0, largo, FIRME).clamp(190.0, r.l);
@@ -63,7 +84,7 @@ pub fn faixa(q: &mut Quadro, e: &Estado, r: Ret) -> Option<Ret> {
         // Leitores de tela leem o que aparece.
         q.tocar(id("dito"), f, Papel::Area, dito);
         let c = (f.x + 34.0, f.meio().1);
-        let ouvindo = e.fase == Fase::Ouvindo;
+        let ouvindo = e.fase == Fase::Ouvindo && e.ouve;
         let n = q.mola(id("nivel"), if ouvindo { e.nivel } else { 0.0 }, SALTO).clamp(0.0, 1.2);
         let cheio = q.liga(id("ouvindo"), ouvindo, FIRME).clamp(0.0, 1.0);
         q.d.circulo(c, 18.0 + 9.0 * n, t.destaque.alfa(0.30 * cheio));
@@ -74,7 +95,10 @@ pub fn faixa(q: &mut Quadro, e: &Estado, r: Ret) -> Option<Ret> {
             _ => ic::MICROFONE,
         };
         q.d.icone(icone, ret(c.0 - 18.0, c.1 - 18.0, 36.0, 36.0), 20.0, t.texto.misturar(t.no_destaque, cheio));
-        q.d.texto(ret(f.x + 66.0, f.y, f.l - 66.0 - fim + 6.0, f.a), &mostra, &TEXTO, cor);
+        match aviso {
+            Some((e, a)) => q.d.texto(ret(f.x + 66.0, f.y + (f.a - a) / 2.0, cabe, a), &mostra, &e, cor),
+            None => q.d.texto(ret(f.x + 66.0, f.y, f.l - 66.0 - fim + 6.0, f.a), &mostra, &TEXTO, cor),
+        }
         if !lingua.is_empty() {
             q.d.texto(ret(f.direita() - fim, f.y, fim - 22.0, f.a), &lingua, &LINGUA.direita(), t.fraco);
         }

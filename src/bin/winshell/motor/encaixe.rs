@@ -70,8 +70,11 @@ pub fn com_minimo(r: Caixa, min: (i32, i32), vista: Caixa) -> Caixa {
     let volta = |x: i32, t: i32, de: i32, total: i32| x.min(de + total - t).max(de);
     Caixa { x: volta(r.x, l, vista.x, vista.l), y: volta(r.y, a, vista.y, vista.a), l, a }
 }
-/// Para onde vai a janela que você está arrastando, se soltar agora. Só as bordas da tela encaixam.
+/// Para onde vai a janela que você está arrastando, se soltar agora. Só as bordas da tela encaixam, e `tela` é a do monitor em que o ponteiro está.
 pub fn na_borda((x, y): (i32, i32), tela: Caixa) -> Option<Zona> {
+    if x < tela.x || x >= tela.direita() || y < tela.y || y >= tela.base() {
+        return None;
+    }
     let perto = |v: i32, de: i32, ate: i32| if v <= de + 1 { -1 } else if v >= ate - 2 { 1 } else { 0 };
     let (c, l) = (perto(x, tela.x, tela.direita()), perto(y, tela.y, tela.base()));
     let canto = |v: i32, de: i32, total: i32| if v < de + total / 8 { -1 } else if v >= de + total - total / 8 { 1 } else { 0 };
@@ -134,6 +137,36 @@ mod testes {
         assert_eq!((n(0, 500), n(1919, 500), n(900, 0)), (Some(Parte(-1, 0)), Some(Parte(1, 0)), Some(Cheia)));
         assert_eq!((n(0, 5), n(1919, 1070), n(30, 0)), (Some(Parte(-1, -1)), Some(Parte(1, 1)), Some(Parte(-1, -1))));
         assert_eq!((n(900, 1079), n(900, 500), n(6, 500)), (None, None, None));
+        // Passou da borda: está em outro monitor.
+        for (x, y) in [(2500, 500), (-500, 500), (900, -300), (1920, 0), (-1, 1079), (0, 1080)] {
+            assert_eq!(n(x, y), None, "{x},{y}");
+        }
+        // E lá as bordas são as dele, inclusive a que ele divide com este.
+        let outro = Caixa { x: 1920, y: -200, l: 2560, a: 1440 };
+        let n = |x, y| na_borda((x, y), outro);
+        assert_eq!((n(1920, 500), n(4479, 500), n(3000, -200), n(1919, 500)), (Some(Parte(-1, 0)), Some(Parte(1, 0)), Some(Cheia), None));
+        // Ao acaso: o encaixe é no monitor do ponteiro, e a janela nunca entra em outro.
+        let c = |x, y, l, a| Caixa { x, y, l, a };
+        let todos = [T, outro, c(-1280, 300, 1280, 1024), c(0, 1080, 1920, 1200)];
+        let (mut s, mut vezes) = (5u32, 0);
+        for _ in 0..30_000 {
+            let mut sorte = |de: i32, ate: i32| {
+                s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+                de + ((s >> 16) % (ate - de) as u32) as i32
+            };
+            let t = todos[sorte(0, 4) as usize];
+            // Metade das vezes, perto de uma borda.
+            let x = if sorte(0, 2) == 0 { [t.x, t.direita()][sorte(0, 2) as usize] + sorte(-3, 4) } else { sorte(-1400, 4600) };
+            let y = sorte(-300, 2400);
+            for m in todos {
+                let Some(z) = na_borda((x, y), m) else { continue };
+                vezes += 1;
+                assert!(c(x, y, 1, 1).cruza(&m), "{x},{y} não está em {m:?}");
+                let r = lugar(z, m, 8);
+                assert!(r.cruza(&m) && todos.iter().all(|o| *o == m || !o.cruza(&r)), "{r:?}");
+            }
+        }
+        assert!(vezes > 1000);
         let r = solta_no_ponteiro(Caixa { x: 100, y: 50, l: 1000, a: 900 }, (500, 400), (600, 60));
         assert_eq!(r, Caixa { x: 350, y: 50, l: 500, a: 400 });
     }

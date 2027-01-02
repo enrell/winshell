@@ -93,6 +93,10 @@ pub fn responde(s: &mut Estado, p: &Pedido) {
         Pedido::Codigo => Chegou::Codigo("0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ-0123-4567-89AB-CDEF-GHJK-MNPQ".into()),
         Pedido::Recuperar(_) => Chegou::Situacao(Situacao::PrecisaCodigo { errado: true }),
         Pedido::Assumir => Chegou::Situacao(Situacao::Pronta),
+        Pedido::Recomecar => {
+            s.chegou(Chegou::Todas { itens: vec![], perdidos: 0, presos: false });
+            Chegou::Situacao(Situacao::Pronta)
+        }
         Pedido::Usar { .. } | Pedido::Guardar(_) => return,
     };
     s.chegou(r);
@@ -123,8 +127,9 @@ pub fn caso(s: &mut Estado, nome: &str) {
             if let Some(m) = m {
                 s.itens.insert(0, Arc::new(Linha::nova(77, m)));
             }
-            s.perdidos = 48_300;
-            s.falha = Some(("The last copy wasn't saved: there is not enough space on the disk. (os error 112)".into(), 1.0));
+            (s.perdidos, s.presos) = (48_300, true);
+            let e = "There is not enough space on the disk. (os error 112)";
+            s.falha = Some((tf!("The last copy wasn't saved: {e}", e), None));
         }
         n => eprintln!("caso desconhecido: {n}"),
     }

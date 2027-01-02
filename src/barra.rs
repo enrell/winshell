@@ -54,8 +54,12 @@ impl Barra {
     pub fn ler() -> Barra {
         Barra::do_jeito(crate::rolagem::mac())
     }
+    /// A que vem com o winshell, em cada jeito.
+    pub fn original(mac: bool) -> Barra {
+        if mac { Barra::do_mac() } else { Barra::default() }
+    }
     pub fn do_jeito(mac: bool) -> Barra {
-        let mut b = if mac { Barra::do_mac() } else { Barra::default() };
+        let mut b = Barra::original(mac);
         let Some(p) = Preferencias::abrir(chave(mac)) else { return b };
         for (i, n) in CHAVES.iter().enumerate() {
             if let Some(t) = p.texto(n) {

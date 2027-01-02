@@ -1,16 +1,25 @@
 //! A área de trabalho dos testes: um fundo, a barra e o que estiver aberto, desenhados pelas mesmas funções da barra de verdade.
 //! Nada aqui procura a barra em uso, esconde a do Windows ou mexe em algo: as ações são só anotadas.
 use crate::{
+    acao::Acao,
     amostra,
     estado::Estado,
     telas::{self, previas},
 };
 use winshell::ui::*;
 
-struct Mesa {
-    e: Estado,
+pub struct Mesa {
+    pub e: Estado,
     /// A imagem de `--fundo`, no lugar do desenho.
     fundo: Option<Imagem>,
+    /// O que as telas pediram, na ordem. Só os testes leem.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub feitas: Vec<Acao>,
+}
+impl Mesa {
+    pub fn nova(e: Estado) -> Mesa {
+        Mesa { e, fundo: None, feitas: vec![] }
+    }
 }
 impl App for Mesa {
     fn quadro(&mut self, q: &mut Quadro) {
@@ -25,6 +34,13 @@ impl App for Mesa {
             None => fundo(q),
         }
         e.monitor = (q.area.l, q.area.a);
+        // De verdade cada coisa tem a janela dela: um clique no resto da tela fecha o painel, e com ele aberto o teclado não é da barra.
+        if q.tocar(id("mesa"), q.area, Papel::Area, "").apertou {
+            e.fechar_painel();
+        }
+        if e.painel.is_some() {
+            e.teclado = false;
+        }
         let esconde = q.mola(id("barra desce"), !e.visivel as u8 as f32, telas::CRESCE);
         if e.visao.is_some() {
             telas::visao::desenhar(q, e);
@@ -42,6 +58,12 @@ impl App for Mesa {
         }
         for a in std::mem::take(&mut e.acoes) {
             q.depois(a.nome(), |_| {});
+            // O único pedido com resposta. Nos roteiros a área de transferência é de mentira.
+            if let Acao::Copiar(t) = &a {
+                let deu = janela::copiar(t);
+                e.copiou(deu);
+            }
+            self.feitas.push(a);
         }
         if std::mem::take(&mut e.mudou) {
             q.animar();
@@ -99,7 +121,7 @@ pub fn correr(roteiro: &str) -> windows::core::Result<()> {
         }
     }
     let fundo = args.iter().position(|a| a == "--fundo").and_then(|i| args.get(i + 1)).and_then(|p| imagem::abrir_arquivo(std::path::Path::new(p), Some(1920)).ok()?.para_tela().ok());
-    let mut m = Mesa { e, fundo };
+    let mut m = Mesa { fundo, ..Mesa::nova(e) };
     let f = roteiro::correr(
         Opcoes { classe: "WinshellMesa", titulo: "", l: 1280.0, a: 800.0, tipo: Tipo::Flutuante { foco: true }, ..Default::default() },
         &mut m,

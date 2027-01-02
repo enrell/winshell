@@ -7,6 +7,7 @@ pub mod permissoes;
 pub mod porteiro;
 pub mod recado;
 pub mod registro;
+mod regras;
 
 /// Onde o histórico mora: o do guarda-clip, se você já tinha um.
 pub fn pasta() -> std::path::PathBuf {

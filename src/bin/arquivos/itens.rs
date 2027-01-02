@@ -177,6 +177,8 @@ pub struct Item {
     pub modif: i64,
     pub criado: i64,
     pub atrib: u32,
+    /// Atalho de pasta: entrar nele leva a outro lugar, ou em círculos.
+    pub ponte: bool,
     pub tipo: Tipo,
     /// Chave de ordenação natural já pronta: "2" antes de "10", acentos no lugar certo.
     pub chave: Box<[u8]>,
@@ -184,6 +186,12 @@ pub struct Item {
     pub extra: Option<Box<Extra>>,
     /// Identificador do shell, para o que não tem caminho comum (Lixeira, celulares).
     pub pidl: Option<Box<[u8]>>,
+}
+/// Listar uma pasta que só existe na nuvem a traria para o PC.
+pub const SO_NA_NUVEM: u32 = FILE_ATTRIBUTE_RECALL_ON_OPEN.0 | FILE_ATTRIBUTE_OFFLINE.0;
+/// Junções e atalhos de pasta levam a outro lugar. As pastas do OneDrive também têm a marca de desvio, mas são de verdade.
+pub fn ponte(atrib: u32, desvio: u32) -> bool {
+    atrib & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 && desvio & 0x2000_0000 != 0
 }
 impl Default for Tipo {
     fn default() -> Self {
@@ -221,6 +229,10 @@ impl Item {
     /// Só está na nuvem: abrir ou ler baixaria o arquivo.
     pub fn na_nuvem(&self) -> bool {
         self.atrib & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0 | FILE_ATTRIBUTE_RECALL_ON_OPEN.0 | FILE_ATTRIBUTE_OFFLINE.0) != 0
+    }
+    /// Ao percorrer tudo o que há aqui dentro, vale entrar nesta pasta?
+    pub fn entra(&self) -> bool {
+        self.pasta && !self.ponte && self.atrib & SO_NA_NUVEM == 0
     }
     pub fn atalho(&self) -> bool {
         !self.pasta && self.nome.len() > 4 && self.nome.is_char_boundary(self.nome.len() - 4) && self.nome[self.nome.len() - 4..].eq_ignore_ascii_case(".lnk")
@@ -302,10 +314,14 @@ pub fn tamanho_base(n: &str) -> usize {
     }
     i
 }
-/// Caminho que o Windows aceita com mais de 260 letras.
+/// O Windows comum tira o ponto e o espaço do fim de cada nome, e `x.` vira outro arquivo, `x`.
+pub fn torto(p: &Path) -> bool {
+    p.to_string_lossy().split(['\\', '/']).any(|c| c.ends_with(['.', ' ']) && c != "." && c != "..")
+}
+/// Caminho que o Windows usa como está, mesmo com mais de 260 letras ou com um nome que ele mudaria.
 pub fn longo(p: &Path) -> PathBuf {
     let s = p.as_os_str().to_string_lossy();
-    if s.len() < 240 || s.starts_with(r"\\?\") || s.starts_with(r"\\.\") {
+    if (s.len() < 240 && !torto(p)) || s.starts_with(r"\\?\") || s.starts_with(r"\\.\") {
         return p.to_path_buf();
     }
     if let Some(r) = s.strip_prefix(r"\\") {
@@ -619,5 +635,8 @@ mod testes {
         let r = format!(r"\\casa\{}", "b".repeat(300));
         assert!(longo(Path::new(&r)).to_string_lossy().starts_with(r"\\?\UNC\casa\b"));
         assert_eq!(longo(Path::new(r"C:\x")), Path::new(r"C:\x"));
+        for (p, certo) in [(r"C:\x.", r"\\?\C:\x."), (r"C:\a \b", r"\\?\C:\a \b"), (r"\\casa\b\x.", r"\\?\UNC\casa\b\x."), (r"C:\.\x", r"C:\.\x"), (r"C:\a\..\x.y", r"C:\a\..\x.y")] {
+            assert_eq!(longo(Path::new(p)), Path::new(certo));
+        }
     }
 }

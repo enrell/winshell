@@ -81,6 +81,7 @@ winshell-arquivos.exe C:\folder --roteiro "tamanho 1280 800; espera 500; assenta
 | `rato X Y`, `clique X Y`, `duplo X Y`, `direito X Y`, `arrasta X Y X2 Y2`, `roda X Y N` | Move, click, double-click, right-click, drag, wheel |
 | `rato_em NAME`, `clique_em NAME`, `duplo_em NAME`, `direito_em NAME`, `meio_em NAME` | The same, on the part with that name |
 | `tecla ctrl+c`, `texto hello` | Key, typing |
+| `digita new folder` | Typing as the keyboard does it: key first, then the letter if nothing used the key |
 | `espera MS`, `assenta` | Wait in real time; run until the springs stop |
 | `foto FILE.png`, `zonas`, `tempo` | Picture, list of parts, time per frame |
 

@@ -70,7 +70,7 @@ impl Visor {
                 if copiada.is_some_and(|c| c.0 == cor.para_hex()) { q.d.icone_em(ic::CERTO, b, 20.0, cor.tinta(), 2.6, 1.0); }
                 q.dica(&s, &h);
                 if s.foco { focada = Some(s); }
-                if s.clicou { self.copiada = Some((cor.para_hex(), agora)); q.depois("copiar cor", move |_| { janela::copiar(&h); }); q.animar(); }
+                if s.clicou { if janela::copiar(&h) { self.copiada = Some((cor.para_hex(), agora)); } else { self.dizer(t!("Couldn't copy")); } q.animar(); }
             }
             q.d.fim_camada();
             if let Some(s) = focada { q.marca_foco(&s, 0.0); }
@@ -126,8 +126,8 @@ impl Visor {
                 q.marca_foco(&s, 8.0);
                 q.dica(&s, if n == t!("Folder") { &inteiro } else { t!("Copy") });
                 if s.clicou {
-                    q.depois("copiar texto", move |_| { janela::copiar(&inteiro); });
-                    self.dizer(if n == t!("Folder") { t!("Folder path copied") } else { t!("Coordinates copied") });
+                    let ok = janela::copiar(&inteiro);
+                    self.dizer(if !ok { t!("Couldn't copy") } else if n == t!("Folder") { t!("Folder path copied") } else { t!("Coordinates copied") });
                 }
             }
             y += a + 10.0;

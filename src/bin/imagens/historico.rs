@@ -1,15 +1,25 @@
 //! Desfazer e refazer das edições de uma foto. Só dados.
-use crate::edicao::Edicao;
+use std::sync::Arc;
+
+use crate::{edicao::Edicao, lista::Foto};
 
 /// Passos guardados por foto.
 const LIMITE: usize = 200;
 
+/// A foto de uma edição, com a página dela.
 #[derive(Clone, Debug)]
-pub struct Historico { passos: Vec<Edicao>, em: usize, gesto: u64 }
-impl Default for Historico { fn default() -> Self { Historico { passos: vec![Edicao::default()], em: 0, gesto: 0 } } }
+pub struct Dono { pub foto: Arc<Foto>, pub pagina: Option<u32>, /// Foi para a Lixeira, de onde ainda pode voltar.
+    pub apagada: bool }
+
+#[derive(Clone, Debug)]
+pub struct Historico { passos: Vec<Edicao>, em: usize, gesto: u64, /// Uma imagem colada não tem.
+    pub dono: Option<Dono> }
+impl Default for Historico { fn default() -> Self { Historico { passos: vec![Edicao::default()], em: 0, gesto: 0, dono: None } } }
 
 impl Historico {
     pub fn atual(&self) -> Edicao { self.passos[self.em] }
+    /// Tem corte, cor ou tamanho por salvar. Giro sozinho não conta: é fácil refazer.
+    pub fn por_salvar(&self) -> bool { let e = self.atual(); !e.nenhuma() && !e.so_giro() }
     /// Põe uma edição nova. Mudanças do mesmo `gesto` (um arraste inteiro) contam como um passo só; 0 é sempre um passo novo.
     pub fn por(&mut self, e: Edicao, gesto: u64) {
         if e == self.atual() { return; }

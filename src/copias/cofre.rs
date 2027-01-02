@@ -4,6 +4,9 @@
 //!   historico/AAAA-MM-N.clip  registros acrescentados ao fim, nunca reescritos (salvo ao apagar um item)
 //!   grandes/ID.clip           cópias grandes (imagens), uma por arquivo
 //!   trava                     impede dois programas de gravar ao mesmo tempo
+//!
+//! A ordem da lista é a dos registros: a dos nomes dos arquivos e, em cada um, a de gravação. A hora de cada cópia não serve para isso, porque o
+//! relógio do PC pode andar para trás.
 use super::{
     cripto::{aleatorio, crc32, Chave},
     item::{Copia, Meta},
@@ -16,6 +19,7 @@ use std::{
     os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 use windows::{
     core::HSTRING,
@@ -29,6 +33,8 @@ const RESUMIDO: u8 = 2;
 const AVULSO: u8 = 9;
 const LIMITE_INTEIRO: usize = 64 * 1024;
 const LIMITE_ARQUIVO: u64 = 32 * 1024 * 1024;
+/// Quantas vezes se espera 50 ms por um arquivo que outro programa segura.
+const FOLGA: u32 = 10;
 
 #[derive(Clone)]
 enum Onde {
@@ -59,27 +65,53 @@ pub struct Cofre {
     /// Da mais antiga para a mais nova.
     pub entradas: Vec<Entrada>,
     pub bytes_perdidos: usize,
+    /// Arquivos que não deu para ler, quase sempre porque outro programa os segura. O que há neles volta com `reler`; até lá, nada se grava neles.
+    pub presos: Vec<PathBuf>,
     arq: Arc<PathBuf>,
     _trava: File,
 }
+/// O que há no disco, na ordem da lista.
+struct Lido {
+    entradas: Vec<Entrada>,
+    perdidos: usize,
+    presos: Vec<PathBuf>,
+}
 
-/// Grava ao lado, força para o disco e só então troca: nunca existe um arquivo pela metade.
+/// Antivírus e cópia de segurança seguram um arquivo por um instante, mais ainda quando o PC liga: insiste enquanto houver `folga`.
+fn insistir<T>(folga: &mut u32, mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    loop {
+        match f() {
+            // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION e ERROR_LOCK_VIOLATION
+            Err(e) if *folga > 0 && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                *folga -= 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            r => return r,
+        }
+    }
+}
+/// Grava ao lado, força para o disco e só então troca: nunca existe um arquivo pela metade, nem fica para trás o que não deu certo.
 fn gravar_atomico(p: &Path, d: &[u8]) -> io::Result<()> {
     let t = p.with_extension("tmp");
-    let mut f = File::create(&t)?;
-    f.write_all(d)?;
-    f.sync_all()?;
-    drop(f);
+    let gravar = || {
+        let mut f = File::create(&t)?;
+        f.write_all(d)?;
+        f.sync_all()
+    };
     // SAFETY: os dois nomes terminam em zero e vivem até o fim da chamada.
-    unsafe { MoveFileExW(&HSTRING::from(t.as_path()), &HSTRING::from(p), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) }.map_err(io::Error::from)
+    let trocar = |_| unsafe { MoveFileExW(&HSTRING::from(t.as_path()), &HSTRING::from(p), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) }.map_err(io::Error::from);
+    gravar().and_then(trocar).inspect_err(|_| {
+        let _ = fs::remove_file(&t);
+    })
 }
-fn ler_chave(p: &Path) -> Option<Chave> {
-    let b = fs::read(p).ok()?;
-    let n = b.len().checked_sub(4)?;
-    if crc32(&b[..n]).to_le_bytes() != b[n..] {
-        return None;
-    }
-    Chave::desproteger(&b[..n])
+/// `Ok(None)`: não existe, está estragada ou é de outra conta. `Err`: está lá, mas não se consegue ler agora.
+fn ler_chave(p: &Path, folga: &mut u32) -> io::Result<Option<Chave>> {
+    let b = match insistir(folga, || fs::read(p)) {
+        Err(e) if p.is_file() => return Err(e),
+        r => r.unwrap_or_default(),
+    };
+    let Some((b, soma)) = b.split_last_chunk::<4>() else { return Ok(None) };
+    Ok(if crc32(b).to_le_bytes() == *soma { Chave::desproteger(b) } else { None })
 }
 fn gravar_chave(p: &Path, k: &Chave) -> io::Result<()> {
     let mut b = k.proteger().ok_or_else(|| io::Error::other(t!("Windows couldn't protect the key")))?;
@@ -89,13 +121,64 @@ fn gravar_chave(p: &Path, k: &Chave) -> io::Result<()> {
 fn clips(d: &Path) -> io::Result<Vec<PathBuf>> {
     let mut v = vec![];
     for e in fs::read_dir(d)? {
-        let p = e?.path();
-        if p.extension().is_some_and(|x| x == "clip") {
+        let e = e?;
+        let p = e.path();
+        if p.extension().is_some_and(|x| x == "clip") && !e.file_type()?.is_dir() {
             v.push(p);
         }
     }
     v.sort();
     Ok(v)
+}
+/// Com ela na mão, só este programa grava. Some quando o arquivo é fechado.
+fn travar(dir: &Path) -> Result<File, Erro> {
+    OpenOptions::new().create(true).truncate(false).write(true).share_mode(0).open(dir.join("trava")).map_err(|e| {
+        // ERROR_SHARING_VIOLATION
+        if e.raw_os_error() == Some(32) {
+            Erro::EmUso
+        } else {
+            Erro::Disco(e)
+        }
+    })
+}
+fn carregar(dir: &Path, chave: &Chave) -> io::Result<Lido> {
+    let (mut v, mut vistos, mut folga) = (vec![], HashSet::new(), FOLGA);
+    let (mut perdidos, mut presos, mut hora) = (0, vec![], 0);
+    for arq in clips(&dir.join("historico"))? {
+        let Ok(b) = insistir(&mut folga, || fs::read(&arq)) else {
+            presos.push(arq);
+            continue;
+        };
+        let arq = Arc::new(arq);
+        let (l, p) = registro::varrer_todos(chave, &b, |r| {
+            let meta = Arc::new(Meta::desempacotar(&r.claro)?.0);
+            Some(Entrada { id: r.id, meta, onde: Onde::Historico { arq: arq.clone(), ini: r.ini, fim: r.fim, inteiro: r.tipo == INTEIRO } })
+        });
+        perdidos += p;
+        // Com o relógio atrasado, a cópia conta com a hora da que veio antes dela, mesmo de um arquivo para o outro: assim ninguém passa na frente.
+        for e in l.into_iter().filter(|e| vistos.insert(e.id)) {
+            hora = hora.max(e.meta.quando);
+            v.push((hora, e));
+        }
+    }
+    // Cópias grandes carregam o próprio resumo: sobrevivem mesmo sem o registro no histórico. Faltando um arquivo dele, não há como saber quais
+    // ficaram sem registro, e ler todas para descobrir levaria minutos.
+    for arq in if presos.is_empty() { clips(&dir.join("grandes"))? } else { vec![] } {
+        let id = arq.file_stem().and_then(|s| u64::from_str_radix(&s.to_string_lossy(), 16).ok());
+        if id.is_some_and(|i| vistos.contains(&i)) {
+            continue;
+        }
+        let Ok(b) = insistir(&mut folga, || fs::read(&arq)) else {
+            presos.push(arq);
+            continue;
+        };
+        match registro::ler_em(chave, &b, 0).and_then(|r| Some((r.id, Meta::desempacotar(&r.claro)?.0))) {
+            Some((id, meta)) => v.push((meta.quando, Entrada { id, meta: Arc::new(meta), onde: Onde::SoGrande })),
+            None => perdidos += b.len(),
+        }
+    }
+    v.sort_by_key(|e| e.0);
+    Ok(Lido { entradas: v.into_iter().map(|e| e.1).collect(), perdidos, presos })
 }
 
 impl Cofre {
@@ -109,77 +192,100 @@ impl Cofre {
         let (hist, grandes) = (dir.join("historico"), dir.join("grandes"));
         fs::create_dir_all(&hist)?;
         fs::create_dir_all(&grandes)?;
-        let trava = OpenOptions::new().create(true).truncate(false).write(true).share_mode(0).open(dir.join("trava")).map_err(|e| {
-            // ERROR_SHARING_VIOLATION
-            if e.raw_os_error() == Some(32) {
-                Erro::EmUso
-            } else {
-                Erro::Disco(e)
+        let trava = travar(dir)?;
+        // O que sobrou de uma gravação cortada no meio. Só com a trava na mão: antes dela, pode ser outro programa gravando agora.
+        for d in [dir, &hist, &grandes] {
+            for p in fs::read_dir(d)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "tmp")) {
+                let _ = fs::remove_file(p);
             }
-        })?;
+        }
         let (a, b) = (dir.join("chave.a"), dir.join("chave.b"));
-        let (ka, kb) = (ler_chave(&a), ler_chave(&b));
-        let (falta_a, falta_b) = (ka.is_none(), kb.is_none());
-        let vazio = clips(&hist)?.is_empty() && clips(&grandes)?.is_empty();
+        let mut folga = FOLGA;
+        let (ka, kb) = (ler_chave(&a, &mut folga), ler_chave(&b, &mut folga));
+        let (falta_a, falta_b) = (matches!(ka, Ok(None)), matches!(kb, Ok(None)));
         let recuperando = dada.is_some();
-        let chave = match dada.or(ka).or(kb) {
-            Some(k) => k,
-            // Nunca cria chave nova por cima de um histórico existente.
-            None if vazio && !a.exists() && !b.exists() => Chave::nova(),
-            None => return Err(Erro::PrecisaRecuperar),
+        let chave = match (dada, ka, kb) {
+            (Some(k), ..) | (_, Ok(Some(k)), _) | (_, _, Ok(Some(k))) => k,
+            // Presa por outro programa não é perdida.
+            (_, Err(e), _) | (_, _, Err(e)) => return Err(e.into()),
+            // Nunca cria chave nova por cima de um histórico existente. Apagar tudo o que há em um arquivo o deixa com 0 byte.
+            _ if clips(&hist)?.iter().chain(&clips(&grandes)?).all(|p| fs::metadata(p).is_ok_and(|m| m.len() == 0)) => Chave::nova(),
+            _ => return Err(Erro::PrecisaRecuperar),
         };
-        let mut c = Cofre { dir: dir.into(), chave, entradas: vec![], bytes_perdidos: 0, arq: Default::default(), _trava: trava };
-        c.carregar()?;
-        if recuperando && !vazio && c.entradas.is_empty() {
-            return Err(Erro::CodigoErrado);
+        let l = carregar(dir, &chave)?;
+        if recuperando && l.entradas.is_empty() {
+            // Com tudo estragado, ou nada guardado, nenhum código abre nada: só há engano se um registro inteiro não abriu.
+            for p in clips(&hist)?.iter().chain(&clips(&grandes)?) {
+                if registro::tem_inteiro(&fs::read(p)?) {
+                    return Err(Erro::CodigoErrado);
+                }
+            }
         }
+        // As duas cópias da chave são folga: uma que não grava não impede de abrir. Sem nenhuma, o que se copiasse agora não abriria nunca mais.
+        let (mut boas, mut falha) = (0, None);
         for (falta, p) in [(falta_a, a), (falta_b, b)] {
-            if recuperando || falta {
-                gravar_chave(&p, &c.chave)?;
+            match if recuperando || falta { gravar_chave(&p, &chave) } else { Ok(()) } {
+                Ok(()) => boas += 1,
+                Err(e) => falha = Some(e),
             }
         }
-        Ok(c)
+        if let Some(e) = falha.filter(|_| boas == 0) {
+            return Err(e.into());
+        }
+        Ok(Cofre { dir: dir.into(), chave, entradas: l.entradas, bytes_perdidos: l.perdidos, presos: l.presos, arq: Default::default(), _trava: trava })
     }
-    fn carregar(&mut self) -> io::Result<()> {
-        let (mut v, mut vistos) = (vec![], HashSet::new());
-        self.bytes_perdidos = 0;
-        for arq in clips(&self.dir.join("historico"))? {
-            let b = fs::read(&arq)?;
-            let arq = Arc::new(arq);
-            let (l, perdidos) = registro::varrer_todos(&self.chave, &b, |r| {
-                let meta = Arc::new(Meta::desempacotar(&r.claro)?.0);
-                Some(Entrada { id: r.id, meta, onde: Onde::Historico { arq: arq.clone(), ini: r.ini, fim: r.fim, inteiro: r.tipo == INTEIRO } })
-            });
-            self.bytes_perdidos += perdidos;
-            v.extend(l.into_iter().filter(|e| vistos.insert(e.id)));
-        }
-        // Cópias grandes carregam o próprio resumo: sobrevivem mesmo sem o registro no histórico.
-        for arq in clips(&self.dir.join("grandes"))? {
-            let id = arq.file_stem().and_then(|s| u64::from_str_radix(&s.to_string_lossy(), 16).ok());
-            if id.is_some_and(|i| vistos.contains(&i)) {
-                continue;
+    /// Deixa de lado um histórico que não abre mais, sem apagar nada: a pasta troca de nome, e o próximo `abrir` começa outro. Devolve o nome novo.
+    pub fn aposentar(dir: &Path) -> Result<PathBuf, Erro> {
+        // Só se ninguém está com ele. Ela mora dentro da pasta, e com um arquivo aberto lá o Windows não troca o nome.
+        drop(travar(dir)?);
+        let nome = dir.file_name().unwrap_or_default().to_string_lossy();
+        let mut para = dir.with_file_name(format!("{nome}-old"));
+        for n in 2.. {
+            if !para.exists() {
+                break;
             }
-            let b = fs::read(&arq)?;
-            match registro::ler_em(&self.chave, &b, 0).and_then(|r| Some((r.id, Meta::desempacotar(&r.claro)?.0))) {
-                Some((id, meta)) => v.push(Entrada { id, meta: Arc::new(meta), onde: Onde::SoGrande }),
-                None => self.bytes_perdidos += b.len(),
-            }
+            para = dir.with_file_name(format!("{nome}-old{n}"));
         }
-        v.sort_by_key(|e| e.meta.quando);
-        self.entradas = v;
-        Ok(())
+        insistir(&mut { FOLGA }, || fs::rename(dir, &para))?;
+        Ok(para)
+    }
+    /// Tenta de novo os arquivos presos. `true`: algum voltou, e a lista mudou.
+    pub fn reler(&mut self) -> bool {
+        let solto = |p: &PathBuf| File::open(p).map_or_else(|e| e.kind() == io::ErrorKind::NotFound, |_| true);
+        if !self.presos.iter().any(solto) {
+            return false;
+        }
+        match carregar(&self.dir, &self.chave) {
+            Ok(l) if l.presos != self.presos => {
+                (self.entradas, self.bytes_perdidos, self.presos) = (l.entradas, l.perdidos, l.presos);
+                true
+            }
+            _ => false,
+        }
     }
     fn grande(&self, id: u64) -> PathBuf {
         self.dir.join("grandes").join(format!("{id:016x}.clip"))
     }
+    /// Onde a próxima cópia entra: no último arquivo, enquanto couber. A lista segue a ordem dos nomes, então não se volta a um anterior, nem com lugar
+    /// sobrando nele, nem com o relógio atrasado.
     fn arquivo_atual(&mut self, quando: u64) -> io::Result<Arc<PathBuf>> {
-        let mes = mes(quando);
-        let cabe = |p: &Path| fs::metadata(p).map_or(true, |m| m.len() < LIMITE_ARQUIVO);
-        if self.arq.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&mes)) && self.arq.is_file() && cabe(&self.arq) {
+        let hist = self.dir.join("historico");
+        // O mês e o número, só dos nomes que são mesmo `AAAA-MM-N`.
+        let parte = |p: &Path| {
+            let (mes, n) = p.file_stem()?.to_str()?.split_at_checked(7)?;
+            let nosso = mes.bytes().enumerate().all(|(i, b)| if i == 4 { b == b'-' } else { b.is_ascii_digit() });
+            Some((mes.to_string(), n.strip_prefix('-')?.parse::<u32>().ok()?)).filter(|_| nosso)
+        };
+        let serve = |p: &Path| !self.presos.iter().any(|x| x == p) && fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() < LIMITE_ARQUIVO);
+        let agora = (mes(quando), 0);
+        let atual = parte(&self.arq);
+        if atual.is_some_and(|a| a > agora) && serve(&self.arq) {
             return Ok(self.arq.clone());
         }
-        let achado = (1..100_000).map(|n| self.dir.join("historico").join(format!("{mes}-{n:04}.clip"))).find(|p| cabe(p));
-        self.arq = Arc::new(achado.ok_or_else(|| io::Error::other(t!("too many files this month")))?);
+        let ultimo = fs::read_dir(&hist)?.flatten().filter_map(|e| parte(&e.path())).chain([agora]).max().unwrap_or_default();
+        let nome = |n: u32| hist.join(format!("{}-{n:04}.clip", ultimo.0));
+        let arq = Some(nome(ultimo.1)).filter(|p| serve(p)).unwrap_or_else(|| nome(ultimo.1 + 1));
+        self.arq = Arc::new(arq);
         Ok(self.arq.clone())
     }
     /// Guarda uma cópia. Quando volta com `Ok(Some(id))`, ela já está no disco.
@@ -204,7 +310,7 @@ impl Cofre {
         }
         let r = registro::montar(&self.chave, if inteiro { INTEIRO } else { RESUMIDO }, id, &claro)?;
         let arq = self.arquivo_atual(quando)?;
-        let mut f = OpenOptions::new().create(true).append(true).open(&*arq)?;
+        let mut f = insistir(&mut { FOLGA }, || OpenOptions::new().create(true).append(true).open(&*arq))?;
         let ini = f.metadata()?.len() as usize;
         f.write_all(&r)?;
         f.sync_all()?;
@@ -216,31 +322,45 @@ impl Cofre {
         let e = self.entradas.iter().find(|e| e.id == id)?;
         let b = match &e.onde {
             Onde::Historico { arq, ini, fim, inteiro: true } => {
-                let mut f = File::open(&**arq).ok()?;
+                let mut f = insistir(&mut { FOLGA }, || File::open(&**arq)).ok()?;
                 f.seek(SeekFrom::Start(*ini as u64)).ok()?;
                 let mut b = vec![0; fim - ini];
                 f.read_exact(&mut b).ok()?;
                 b
             }
-            _ => fs::read(self.grande(id)).ok()?,
+            _ => insistir(&mut { FOLGA }, || fs::read(self.grande(id))).ok()?,
         };
         let r = registro::ler_em(&self.chave, &b, 0).filter(|r| r.id == id)?;
         Copia::desempacotar(Meta::desempacotar(&r.claro)?.1)
     }
-    /// Apaga um item de verdade: tira o trecho dele do arquivo, sem mudar os outros bytes.
+    /// Apaga um item de verdade: tira o trecho dele do arquivo, sem mudar os outros bytes. Se falhar, tudo fica como estava.
     pub fn apagar(&mut self, id: u64) -> io::Result<()> {
         let Some(p) = self.entradas.iter().position(|e| e.id == id) else { return Ok(()) };
-        match fs::remove_file(self.grande(id)) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
-        if let Onde::Historico { arq, ini, fim, .. } = self.entradas[p].onde.clone() {
-            let mut b = fs::read(&*arq)?;
-            if registro::ler_em(&self.chave, &b, ini).is_none_or(|r| r.id != id) {
-                return Err(io::Error::other(t!("the file changed; nothing was deleted")));
+        let registro = match self.entradas[p].onde.clone() {
+            Onde::Historico { arq, ini, fim, .. } => {
+                let mut b = fs::read(&*arq)?;
+                if registro::ler_em(&self.chave, &b, ini).is_none_or(|r| r.id != id) {
+                    return Err(io::Error::other(t!("the file changed; nothing was deleted")));
+                }
+                b.drain(ini..fim);
+                Some((arq, ini, fim, b))
             }
-            b.drain(ini..fim);
-            gravar_atomico(&arq, &b)?;
+            Onde::SoGrande => None,
+        };
+        // A imagem só troca de nome até o registro sair: se ele não sair, ela volta. Se faltar luz no meio, ela some ao abrir, com as outras sobras.
+        let g = self.grande(id);
+        let fora = g.with_extension("tmp");
+        let tinha = match fs::rename(&g, &fora) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            r => r.is_ok(),
+        };
+        if let Some((arq, ini, fim, b)) = registro {
+            if let Err(e) = gravar_atomico(&arq, &b) {
+                if tinha {
+                    let _ = fs::rename(&fora, &g);
+                }
+                return Err(e);
+            }
             for e in &mut self.entradas {
                 if let Onde::Historico { arq: a, ini: i, fim: f, .. } = &mut e.onde {
                     if *a == arq && *i > ini {
@@ -249,6 +369,9 @@ impl Cofre {
                     }
                 }
             }
+        }
+        if tinha {
+            let _ = fs::remove_file(&fora);
         }
         self.entradas.remove(p);
         Ok(())
@@ -261,7 +384,7 @@ impl Cofre {
         gravar_atomico(&self.dir.join(nome), &registro::montar(&self.chave, AVULSO, 0, d)?)
     }
     pub fn ler_extra(&self, nome: &str) -> Option<Vec<u8>> {
-        registro::ler_em(&self.chave, &fs::read(self.dir.join(nome)).ok()?, 0).filter(|r| r.tipo == AVULSO).map(|r| r.claro)
+        registro::ler_em(&self.chave, &insistir(&mut { FOLGA }, || fs::read(self.dir.join(nome))).ok()?, 0).filter(|r| r.tipo == AVULSO).map(|r| r.claro)
     }
 }
 

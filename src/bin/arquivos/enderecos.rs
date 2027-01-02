@@ -50,10 +50,17 @@ const MODELOS: [(&str, &GUID, &str, Cor, u32); 6] = [
     (marca!("Videos"), &FOLDERID_Videos, ic::VIDEO, LARANJA, 0xcc6405),
 ];
 
-/// Só em compilações de teste: uma pasta de amostra no lugar das pastas do dono, para as fotos não mostrarem nada pessoal.
+/// Só em compilações de teste: uma pasta de amostra no lugar das pastas do dono, para as fotos não mostrarem nada pessoal. Os testes
+/// automáticos têm a deles, que só existe enquanto uma janela de mentira está aberta.
 pub fn amostra() -> Option<&'static Path> {
     static A: OnceLock<Option<PathBuf>> = OnceLock::new();
-    A.get_or_init(|| if cfg!(debug_assertions) { std::env::var_os("WINSHELL_AMOSTRA").map(PathBuf::from) } else { None }).as_deref()
+    A.get_or_init(|| {
+        if cfg!(test) {
+            return Some(std::env::temp_dir().join(format!("winshell-arquivos-{}", std::process::id())).join("Ana"));
+        }
+        if cfg!(debug_assertions) { std::env::var_os("WINSHELL_AMOSTRA").map(PathBuf::from) } else { None }
+    })
+    .as_deref()
 }
 /// Pastas conhecidas que existem, na ordem da lateral. Uma só consulta por execução.
 pub fn conhecidas() -> &'static [Conhecida] {
@@ -63,7 +70,7 @@ pub fn conhecidas() -> &'static [Conhecida] {
             .iter()
             .filter_map(|(nome, g, icone, cor, escura)| {
                 let caminho = match amostra() {
-                    Some(a) => Some(a.join(t!(*nome))).filter(|p| p.is_dir()),
+                    Some(a) => Some(a.join(t!(*nome))).filter(|p| cfg!(test) || p.is_dir()),
                     None => pasta_conhecida(g),
                 }?;
                 Some(Conhecida { chave: nome, nome: t!(*nome), icone, cor: *cor, escura: Cor::hex(*escura), caminho })
@@ -81,7 +88,7 @@ pub fn conhecida(p: &Path) -> Option<&'static Conhecida> {
     conhecidas().iter().find(|c| mesmo(&c.caminho, p))
 }
 /// Sem diferença de maiúsculas, de barra no fim nem do lado da barra.
-fn igualado(p: &Path) -> String {
+pub fn igualado(p: &Path) -> String {
     p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase()
 }
 pub fn mesmo(a: &Path, b: &Path) -> bool {
@@ -162,6 +169,17 @@ impl Local {
             Local::Casca { endereco, .. } => endereco.clone(),
         }
     }
+    /// Com que nome as escolhas deste lugar são guardadas: o mesmo em qualquer idioma.
+    pub fn chave(&self) -> String {
+        match self {
+            Local::Inicio => "início".into(),
+            Local::Computador => "este computador".into(),
+            Local::Lixeira => "lixeira".into(),
+            Local::Rede => "rede".into(),
+            Local::Pasta(p) => igualado(p),
+            Local::Casca { endereco, .. } => endereco.to_lowercase(),
+        }
+    }
     pub fn nome(&self) -> String {
         match self {
             Local::Pasta(p) => {
@@ -236,7 +254,7 @@ impl Local {
     }
 }
 
-/// Aspas de sobra, `%USERPROFILE%` e `/select,` como o Explorer aceita. O segundo valor é o arquivo a selecionar.
+/// Aspas de sobra, `%USERPROFILE%` e `/select,` como o Explorer aceita. O segundo valor é o nome a selecionar na pasta.
 pub fn pedido(s: &str) -> (String, Option<String>) {
     let limpo = |s: &str| {
         let s = s.trim().trim_matches('"').trim().to_string();
@@ -254,9 +272,12 @@ pub fn pedido(s: &str) -> (String, Option<String>) {
     let t = s.trim();
     if t.len() >= 8 && t.as_bytes()[..8].eq_ignore_ascii_case(b"/select,") {
         let a = limpo(&t[8..]);
-        if let Some(p) = Path::new(&a).parent() {
-            return (p.to_string_lossy().into_owned(), Some(a));
+        let a = Path::new(&a);
+        if let Some(p) = a.parent() {
+            return (p.to_string_lossy().into_owned(), a.file_name().map(|n| n.to_string_lossy().into_owned()));
         }
+        // A raiz de um disco não está em pasta nenhuma: mostra o que há nela.
+        return (a.to_string_lossy().into_owned(), None);
     }
     let mut d = limpo(t);
     if d.len() == 2 && d.ends_with(':') {
@@ -298,11 +319,14 @@ pub fn resolver(texto: &str, atual: &Local) -> Destino {
         }
         let mut p = PathBuf::from(d.replace('/', "\\"));
         if !p.has_root() || (p.is_relative() && !d.starts_with(r"\\")) {
-            if let Some(a) = atual.pasta() {
+            // Fora de uma pasta, conta da casa. Ao abrir o programa (Início), conta de onde o chamaram, como em qualquer comando.
+            let casa = casa();
+            if let Some(a) = atual.pasta().or_else(|| casa.pasta().filter(|_| *atual != Local::Inicio)) {
                 p = a.join(p);
             }
         }
-        let p = std::path::absolute(&p).unwrap_or(p);
+        // Sem a barra do fim: com ela, a mesma pasta seria outra para as abas e para as escolhas guardadas.
+        let p = std::path::absolute(&p).unwrap_or(p).components().collect::<PathBuf>();
         return match std::fs::metadata(longo(&p)) {
             Ok(m) if m.is_dir() => Destino::Ir(Local::Pasta(p), sel),
             Ok(_) => Destino::Abrir(p.to_string_lossy().into_owned()),
@@ -323,12 +347,19 @@ pub fn resolver(texto: &str, atual: &Local) -> Destino {
         Err(_) => Destino::Falha(tf!("Couldn't find {texto}", texto)),
     }
 }
+/// Há algo com este nome, mesmo que seja um atalho de pasta que não leva mais a lugar nenhum.
+pub fn ha(p: &Path) -> bool {
+    std::fs::symlink_metadata(longo(p)).is_ok()
+}
 /// Primeiro nome livre, como o Explorer: "Nova pasta", "Nova pasta (2)"... A extensão fica no fim.
 pub fn nome_livre(onde: &Path, nome: &str, pasta: bool) -> String {
+    numerar(nome, pasta, |n| ha(&onde.join(n)))
+}
+pub fn numerar(nome: &str, pasta: bool, ocupado: impl Fn(&str) -> bool) -> String {
     let c = if pasta { nome.len() } else { tamanho_base(nome) };
-    (1..10_000)
+    (1u32..)
         .map(|n| if n == 1 { nome.to_string() } else { format!("{} ({n}){}", &nome[..c], &nome[c..]) })
-        .find(|n| std::fs::symlink_metadata(longo(&onde.join(n))).is_err())
+        .find(|n| !ocupado(n))
         .unwrap_or_else(|| nome.into())
 }
 /// O que o Windows não aceita em um nome, dito de um jeito que ajuda.
@@ -537,7 +568,10 @@ mod testes {
         assert_eq!(pedido("C:\"").0, r"C:\");
         assert_eq!(pedido("d:").0, r"d:\");
         assert_eq!(pedido(r#" "C:\a b" "#), (r"C:\a b".into(), None));
-        assert_eq!(pedido(r#"/Select,"C:\a\b.txt""#), (r"C:\a".into(), Some(r"C:\a\b.txt".into())));
+        assert_eq!(pedido(r#"/Select,"C:\a\b.txt""#), (r"C:\a".into(), Some("b.txt".into())));
+        assert_eq!(pedido(r"/select,c:\a b\é c\"), (r"c:\a b".into(), Some("é c".into())));
+        assert_eq!(pedido(r"/select,C:\a\..").1, None);
+        assert_eq!(pedido(r#"/select,"C:\""#), (r"C:\".into(), None));
         assert_eq!(pedido(r"%SystemDrive%\x").0, r"C:\x");
         assert_eq!(pedido("ação").0, "ação");
     }
@@ -550,7 +584,16 @@ mod testes {
         assert_eq!(resolver(r"C:\Windows", &i), Destino::Ir(Local::Pasta(r"C:\Windows".into()), None));
         assert_eq!(resolver("System32", &Local::Pasta(r"C:\Windows".into())), Destino::Ir(Local::Pasta(r"C:\Windows\System32".into()), None));
         assert_eq!(resolver(r"C:/Windows/../Windows/win.ini", &i), Destino::Abrir(r"C:\Windows\win.ini".into()));
-        assert_eq!(resolver(r"/select,C:\Windows\win.ini", &i), Destino::Ir(Local::Pasta(r"C:\Windows".into()), Some(r"C:\Windows\win.ini".into())));
+        assert_eq!(resolver(r"/select,C:\Windows\win.ini", &i), Destino::Ir(Local::Pasta(r"C:\Windows".into()), Some("win.ini".into())));
+        // Uma barra a mais não faz outra pasta; a da raiz do disco é dela.
+        assert_eq!(resolver(r"c:\Windows\", &i), Destino::Ir(Local::Pasta(r"c:\Windows".into()), None));
+        assert_eq!(resolver(r"C:\", &i), Destino::Ir(Local::Pasta(r"C:\".into()), None));
+        assert_eq!(Local::Pasta(r"C:\Users\".into()).chave(), Local::Pasta(r"c:/users".into()).chave());
+        // Fora de uma pasta não há de onde contar: vale a casa, e não a pasta de onde o programa foi aberto.
+        let Local::Pasta(casa) = casa() else { panic!() };
+        for l in [Local::Computador, Local::Lixeira, Local::Rede] {
+            assert_eq!(resolver("nao existe 123", &l), Destino::Ir(Local::Pasta(casa.join("nao existe 123")), None));
+        }
         assert_eq!(resolver(r"\\casa\", &i), Destino::Ir(Local::Casca { nome: "casa".into(), endereco: r"\\casa".into() }, None));
         assert_eq!(resolver(r"C:\nao existe 123", &i), Destino::Ir(Local::Pasta(r"C:\nao existe 123".into()), None));
     }
@@ -594,5 +637,33 @@ mod testes {
         assert!(dentro(Path::new(r"C:\a"), Path::new(r"c:\A\b")));
         assert!(!dentro(Path::new(r"C:\a"), Path::new(r"C:\ab")));
         assert!(dentro(Path::new(r"C:\"), Path::new(r"C:\x")));
+    }
+
+    /// O endereço que se vê, copiado e digitado de volta, leva ao mesmo lugar; e os nomes valem nos dois idiomas.
+    #[test]
+    fn ida_e_volta() {
+        for l in [Local::Computador, Local::Lixeira, Local::Rede, Local::Pasta(r"C:\Windows".into()), Local::Pasta(r"C:\".into()), casa()] {
+            assert_eq!(resolver(&l.endereco(), &Local::Inicio), Destino::Ir(l.clone(), None));
+            assert_eq!(resolver(&format!("  \"{}\" ", l.endereco()), &Local::Lixeira), Destino::Ir(l, None));
+        }
+        let servidor = Local::Casca { nome: "casa".into(), endereco: r"\\casa".into() };
+        assert_eq!(resolver(&servidor.endereco(), &Local::Inicio), Destino::Ir(servidor, None));
+        for (a, b) in [("Início", "Home"), ("Este computador", "This PC"), ("Lixeira", "Recycle Bin"), ("Rede", "Network")] {
+            assert_eq!(resolver(a, &Local::Inicio), resolver(b, &Local::Inicio), "{a}");
+            assert!(matches!(resolver(a, &Local::Inicio), Destino::Ir(_, None)));
+        }
+    }
+    #[test]
+    fn nomes_no_limite() {
+        // O Windows conta 255 unidades, e um emoji vale duas.
+        for (n, serve) in [("a".repeat(255), true), ("🎵".repeat(127), true), ("🎵".repeat(127) + "a", true), ("🎵".repeat(128), false), ("ç".repeat(255), true)] {
+            assert_eq!(nome_invalido(&n).is_none(), serve, "{} unidades", n.encode_utf16().count());
+        }
+        for n in ["NUL", "nul .txt", "Com9.a.b", "LPT1", "a.", "..", ".", "a\"b", "a|b", "\t"] {
+            assert!(nome_invalido(n).is_some(), "{n}");
+        }
+        for n in ["com", "com0", "nula", "🎵", ".a", "a b", "lpt", "aux1"] {
+            assert!(nome_invalido(n).is_none(), "{n}");
+        }
     }
 }

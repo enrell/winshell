@@ -129,8 +129,9 @@ impl Arquivos {
         }
         match fez {
             Some((0, _)) => {
-                self.fazer(q, Acao::Copiar);
-                self.avisar(tf!("{} copied"; itens(n as u64)));
+                if self.copiar(false) {
+                    self.avisar(tf!("{} copied"; itens(n as u64)));
+                }
             }
             Some((1, r)) => self.menu_de_botao(Qual::Mover, r),
             Some((2, _)) => self.fazer(q, Acao::Renomear),

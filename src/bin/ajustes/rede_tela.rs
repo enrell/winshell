@@ -150,10 +150,11 @@ impl Ajustes {
         };
         q.d.circulo(p(394.0, 176.0), 6.0 * z, luz);
         q.d.circulo(p(416.0, 176.0), 6.0 * z, if v > MEXE { AMARELO } else { Cor::hex(0x55555f) });
-        let forca = self.d.wifi.as_ref().and_then(|w| w.atual()).map_or(100, |r| r.sinal);
+        // Sem licença para ver as redes, não se sabe a força: as ondas ficam todas iguais, a meio tom.
+        let forca = self.d.wifi.as_ref().and_then(|w| w.atual()).map(|r| r.sinal);
         if sem_fio {
             for (i, (raio, min)) in [(24.0, 0), (47.0, 34), (70.0, 67)].into_iter().enumerate() {
-                let a = q.liga(id(("onda", i)), forca >= min, SALTO);
+                let a = q.liga(id(("onda", i)), forca.is_some_and(|f| f >= min), SALTO).max(if forca.is_none() { 0.4 } else { 0.0 });
                 q.d.arco(p(430.0, 150.0), raio * z, -0.125, 0.125, TINTA.alfa(0.25 + 0.75 * a.min(1.0)), 9.0 * z);
             }
         }
@@ -343,17 +344,11 @@ impl Ajustes {
         let w = self.d.wifi.clone().unwrap_or_default();
         let r = self.d.radios.as_ref().map(|r| r.wifi).unwrap_or_default();
         if !w.existe && r == Situacao::NaoTem {
-            l.linha(q, "wifi", "Wi-Fi", t!("This PC has no Wi-Fi"), 0.0);
+            l.linha(q, "wifi", "Wi-Fi", sem_wifi(self.d.wifi.is_some(), self.d.radios.is_some()), 0.0);
             return;
         }
         let on = if r == Situacao::NaoTem { w.ligado } else { r == Situacao::Ligado };
-        let sub = match (on, w.atual(), &w.conectando) {
-            (false, ..) => t!("Off").to_string(),
-            (_, _, Some(n)) => tf!("Connecting to {n}…", n),
-            (_, Some(r), _) => tf!("Connected to {}, signal at {}%"; r.nome, r.sinal),
-            _ if w.procurando => t!("Searching for networks…").into(),
-            _ => t!("On, no network chosen").into(),
-        };
+        let sub = frase_do_wifi(on, &w, self.d.rede.as_deref());
         let li = l.linha(q, "wifi", "Wi-Fi", &sub, 54.0);
         if l.chave(q, &li, "Wi-Fi", on) {
             if r == Situacao::NaoTem {
@@ -375,7 +370,8 @@ impl Ajustes {
         }
         let limite = if self.rede.todas { 60 } else { 6 };
         for n in w.redes.iter().take(limite) {
-            let ocupada = w.conectando.as_deref() == Some(&n.nome);
+            // O que se espera é o perfil, que pode ter outro nome.
+            let ocupada = !n.perfil.is_empty() && w.conectando.as_ref() == Some(&n.perfil);
             let b = if n.conectada { t!("Disconnect") } else { t!("Connect") };
             let sub = if n.conectada {
                 t!("Connected|f")
@@ -433,10 +429,14 @@ impl Ajustes {
         let li = l.linha(q, "bluetooth", "Bluetooth", &sub, 54.0);
         if l.chave(q, &li, "Bluetooth", on) {
             let a = Acao::Radio(radios::Pedido::Ligar(Qual::Bluetooth, !on));
-            if on && !usando.is_empty() {
+            if on && (r.faltam || !usando.is_empty()) {
                 self.pedir(Acao::Confirmar(Box::new((
                     t!("Turn off Bluetooth?").into(),
-                    tf!("This will disconnect: {}. If your mouse or keyboard is among them, have another one at hand."; usando.join(", ")),
+                    if r.faltam {
+                        t!("Windows didn't list every device. If your mouse or keyboard uses Bluetooth, have another one at hand.").into()
+                    } else {
+                        tf!("This will disconnect: {}. If your mouse or keyboard is among them, have another one at hand."; usando.join(", "))
+                    },
                     t!("Turn off"),
                     a,
                 ))));
@@ -447,9 +447,10 @@ impl Ajustes {
         if !on {
             return;
         }
-        for a in r.aparelhos.iter().take(20) {
+        // Dois controles iguais têm o mesmo nome: a linha é do lugar na lista.
+        for (i, a) in r.aparelhos.iter().take(20).enumerate() {
             let t = if a.conectado { t!("Connected") } else { t!("Paired") };
-            let li = l.por(q, ("aparelho", &a.nome), Ficha { titulo: &a.nome, controle: 90.0, recuo: 44.0, ..Default::default() });
+            let li = l.por(q, ("aparelho", i), Ficha { titulo: &a.nome, controle: 90.0, recuo: 44.0, ..Default::default() });
             if li.na_tela {
                 q.d.icone(ic::BLUETOOTH, li.figura.esq_de(28.0), 22.0, if a.conectado { q.t.destaque } else { q.t.apagado });
             }
@@ -462,6 +463,56 @@ impl Ajustes {
         }
     }
 }
+/// Nem antena nem rádio à vista. Só dá para dizer que não há depois que o Windows respondeu às duas perguntas.
+fn sem_wifi(leu_a_antena: bool, leu_os_radios: bool) -> &'static str {
+    if leu_a_antena && leu_os_radios { t!("This PC has no Wi-Fi") } else { t!("Checking the connections…") }
+}
+/// A situação do Wi-Fi em uma frase. Sem licença de localização o Windows não mostra as redes, mas conta qual é a conexão em uso.
+fn frase_do_wifi(ligado: bool, w: &wifi::Estado, e: Option<&rede::Estado>) -> String {
+    let usa = e.filter(|e| e.em_uso().is_some_and(|a| a.tipo == Tipo::SemFio));
+    match (ligado, w.atual(), &w.conectando, usa) {
+        (false, ..) => t!("Off").into(),
+        (_, _, Some(n), _) => tf!("Connecting to {n}…", n),
+        (_, Some(r), ..) => tf!("Connected to {}, signal at {}%"; r.nome, r.sinal),
+        (.., Some(e)) if e.rede.is_empty() => t!("Connected|f").into(),
+        (.., Some(e)) => tf!("Connected to {}"; e.rede),
+        _ if w.procurando => t!("Searching for networks…").into(),
+        _ => t!("On, no network chosen").into(),
+    }
+}
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::wifi::RedeSemFio;
+    #[test]
+    fn lendo_nao_e_nao_tem() {
+        assert_eq!(sem_wifi(true, true), "Este PC não tem Wi-Fi");
+        for (a, r) in [(false, false), (true, false), (false, true)] {
+            assert_eq!(sem_wifi(a, r), "Olhando as conexões…");
+        }
+    }
+    #[test]
+    fn a_frase_do_wifi() {
+        let rede = |tipo, nome: &str| rede::Estado { adaptadores: vec![rede::Adaptador { ligado: true, tipo, ..Default::default() }], principal: Some(0), rede: nome.into(), ..Default::default() };
+        let w = wifi::Estado { existe: true, ligado: true, ..Default::default() };
+        let escondida = wifi::Estado { lista: Lista::SemPermissao, ..w.clone() };
+        let casa = wifi::Estado { redes: vec![RedeSemFio { nome: "Casa".into(), sinal: 80, conectada: true, ..Default::default() }], ..w.clone() };
+        for (on, w, e, diz) in [
+            (false, &casa, None, "Desligado"),
+            (true, &casa, None, "Conectado a Casa, sinal de 80%"),
+            // A localização desligada esconde a lista, não a conexão.
+            (true, &escondida, Some(rede(Tipo::SemFio, "Casa")), "Conectado a Casa"),
+            (true, &escondida, Some(rede(Tipo::SemFio, "")), "Conectada"),
+            // No cabo, o Wi-Fi está só ligado.
+            (true, &escondida, Some(rede(Tipo::Cabo, "Casa")), "Ligado, sem rede escolhida"),
+            (true, &wifi::Estado { conectando: Some("Bar".into()), ..casa.clone() }, Some(rede(Tipo::SemFio, "Casa")), "Conectando a Bar…"),
+            (true, &wifi::Estado { procurando: true, ..w.clone() }, None, "Procurando redes…"),
+        ] {
+            assert_eq!(frase_do_wifi(on, w, e.as_ref()), diz);
+        }
+    }
+}
+
 /// Último minuto de tráfego. A altura se ajusta ao maior valor visto, para um pico não achatar o resto.
 fn grafico(q: &Quadro, r: Ret, v: &std::collections::VecDeque<Amostra>, baixa: Cor, sobe: Cor) {
     let teto = v.iter().flat_map(|a| [a.baixa, a.sobe]).fold(64_000.0, f64::max);

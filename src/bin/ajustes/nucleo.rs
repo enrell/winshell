@@ -13,7 +13,8 @@ pub enum Novidade {
     Niveis(Vec<(som::Alvo, f32)>),
     Telas(Vec<monitor::Monitor>),
     Confirmar(Option<u32>),
-    Brilhos(Vec<(String, brilho::Brilho)>),
+    /// O brilho de cada monitor. `true`: um deles acabou de recusar o que foi pedido, e vale o que está aqui.
+    Brilhos(Vec<(String, brilho::Brilho)>, bool),
     Rede(Box<rede::Estado>),
     Trafego(rede::Amostra),
     Wifi(wifi::Estado),
@@ -43,6 +44,8 @@ pub enum Novidade {
     Placa(winshell::ui::gpu::Uso, Option<String>),
     /// O download do modelo de voz andou ou acabou.
     Voz(voz_tela::Passo),
+    /// Os plugins que estão na pasta.
+    Plugins(Vec<winshell::plugins::Plugin>),
 }
 
 /// Por onde cada linha de execução manda notícias. Barato de clonar.

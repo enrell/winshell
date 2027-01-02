@@ -6,7 +6,7 @@ use std::{cell::RefCell, path::{Path, PathBuf}};
 use windows::{core::*, Win32::{Foundation::*, Globalization::*, Graphics::Gdi::*, Storage::Xps::*, System::{Com::*, Environment::*, LibraryLoader::*, Ole::*}, UI::{Controls::{Dialogs::*, RichEdit::*, *}, HiDpi::*, Input::KeyboardAndMouse::*, Shell::{Common::*, *}, WindowsAndMessaging::*}}};
 use winshell::{tela::*, texto::{self, *}};
 
-const NOME: &str = marca!("Notepad"); const LIMITE: u64 = 256 << 20; const RELOGIO: usize = 1;
+const LIMITE: u64 = 256 << 20; const RELOGIO: usize = 1;
 const NOVO: usize = 1; const JANELA: usize = 2; const ABRIR: usize = 3; const SALVAR: usize = 4; const COMO: usize = 5; const IMPRIMIR: usize = 6; const SAIR: usize = 7;
 const DESFAZER: usize = 20; const REFAZER: usize = 21; const RECORTAR: usize = 22; const COPIAR: usize = 23; const COLAR: usize = 24; const EXCLUIR: usize = 25; const LOCALIZAR: usize = 26; const PROXIMA: usize = 27; const ANTERIOR: usize = 28; const SUBSTITUIR: usize = 29; const IR: usize = 30; const TUDO: usize = 31; const HORA: usize = 32;
 const QUEBRA: usize = 40; const FONTE: usize = 41; const MAIOR: usize = 42; const MENOR: usize = 43; const NORMAL: usize = 44; const BARRA: usize = 45;
@@ -21,12 +21,12 @@ thread_local!(static A: RefCell<Option<App>> = const { RefCell::new(None) });
 fn com<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> { A.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f))) }
 fn edit() -> HWND { com(|a| a.edit).unwrap_or_default() }
 fn principal() -> HWND { com(|a| a.h).unwrap_or_default() }
-fn avisar(t: &str) { perguntar(principal(), NOME, t, MB_OK | MB_ICONWARNING); }
+fn avisar(t: &str) { perguntar(principal(), nome(), t, MB_OK | MB_ICONWARNING); }
 
 fn main() -> Result<()> { unsafe {
     let inst = iniciar()?; LoadLibraryW(w!("Msftedit.dll"))?; let pedido = texto::pedido(&GetCommandLineW().to_string().unwrap_or_default()); let classe = w!("WinshellNotas");
     RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(janela), hInstance: inst, lpszClassName: classe, hCursor: LoadCursorW(None, IDC_ARROW)?, hIcon: LoadIconW(None, IDI_APPLICATION)?, ..Default::default() });
-    let e = GetDpiForSystem() as i32; let h = CreateWindowExW(WINDOW_EX_STYLE(0), classe, &HSTRING::from(NOME), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 900 * e / 96, 620 * e / 96, None, Some(menu()?), Some(inst), None)?;
+    let e = GetDpiForSystem() as i32; let h = CreateWindowExW(WINDOW_EX_STYLE(0), classe, &HSTRING::from(nome()), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 900 * e / 96, 620 * e / 96, None, Some(menu()?), Some(inst), None)?;
     let edit = CreateWindowExW(WINDOW_EX_STYLE(0), w!("RICHEDIT50W"), None, WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | WINDOW_STYLE((ES_MULTILINE | ES_NOHIDESEL | ES_AUTOVSCROLL | ES_AUTOHSCROLL) as u32), 0, 0, 0, 0, Some(h), Some(HMENU(100 as _)), Some(inst), None)?;
     let barra = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_CHILD | WS_VISIBLE | WINDOW_STYLE(0x200 | 0x80 | 2 /* centralizado na altura, sem &, à direita */), 0, 0, 0, 0, Some(h), None, Some(inst), None)?;
     // Só texto: colar ou arrastar nunca traz formatação, imagem ou objeto.
@@ -38,7 +38,7 @@ fn main() -> Result<()> { unsafe {
         letra: p.as_ref().and_then(|p| p.texto("Fonte")).filter(|f| !f.is_empty() && f.encode_utf16().count() < 32).unwrap_or("Consolas".into()), pontos: n("Tamanho", 11).clamp(4, 200), busca: HWND::default(), procura, alvo, troca, msg_busca: RegisterWindowMessageW(FINDMSGSTRINGW) }));
     pintar(); quebrar(); let mostrar = if let Some(p) = &p { p.por_janela(h); if IsZoomed(h).as_bool() { SW_SHOWMAXIMIZED } else { SW_SHOWDEFAULT } } else { SW_SHOWDEFAULT };
     arrumar(); titulo(); estado();
-    if let Some(a) = pedido.arquivo { abrir_pedido(&a); if pedido.imprimir { imprimir(true); let _ = DestroyWindow(h); return Ok(()); } }
+    if let Some(a) = pedido.arquivo { let abriu = abrir_pedido(&a, pedido.imprimir); if pedido.imprimir { if abriu { imprimir(true, pedido.impressora.as_deref()); } let _ = DestroyWindow(h); return Ok(()); } }
     let _ = ShowWindow(h, mostrar); let _ = SetFocus(Some(edit)); let teclas = atalhos()?; let mut m = MSG::default();
     while GetMessageW(&mut m, None, 0, 0).as_bool() {
         let busca = com(|a| a.busca).unwrap_or_default(); if !busca.is_invalid() && IsDialogMessageW(busca, &m).as_bool() { continue; }
@@ -110,35 +110,38 @@ fn por_texto(t: &[u16]) -> bool {
     if let Some(c) = com(|a| a.cores.texto) { letra(c); } enviar(e, EM_EMPTYUNDOBUFFER, 0, 0); enviar(e, EM_SETMODIFY, 0, 0); selecionar(0, 0); ler_texto() == t
 }
 
-fn abrir_pedido(s: &str) {
+/// O nome do programa, no título da janela e das perguntas.
+fn nome() -> &'static str { t!("Notepad") }
+fn abrir_pedido(s: &str, imprimir: bool) -> bool {
     let mut p = std::path::absolute(s).unwrap_or(PathBuf::from(s)); if !p.exists() && p.extension().is_none() { let t = p.with_extension("txt"); if t.exists() { p = t; } }
-    if p.exists() { abrir(&p); } else if perguntar(principal(), NOME, &tf!("Couldn't find the file {}.\n\nDo you want to create a new one?"; p.display()), MB_YESNO | MB_ICONQUESTION) == IDYES { com(|a| a.arquivo = Some(p)); titulo(); }
+    if p.exists() { return abrir(&p); } if imprimir { avisar(&tf!("Couldn't find the file {}."; p.display())); return false; }
+    if perguntar(principal(), nome(), &tf!("Couldn't find the file {}.\n\nDo you want to create a new one?"; p.display()), MB_YESNO | MB_ICONQUESTION) == IDYES { com(|a| a.arquivo = Some(p)); titulo(); } false
 }
 fn abrir(c: &Path) -> bool {
     let m = marca(c); if m.is_some_and(|m| m.1 > LIMITE) { avisar(t!("This file is over 256 MB. It's too big for the notepad.")); return false; }
     let b = match std::fs::read(c) { Ok(b) => b, Err(e) => { avisar(&tf!("Couldn't open {}.\n\n{e}", e; c.display())); return false; } };
-    let l = decodificar(&b); let fiel = l.misto || codificar(&l.texto, l.cod, l.fim).as_deref() == Some(&b[..]); let igual = por_texto(&l.texto); let protegido = l.nulos || !fiel || !igual;
+    let l = decodificar(&b); let fiel = fiel(&b, &l); let igual = por_texto(&l.texto); let protegido = l.nulos || !fiel || !igual;
     com(|a| { a.arquivo = Some(c.into()); a.cod = l.cod; a.fim = l.fim; a.misto = l.misto; a.marca = m; a.protegido = protegido; }); if protegido { enviar(edit(), EM_SETREADONLY, 1, 0); } titulo(); adiar();
     if protegido { avisar(t!("This file has characters that would be lost when saving. It was opened as read-only.")); } true
 }
 fn novo() { por_texto(&[]); com(|a| { a.arquivo = None; a.cod = Codificacao::Utf8; a.fim = Fim::CrLf; a.misto = false; a.protegido = false; a.marca = None; }); titulo(); adiar(); }
 fn mudado() -> bool { enviar(edit(), EM_GETMODIFY, 0, 0) != 0 }
 fn nome_curto() -> String { com(|a| a.arquivo.as_ref().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned())).flatten().unwrap_or(t!("Untitled").into()) }
-fn titulo() { let p = com(|a| a.protegido).unwrap_or(false); escrever(principal(), &format!("{}{}{} - {NOME}", if mudado() { "*" } else { "" }, nome_curto(), if p { t!(" (read-only)") } else { "" })); }
+fn titulo() { let p = com(|a| a.protegido).unwrap_or(false); escrever(principal(), &format!("{}{}{} - {}", if mudado() { "*" } else { "" }, nome_curto(), if p { t!(" (read-only)") } else { "" }, nome())); }
 /// Verdadeiro quando o texto atual pode sair da tela sem perda.
-fn perder() -> bool { if !mudado() { return true; } match perguntar(principal(), NOME, &tf!("Do you want to save the changes to {}?"; nome_curto()), MB_YESNOCANCEL | MB_ICONWARNING) { IDYES => salvar(false), IDNO => true, _ => false } }
+fn perder() -> bool { if !mudado() { return true; } match perguntar(principal(), nome(), &tf!("Do you want to save the changes to {}?"; nome_curto()), MB_YESNOCANCEL | MB_ICONWARNING) { IDYES => salvar(false), IDNO => true, _ => false } }
 
 fn salvar(como: bool) -> bool {
     let Some((arquivo, mut cod, fim, misto, protegido, antes)) = com(|a| (a.arquivo.clone(), a.cod, a.fim, a.misto, a.protegido, a.marca)) else { return false };
     if protegido { avisar(t!("This file was opened as read-only.")); return false; }
     let (destino, outro) = match (arquivo, como) { (Some(p), false) => (p, false), (p, _) => match dialogo(true, p.as_deref(), cod) { Some((n, c)) => { cod = c; let o = Some(&n) != p.as_ref(); (n, o) } None => return false } };
-    if !outro && antes != marca(&destino) && marca(&destino).is_some() && perguntar(principal(), NOME, t!("Another program changed this file after you opened it.\n\nDo you want to save over it?"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES { return false; }
-    if misto && perguntar(principal(), NOME, &tf!("This file mixes line ending types. When saved, they all become {}."; fim.rotulo()), MB_OKCANCEL | MB_ICONWARNING) != IDOK { return false; }
+    if !outro && antes != marca(&destino) && marca(&destino).is_some() && perguntar(principal(), nome(), t!("Another program changed this file after you opened it.\n\nDo you want to save over it?"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES { return false; }
+    if misto && perguntar(principal(), nome(), &tf!("This file mixes line ending types. When saved, they all become {}."; fim.rotulo()), MB_OKCANCEL | MB_ICONWARNING) != IDOK { return false; }
     let t = ler_texto(); let b = match codificar(&t, cod, fim) { Some(b) => b, None => {
-        if perguntar(principal(), NOME, &tf!("Some characters don't exist in {}.\n\nDo you want to save as UTF-8 so nothing is lost?"; cod.rotulo()), MB_YESNO | MB_ICONWARNING) != IDYES { return false; }
+        if perguntar(principal(), nome(), &tf!("Some characters don't exist in {}.\n\nDo you want to save as UTF-8 so nothing is lost?"; cod.rotulo()), MB_YESNO | MB_ICONWARNING) != IDYES { return false; }
         cod = Codificacao::Utf8; match codificar(&t, cod, fim) { Some(b) => b, None => { avisar(t!("The text has an invalid character. Save as UTF-16 LE to keep everything.")); return false; } }
     } };
-    if let Err(e) = gravar(&destino, &b) { return if perguntar(principal(), NOME, &tf!("Couldn't save {}.\n\n{e}\n\nDo you want to save somewhere else?", e; destino.display()), MB_YESNO | MB_ICONERROR) == IDYES { salvar(true) } else { false }; }
+    if let Err(e) = gravar(&destino, &b) { return if perguntar(principal(), nome(), &tf!("Couldn't save {}.\n\n{e}\n\nDo you want to save somewhere else?", e; destino.display()), MB_YESNO | MB_ICONERROR) == IDYES { salvar(true) } else { false }; }
     com(|a| { a.marca = marca(&destino); a.arquivo = Some(destino); a.cod = cod; a.misto = false; }); enviar(edit(), EM_SETMODIFY, 0, 0); titulo(); adiar(); true
 }
 fn dialogo(salvar: bool, atual: Option<&Path>, cod: Codificacao) -> Option<(PathBuf, Codificacao)> { unsafe {
@@ -157,12 +160,14 @@ fn procurar(substituir: bool) { unsafe {
 } }
 fn termos() -> (Vec<u16>, Vec<u16>, Opcoes, FINDREPLACE_FLAGS) { let z = |b: &[u16]| b.iter().copied().take_while(|c| *c != 0).collect(); com(|a| { let f = a.procura.Flags; (z(&a.alvo[..]), z(&a.troca[..]), Opcoes { maiusculas: f.contains(FR_MATCHCASE), palavra: f.contains(FR_WHOLEWORD) }, f) }).unwrap_or_default() }
 fn proxima(abaixo: bool) -> bool {
-    let (alvo, _, o, _) = termos(); if alvo.is_empty() { procurar(false); return false; } let t = ler_texto(); match achar(&t, &alvo, selecao(), abaixo, o) { Some(p) => { selecionar(p, p + alvo.len()); true } None => { let (h, b) = com(|a| (a.h, a.busca)).unwrap_or_default(); perguntar(if b.is_invalid() { h } else { b }, NOME, &tf!("Couldn't find \"{}\"."; String::from_utf16_lossy(&alvo)), MB_OK | MB_ICONINFORMATION); false } }
+    let (alvo, _, o, _) = termos(); if alvo.is_empty() { procurar(false); return false; } let t = ler_texto(); match achar(&t, &alvo, selecao(), abaixo, o) { Some(p) => { selecionar(p, p + alvo.len()); true } None => { let (h, b) = com(|a| (a.h, a.busca)).unwrap_or_default(); perguntar(if b.is_invalid() { h } else { b }, nome(), &tf!("Couldn't find \"{}\"."; String::from_utf16_lossy(&alvo)), MB_OK | MB_ICONINFORMATION); false } }
 }
 fn acao_da_busca() {
     let (alvo, troca, o, f) = termos();
     if f.contains(FR_DIALOGTERM) { com(|a| a.busca = HWND::default()); return; }
-    if f.contains(FR_REPLACEALL) { let t = ler_texto(); let (n, q) = substituir_todos(&t, &alvo, &troca, o); if q > 0 { let s = selecao().0; selecionar(0, t.len()); trocar_selecao(&n); selecionar(s.min(n.len()), s.min(n.len())); } let b = com(|a| a.busca).unwrap_or_default(); perguntar(b, NOME, &tf!("{q} replacements.", q), MB_OK | MB_ICONINFORMATION); }
+    // A janela de substituir pode ter ficado aberta de outro arquivo.
+    if f.0 & (FR_REPLACE | FR_REPLACEALL).0 != 0 && com(|a| a.protegido).unwrap_or(true) { avisar(t!("This file was opened as read-only.")); return; }
+    if f.contains(FR_REPLACEALL) { let t = ler_texto(); let (n, q) = substituir_todos(&t, &alvo, &troca, o); if q > 0 { let s = selecao().0; selecionar(0, t.len()); trocar_selecao(&n); selecionar(s.min(n.len()), s.min(n.len())); } let b = com(|a| a.busca).unwrap_or_default(); perguntar(b, nome(), &tf!("{q} replacements.", q), MB_OK | MB_ICONINFORMATION); }
     else if f.contains(FR_REPLACE) { let s = selecao(); let t = ler_texto(); if t.get(s.0..s.1).is_some_and(|x| achar_todos(x, &alvo, Opcoes { palavra: false, ..o }) == [0] && x.len() == alvo.len()) { trocar_selecao(&troca); } proxima(true); }
     else if f.contains(FR_FINDNEXT) { proxima(f.contains(FR_DOWN)); }
 }
@@ -183,9 +188,11 @@ fn escolher_fonte() { unsafe {
     if let Some(p) = Preferencias::abrir("Notas") { p.gravar_texto("Fonte", &n); p.gravar_numero("Tamanho", pt); }
 } }
 
-fn imprimir(direto: bool) { unsafe {
+/// `direto`: sem perguntar, na impressora `em` ou na padrão.
+fn imprimir(direto: bool, em: Option<&str>) { unsafe {
     let Some((h, e, cor)) = com(|a| (a.h, a.edit, a.cores.texto)) else { return }; let mut d = PRINTDLGW { lStructSize: size_of::<PRINTDLGW>() as u32, hwndOwner: h, Flags: PD_RETURNDC | PD_USEDEVMODECOPIESANDCOLLATE | PD_NOSELECTION | PD_NOPAGENUMS | if direto { PD_RETURNDEFAULT } else { PRINTDLGEX_FLAGS(0) }, ..Default::default() };
-    if !PrintDlgW(&mut d).as_bool() { if CommDlgExtendedError().0 != 0 { avisar(t!("Couldn't find a printer to use.")); } return; }
+    if let Some(i) = em { d.hDC = CreateDCW(w!("WINSPOOL"), &HSTRING::from(i), None, None); if d.hDC.is_invalid() { avisar(t!("Couldn't find a printer to use.")); return; } }
+    else if !PrintDlgW(&mut d).as_bool() { if CommDlgExtendedError().0 != 0 { avisar(t!("Couldn't find a printer to use.")); } return; }
     let hdc = d.hDC; let cap = |i| GetDeviceCaps(Some(hdc), i); let tw = |v: i32, dpi: i32| v * 1440 / dpi.max(1); let (dx, dy) = (cap(LOGPIXELSX), cap(LOGPIXELSY)); let folha = RECT { left: 0, top: 0, right: tw(cap(PHYSICALWIDTH), dx), bottom: tw(cap(PHYSICALHEIGHT), dy) }; let (ox, oy) = (tw(cap(PHYSICALOFFSETX), dx), tw(cap(PHYSICALOFFSETY), dy)); let m = 1134; // 2 cm
     let area = RECT { left: m - ox, top: m - oy, right: folha.right - m - ox, bottom: folha.bottom - m - oy }; let nome = HSTRING::from(nome_curto()); let total = tamanho_texto() as i32;
     letra(rgb(0, 0, 0)); // no tema escuro o texto é claro e sumiria no papel
@@ -199,13 +206,17 @@ fn comando(i: usize) {
     let e = edit(); match i {
         NOVO => if perder() { novo(); }, JANELA => if let Ok(p) = std::env::current_exe() { let _ = std::process::Command::new(p).spawn(); },
         ABRIR => if perder() { let atual = com(|a| a.arquivo.clone()).flatten(); if let Some((p, _)) = dialogo(false, atual.as_deref(), Codificacao::Utf8) { abrir(&p); } },
-        SALVAR => { salvar(false); } COMO => { salvar(true); } IMPRIMIR => imprimir(false), SAIR => unsafe { let _ = PostMessageW(Some(principal()), WM_CLOSE, WPARAM(0), LPARAM(0)); },
+        SALVAR => { salvar(false); } COMO => { salvar(true); } IMPRIMIR => imprimir(false, None), SAIR => unsafe { let _ = PostMessageW(Some(principal()), WM_CLOSE, WPARAM(0), LPARAM(0)); },
         DESFAZER => { enviar(e, EM_UNDO, 0, 0); } REFAZER => { enviar(e, EM_REDO, 0, 0); } RECORTAR => { enviar(e, WM_CUT, 0, 0); } COPIAR => { enviar(e, WM_COPY, 0, 0); } COLAR => { enviar(e, WM_PASTE, 0, 0); } EXCLUIR => { enviar(e, WM_CLEAR, 0, 0); }
         LOCALIZAR => procurar(false), SUBSTITUIR => if !com(|a| a.protegido).unwrap_or(true) { procurar(true) }, PROXIMA => { proxima(true); } ANTERIOR => { proxima(false); } IR => ir_para(), TUDO => selecionar(0, i32::MAX as usize), HORA => if !com(|a| a.protegido).unwrap_or(true) { hora() },
         QUEBRA => { let q = com(|a| { a.quebra = !a.quebra; a.quebra }).unwrap_or(true); quebrar(); if let Some(p) = Preferencias::abrir("Notas") { p.gravar_numero("Quebra", q as u32); } }
         BARRA => { let b = com(|a| { a.com_barra = !a.com_barra; a.com_barra }).unwrap_or(true); arrumar(); if let Some(p) = Preferencias::abrir("Notas") { p.gravar_numero("Barra", b as u32); } }
         FONTE => escolher_fonte(), MAIOR => por_zoom(zoom() + 10), MENOR => por_zoom(zoom() - 10), NORMAL => por_zoom(100), _ => {}
     }
+}
+
+fn lembrar_lugar(h: HWND) {
+    if let Some(p) = Preferencias::abrir("Notas") { p.gravar_janela(h); }
 }
 
 unsafe extern "system" fn janela(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -225,7 +236,9 @@ unsafe extern "system" fn janela(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
         WM_COMMAND if (w.0 >> 16) as u32 == EN_CHANGE => { com(|a| a.linhas = None); titulo(); adiar(); }
         WM_NOTIFY if (*(l.0 as *const NMHDR)).code == EN_SELCHANGE => adiar(),
         WM_QUERYENDSESSION => return LRESULT(perder() as isize),
-        WM_CLOSE => if perder() { if let Some(p) = Preferencias::abrir("Notas") { p.gravar_janela(h); } let _ = DestroyWindow(h); },
+        // Desligar não passa pelo WM_CLOSE: o lugar da janela é guardado aqui também.
+        WM_ENDSESSION if w.0 != 0 => lembrar_lugar(h),
+        WM_CLOSE => if perder() { lembrar_lugar(h); let _ = DestroyWindow(h); },
         WM_DESTROY => PostQuitMessage(0),
         _ => return DefWindowProcW(h, m, w, l),
     }

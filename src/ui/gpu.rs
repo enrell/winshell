@@ -208,6 +208,7 @@ mod testes {
     fn em_uso() -> String { unsafe { let d = atual().unwrap().d3d.cast::<IDXGIDevice>().unwrap().GetAdapter().unwrap().GetDesc().unwrap(); format!("{:04x}:{:04x}", d.VendorId, d.DeviceId) } }
     /// Só as placas com monitor: abrir outra só para testar pode acordar uma placa desligada, e ficar preso se ela não responder.
     #[test] fn usa_a_placa_escolhida_e_troca_na_hora() {
+        crate::tela::preferencias_de_teste();
         let v = placas(); assert!(v.iter().all(|p| p.chave.len() == 9 && !p.nome.is_empty()));
         let padrao = em_uso(); let antes = atual().unwrap().geracao;
         assert!(com_prazo(std::time::Duration::from_millis(30), || std::thread::sleep(std::time::Duration::from_secs(1))).is_none()); assert_eq!(com_prazo(PRAZO, || 7), Some(7));

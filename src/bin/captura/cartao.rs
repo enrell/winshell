@@ -21,6 +21,8 @@ pub struct Cartao {
     imagem: Option<Imagem>,
     chegou: Receiver<Pronta>,
     mandar: Option<Sender<Pronta>>,
+    /// Guardar o arquivo, além de copiar.
+    salvar: bool,
     arquivo: Option<PathBuf>,
     /// O que já aconteceu com a foto. `None` enquanto prepara.
     dito: Option<&'static str>,
@@ -46,7 +48,7 @@ impl Cartao {
     pub fn novo(px: Pixels, salvar: Option<bool>) -> Cartao {
         let (mandar, chegou) = channel();
         let exemplo = salvar.is_none();
-        Cartao { px, imagem: None, chegou, mandar: (!exemplo).then_some(mandar), arquivo: exemplo.then(PathBuf::new), dito: exemplo.then(|| t!("Copied and saved")), copiado: exemplo, some: None, vai: false, editando: false }
+        Cartao { px, imagem: None, chegou, mandar: (!exemplo).then_some(mandar), salvar: salvar.unwrap_or(false), arquivo: exemplo.then(PathBuf::new), dito: exemplo.then(|| t!("Copied and saved")), copiado: exemplo, some: None, vai: false, editando: false }
     }
     fn marcar(&mut self, q: &mut Quadro) {
         let (px, arquivo) = (self.px.clone(), self.arquivo.clone());
@@ -65,7 +67,7 @@ impl App for Cartao {
     fn quadro(&mut self, q: &mut Quadro) {
         // Copiar e gravar demoram: vão para outra linha, e a cópia volta para cá porque precisa da janela.
         if let Some(m) = self.mandar.take() {
-            let (px, avisa, salvar) = (self.px.clone(), q.punho.avisador(), guardar::salva_sozinho());
+            let (px, avisa, salvar) = (self.px.clone(), q.punho.avisador(), self.salvar);
             std::thread::spawn(move || {
                 let _ = m.send(guardar::preparar(&px, salvar));
                 avisa.avisar();
@@ -164,5 +166,74 @@ impl App for Cartao {
             tela::sair();
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use winshell::{
+        transferencia::ensaio::{self, Copiado},
+        ui::roteiro::Palco,
+    };
+
+    struct Cena {
+        c: Cartao,
+        p: Palco,
+    }
+    impl Cena {
+        /// Nunca `Some(true)`: guardaria um arquivo na pasta de capturas de verdade.
+        fn nova(salvar: Option<bool>) -> Cena {
+            let p = Palco::novo(OPCOES);
+            let c = Cartao::novo(Pixels { l: 640, a: 400, dados: vec![200; 640 * 400 * 4] }, salvar);
+            Cena { c, p }
+        }
+        #[track_caller]
+        fn mandar(&mut self, r: &str) {
+            self.p.mandar(&mut self.c, r);
+        }
+        fn pedidos(&self, nome: &str) -> usize {
+            self.p.pedidos.iter().filter(|p| **p == nome).count()
+        }
+    }
+    fn janela() -> Punho {
+        Punho { h: Default::default() }
+    }
+
+    #[test]
+    fn os_botoes_do_cartao() {
+        let mut c = Cena::nova(None);
+        c.mandar("assenta");
+        assert!(c.p.defeitos().is_empty() && c.p.cortados().is_empty(), "{:#?} {:?}", c.p.defeitos(), c.p.cortados());
+        assert!(c.p.textos().contains(&t!("Copied and saved")));
+        c.mandar(&format!("clique_em {}; clique_em {}; clique_em {}", t!("Open the folder"), t!("Move to the Recycle Bin"), t!("Mark up")));
+        assert_eq!((c.pedidos("pasta"), c.pedidos("apagar"), c.pedidos("marcar")), (1, 1, 1));
+        assert!(c.c.editando);
+        c.mandar(&format!("clique_em {}; clique_em {}", t!("Mark up the picture"), t!("Close")));
+        assert_eq!(c.pedidos("marcar"), 2);
+    }
+    #[test]
+    fn copia_e_diz_o_que_aconteceu() {
+        let mut c = Cena::nova(Some(false));
+        c.mandar("espera 600; assenta");
+        assert_eq!((c.c.dito, ensaio::tem()), (Some(t!("Copied")), Copiado::Imagem));
+        assert!(c.p.defeitos().is_empty() && c.p.cortados().is_empty(), "{:?}", c.p.cortados());
+        // Sem arquivo, não há o que abrir nem o que apagar.
+        assert!(c.p.peca(t!("Open the folder")).is_none() && c.p.peca(t!("Move to the Recycle Bin")).is_none());
+    }
+    #[test]
+    fn com_a_area_de_transferencia_presa_ele_diz() {
+        let mut c = Cena::nova(Some(false));
+        ensaio::presa();
+        c.mandar("espera 600; assenta");
+        assert_eq!(c.c.dito, Some(t!("Couldn't copy or save")));
+        assert!(!c.c.copiado);
+    }
+    #[test]
+    fn fechar_antes_de_acabar_espera_a_foto() {
+        let mut c = Cena::nova(Some(false));
+        assert!(!c.c.fechar(janela()) && c.c.vai, "a foto ainda está sendo preparada");
+        c.mandar("espera 600; assenta");
+        assert!(c.c.dito.is_some() && c.c.fechar(janela()));
     }
 }

@@ -71,6 +71,7 @@ impl Acao {
             Acao::Pedir(Pedido::Apagar(_)) => "apagar cópia",
             Acao::Pedir(Pedido::Programa(..)) => "permissão de leitura",
             Acao::Pedir(Pedido::Assumir) => "assumir o histórico",
+            Acao::Pedir(Pedido::Recomecar) => "começar outro histórico",
             Acao::Pedir(_) => "pedido ao histórico",
             Acao::Devolver => "devolver o teclado",
             Acao::Abrir(_) => "abrir",
@@ -132,12 +133,15 @@ pub struct Estado {
     /// Quantas chegaram desde que o programa abriu.
     pub novas: u32,
     pub perdidos: usize,
+    /// Falta uma parte do histórico, que outro programa segura agora.
+    pub presos: bool,
     pub programas: Vec<(String, Regra)>,
     /// Quem tentou ler sozinho desde que o programa abriu, e quantas vezes.
     pub tentaram: HashMap<String, u32>,
     pub sem_nome: u32,
     pub guarda: bool,
-    pub falha: Option<(String, f64)>,
+    /// O que não deu certo, e desde quando está à vista: com o painel fechado, espera você abrir.
+    pub falha: Option<(String, Option<f64>)>,
     /// Está na área de transferência, à espera de colar.
     pub colar: bool,
     pub pronto: bool,
@@ -156,6 +160,8 @@ pub struct Estado {
     /// Primeiro toque em Apagar: o item e quando.
     pub apagar: Option<(u64, f64)>,
     pub codigo: Option<String>,
+    /// O histórico não abre, e você disse que não tem o código.
+    pub sem_codigo: bool,
 }
 impl Estado {
     pub fn novo(amostra: bool) -> Estado {
@@ -179,6 +185,7 @@ impl Estado {
             itens: vec![],
             novas: 0,
             perdidos: 0,
+            presos: false,
             programas: vec![],
             tentaram: HashMap::new(),
             sem_nome: 0,
@@ -197,6 +204,7 @@ impl Estado {
             minis: HashMap::new(),
             apagar: None,
             codigo: None,
+            sem_codigo: false,
         }
     }
     pub fn passou(&self) -> f64 {
@@ -297,16 +305,18 @@ impl Estado {
     /// Devolve se algo à vista mudou.
     pub fn chegou(&mut self, c: Chegou) -> bool {
         let aberto = self.aberto;
-        let agora = self.agora;
         let s = &mut *self;
         match c {
             Chegou::Situacao(x) => {
-                s.focou = false;
-                s.campo.por("");
+                (s.focou, s.sem_codigo) = (false, false);
+                // Um código com uma letra trocada se conserta; não se digita tudo de novo.
+                if x != (Situacao::PrecisaCodigo { errado: true }) {
+                    s.campo.por("");
+                }
                 s.situacao = x;
             }
-            Chegou::Todas { itens, perdidos } => {
-                (s.itens, s.perdidos) = (itens, perdidos);
+            Chegou::Todas { itens, perdidos, presos } => {
+                (s.itens, s.perdidos, s.presos) = (itens, perdidos, presos);
                 self.filtrar();
             }
             Chegou::Nova(l) => {
@@ -344,6 +354,11 @@ impl Estado {
                 }
                 return aberto;
             }
+            // Se ainda estiver à vista, o próximo desenho pede de novo.
+            Chegou::Largada(id) => {
+                s.minis.remove(&id);
+                return aberto;
+            }
             Chegou::Pronto => {
                 s.pronto = true;
                 s.usando = false;
@@ -355,8 +370,10 @@ impl Estado {
                 if std::mem::take(&mut s.usando) {
                     self.abrir();
                 }
-                self.falha = Some((t, agora));
+                self.falha = Some((t, None));
             }
+            // Nada a ver com o que você escolheu: se algo espera para ser colado, continua esperando.
+            Chegou::Perdida(t) => s.falha = Some((t, None)),
             Chegou::Codigo(c) => {
                 // O painel pode ter fechado nesse meio-tempo: o código não fica guardado à toa.
                 s.codigo = Some(c).filter(|_| aberto);
@@ -417,10 +434,26 @@ impl Estado {
         s.minis.clear();
         s.achados = vec![];
         s.codigo = None;
-        s.falha = None;
+        s.sem_codigo = false;
+        // Só sai o aviso que você já viu.
+        s.falha.take_if(|f| f.1.is_some());
+    }
+    /// O aviso do que não deu certo, por 8 segundos a partir de quando aparece, e quanto falta para ele sair.
+    pub fn avisar_falha(&mut self) -> Option<(String, f64)> {
+        let agora = self.agora;
+        let (m, vista) = self.falha.as_mut()?;
+        let falta = 8.0 - (agora - *vista.get_or_insert(agora));
+        if falta > 0.0 {
+            return Some((m.clone(), falta));
+        }
+        self.falha = None;
+        None
     }
     /// O nome de um executável: o que o fabricante deu; sem ele, o do arquivo.
     pub fn nome_do_programa(&self, exe: &str) -> String {
+        if exe.is_empty() {
+            return t!("Unidentified program").into();
+        }
         let k = exe.to_lowercase();
         if let Some(n) = self.nomes.get(&k).filter(|n| !n.is_empty()) {
             return n.clone();
@@ -437,16 +470,15 @@ pub fn ha_quanto(quando: u64) -> String {
     let agora = cofre::agora();
     let m = |ms: u64| tempo::de_filetime(ms * 10_000 + 116_444_736_000_000_000);
     let (Some(q), Some(h)) = (m(quando), m(agora)) else { return String::new() };
-    escrever(agora.saturating_sub(quando) / 60_000, q, h.data)
+    escrever((agora as i64 - quando as i64).div_euclid(60_000), q, h.data)
 }
-fn escrever(minutos: u64, q: Momento, hoje: Data) -> String {
+/// Negativo: veio depois de agora, porque o relógio do PC andou para trás. Até um minuto é só acerto de relógio; mais que isso, diz a data.
+fn escrever(minutos: i64, q: Momento, hoje: Data) -> String {
     match minutos {
-        0 => t!("Just now").into(),
-        n if n < 60 => tf!("{n} min ago", n),
-        _ => match tempo::relativo(q, hoje).as_str() {
-            "Ontem" => tf!("Yesterday, {}:{}"; format_args!("{:02}", q.hora), format_args!("{:02}", q.min)),
-            t => t.into(),
-        },
+        -1 | 0 => t!("Just now").into(),
+        n @ 1..60 => tf!("{n} min ago", n),
+        _ if hoje.dias() - q.data.dias() == 1 => tf!("Yesterday, {}:{}"; format_args!("{:02}", q.hora), format_args!("{:02}", q.min)),
+        _ => tempo::relativo(q, hoje),
     }
 }
 
@@ -476,6 +508,42 @@ mod testes {
         assert_eq!(escrever(60, m, d(24)), "Hoje, 14:03");
         assert_eq!(escrever(600, m, d(25)), "Ontem, 14:03");
         assert_eq!(escrever(9000, m, d(31)), "24 dez.");
+        // O relógio do PC andou para trás.
+        assert_eq!([-1, -90].map(|n| escrever(n, m, d(24))), ["Agora", "Hoje, 14:03"]);
+        assert_eq!(escrever(-9000, m, d(18)), "24 dez.");
+        assert_eq!(escrever(-9000, Momento { data: Data { ano: 2031, ..d(24) }, ..m }, d(18)), "24 dez. 2031");
+    }
+    /// O idioma é do processo todo: em inglês, este teste roda em um só dele.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn ontem_em_ingles() {
+        use std::os::windows::process::CommandExt;
+        if std::env::var("WINSHELL_LANG").is_ok_and(|l| l == "en") {
+            let d = |dia| Data { ano: 2026, mes: 12, dia };
+            let l = [(0, 24), (60, 24), (600, 25), (9000, 31)].map(|(n, dia)| escrever(n, Momento { data: d(24), hora: 14, min: 3 }, d(dia)));
+            return assert_eq!(l, ["Just now", "Today, 14:03", "Yesterday, 14:03", "Dec 24"]);
+        }
+        let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+        // CREATE_NO_WINDOW
+        c.args(["--exact", "estado::testes::ontem_em_ingles"]).env("WINSHELL_LANG", "en").creation_flags(0x0800_0000);
+        let r = c.output().unwrap();
+        let t = String::from_utf8_lossy(&r.stdout);
+        assert!(r.status.success() && t.contains("1 passed"), "{t}");
+    }
+    #[cfg(debug_assertions)]
+    #[test]
+    fn uma_copia_perdida_nao_cancela_a_escolha() {
+        let mut e = Estado::novo(true);
+        crate::amostra::por(&mut e);
+        for (c, continua) in [(Chegou::Perdida("x".into()), true), (Chegou::Falhou("x".into()), false)] {
+            e.abrir();
+            e.usar(false, true);
+            e.soltar();
+            e.usando = true;
+            e.chegou(c);
+            assert_eq!((e.colar, e.usando, e.aberto), (continua, continua, !continua));
+            assert!(e.falha.is_some());
+        }
     }
     #[cfg(debug_assertions)]
     #[test]

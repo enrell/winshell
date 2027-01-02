@@ -33,7 +33,13 @@ pub enum Ajuste { /// Enche o espaço e corta a sobra.
 
 /// Texto já medido e quebrado em linhas. Posições em UTF-16, como o Windows conta.
 pub struct Bloco { b: IDWriteTextLayout, pub l: f32, pub a: f32, pub linhas: u32 }
+#[cfg(debug_assertions)]
+thread_local!(/// Nos testes de tela: tudo o que foi escrito no quadro, e se saiu cortado com reticências.
+pub(super) static ESCRITOS: RefCell<Option<Vec<(String, bool)>>> = const { RefCell::new(None) });
 impl Bloco {
+    /// Não coube na largura: a linha termina em reticências.
+    #[cfg(debug_assertions)]
+    fn cortado(&self) -> bool { let (mut v, mut n) = (vec![DWRITE_LINE_METRICS::default(); self.linhas.max(1) as usize], 0); unsafe { self.b.GetLineMetrics(Some(&mut v), &mut n) }.is_ok() && v.iter().any(|l| l.isTrimmed.as_bool()) }
     /// Posição do cursor antes da letra `i`: x, y e altura da linha.
     pub fn posicao(&self, i: usize) -> (f32, f32, f32) { let (mut x, mut y, mut m) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default()); unsafe { let _ = self.b.HitTestTextPosition(i as u32, false, &mut x, &mut y, &mut m); } (x, y, m.height) }
     /// A letra mais próxima de um ponto.
@@ -137,7 +143,11 @@ impl Desenho {
         self.blocos.borrow_mut().insert(k, Guardado { v: b.clone(), visto: q }); Some(b)
     }
     /// Escreve dentro de `r`. O que não couber ganha reticências.
-    pub fn texto(&self, r: Ret, t: &str, e: &Estilo, c: Cor) { if self.nada(c) || t.is_empty() || r.l <= 0.0 { return; } if let Some(b) = self.bloco(t, e, r.l, r.a) { self.por_bloco(&b, (r.x, r.y), c); } }
+    pub fn texto(&self, r: Ret, t: &str, e: &Estilo, c: Cor) {
+        if self.nada(c) || t.is_empty() || r.l <= 0.0 { return; } let Some(b) = self.bloco(t, e, r.l, r.a) else { return };
+        #[cfg(debug_assertions)] ESCRITOS.with_borrow_mut(|v| if let Some(v) = v { v.push((t.to_string(), b.cortado())); });
+        self.por_bloco(&b, (r.x, r.y), c);
+    }
     pub fn por_bloco(&self, b: &Bloco, (x, y): (f32, f32), c: Cor) { if self.nada(c) { return; } unsafe { self.g.ctx.DrawTextLayout(v2(x, y), &b.b, self.tinta(c), D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT); } }
     /// Largura de um texto em uma linha.
     pub fn largura(&self, t: &str, e: &Estilo) -> f32 { let e = Estilo { quebra: false, lado: 0, altura: 0, ..*e }; self.bloco(t, &e, 100_000.0, 1000.0).map_or(0.0, |b| b.l.ceil()) }

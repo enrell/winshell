@@ -121,7 +121,12 @@ impl Player {
         }
         d.topo(8.0);
         q.d.texto(d.topo(22.0), &nome, &Estilo::novo(14.0).forte(), t.texto);
-        let resta = if item.pos > 0.0 { tf!("{tempo} left", tempo = horas(item.dura - item.pos)) } else { horas(item.dura) };
+        let resta = match item.dura {
+            // Gravações interrompidas não dizem quanto duram.
+            d if d <= 0.0 => String::new(),
+            d if item.pos > 0.0 => tf!("{tempo} left", tempo = horas(d - item.pos)),
+            d => horas(d),
+        };
         q.d.texto(d.topo(20.0), &resta, &Estilo::novo(13.0), t.fraco);
         q.marca_foco(&s, raio);
         s.clicou

@@ -1,32 +1,34 @@
 //! Perguntas e formulários por cima da foto: salvar, renomear, atalhos e confirmações. Sem `unsafe`.
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 use winshell::ui::{quadro::{Mods, Papel, Tecla}, *};
 
 use crate::{
-    acoes, gravar::{self, nome_livre, Formato, Pedido}, painel::em_pixels, pecinhas::*, visor::{Recado, Visor},
+    acoes, gravar::{self, nome_livre, Formato, Pedido}, historico::Dono, lista::Foto, painel::em_pixels, pecinhas::*, prefs::mesmo, visor::{Gravacao, Modo, Recado, Visor},
 };
 
+/// O que foi aberto para uma foto vale só para ela: se a da tela mudar por baixo, fecha.
 #[derive(Default)]
-pub enum Janela { #[default] Nenhuma, Salvar(Salvar), PorCima, Renomear { campo: Campo, ext: String, erro: Option<String> }, Atalhos, Papel, Sair }
-pub struct Salvar { nome: Campo, /// Enquanto ninguém mexe no nome, um igual ao de outro arquivo ganha um número sozinho.
+pub enum Janela { #[default] Nenhuma, Salvar(Salvar), PorCima(u64), Renomear { foto: Arc<Foto>, campo: Campo, ext: String, erro: Option<String> }, Atalhos, Papel(Arc<Foto>), Sair }
+pub struct Salvar { pub chave: u64, nome: Campo, /// Enquanto ninguém mexe no nome, um igual ao de outro arquivo ganha um número sozinho.
     automatico: bool, pub pasta: PathBuf, formato: Formato, qualidade: u32, alfa: bool, medida: (u32, u32),
     /// Tem mais quadros ou páginas do que a cópia vai levar.
     varios: bool, pub erro: Option<String> }
 
 impl Janela {
     pub fn aberta(&self) -> bool { !matches!(self, Janela::Nenhuma) }
-    pub fn renomear(nome: &str) -> Janela {
+    pub fn renomear(foto: Arc<Foto>) -> Janela {
+        let nome = foto.nome.as_str();
         let (base, ext) = match nome.rfind('.').filter(|i| *i > 0) { Some(i) => nome.split_at(i), None => (nome, "") };
         let mut campo = Campo::novo(base);
         campo.selecionar_tudo();
-        Janela::Renomear { campo, ext: ext.into(), erro: None }
+        Janela::Renomear { campo, ext: ext.into(), erro: None, foto }
     }
 }
 impl Salvar {
-    pub fn novo(base: String, pasta: PathBuf, formato: Formato, qualidade: u32, alfa: bool, medida: (u32, u32), varios: bool) -> Salvar {
+    pub fn novo(chave: u64, base: String, pasta: PathBuf, formato: Formato, qualidade: u32, alfa: bool, medida: (u32, u32), varios: bool) -> Salvar {
         let mut nome = Campo::novo(&base);
         nome.selecionar_tudo();
-        Salvar { nome, automatico: true, pasta, formato, qualidade, alfa, medida, varios, erro: None }
+        Salvar { chave, nome, automatico: true, pasta, formato, qualidade, alfa, medida, varios, erro: None }
     }
 }
 
@@ -60,9 +62,9 @@ impl Visor {
         let fica = match &mut j {
             Janela::Nenhuma => return,
             Janela::Salvar(s) => self.janela_salvar(q, s),
-            Janela::Renomear { campo, ext, erro } => self.janela_renomear(q, campo, ext, erro),
+            Janela::Renomear { campo, ext, erro, .. } => self.janela_renomear(q, campo, ext, erro),
             Janela::Atalhos => janela_atalhos(q),
-            Janela::PorCima => {
+            Janela::PorCima(_) => {
                 let nome = self.foto().map(|f| f.nome.clone()).unwrap_or_default();
                 match q.dialogo(
                     id("por cima"), t!("Replace the original file?"),
@@ -75,25 +77,25 @@ impl Visor {
                     None => true,
                 }
             }
-            Janela::Papel => {
-                let nome = self.foto().map(|f| f.nome.clone()).unwrap_or_default();
+            Janela::Papel(f) => {
+                let nome = &f.nome;
                 let mut t = tf!("The desktop background becomes “{nome}”.", nome);
                 if !self.edicao().nenhuma() { t.push_str(t!(" Changes you haven't saved yet aren't included.")); }
                 match q.dialogo(id("papel de parede"), t!("Use as wallpaper?"), &t, &[(t!("Use"), Botao::Principal), (t!("Cancel"), Botao::Leve)]) {
                     Some(0) => {
-                        if let Some(f) = self.foto() {
-                            let c = self.correio();
-                            q.depois("papel de parede", move |_| acoes::no_shell(move || c.mandar(Recado::Disse(match acoes::papel_de_parede(&f.caminho) {
-                                Ok(()) => t!("Wallpaper changed").into(),
-                                Err(e) => e
-                            }))));
-                        }
+                        let (c, f) = (self.correio(), f.clone());
+                        q.depois("papel de parede", move |_| acoes::no_shell(move || c.mandar(Recado::Disse(match acoes::papel_de_parede(&f.caminho) {
+                            Ok(()) => t!("Wallpaper changed").into(),
+                            Err(e) => e
+                        }))));
                         false
                     }
                     Some(_) => false,
                     None => true,
                 }
             }
+            // O que faltava salvar pode ter sido apagado com a pergunta aberta.
+            Janela::Sair if self.por_salvar() == 0 => false,
             Janela::Sair => {
                 let n = self.por_salvar();
                 let t = if n == 1 {
@@ -104,7 +106,7 @@ impl Visor {
                 match q.dialogo(id("sair"), t!("Close without saving?"), &t, &[
                     (t!("See changes"), Botao::Principal), (t!("Close without saving"), Botao::Perigo), (t!("Cancel"), Botao::Leve)
                 ]) {
-                    Some(0) => { self.ir_para_editada(); false }
+                    Some(0) => { self.ir_para_editada(q); false }
                     Some(1) => { self.fechar_mesmo = true; q.depois("fechar", |p| p.fechar()); false }
                     Some(_) => false,
                     None => true,
@@ -113,6 +115,23 @@ impl Visor {
         };
         // Uma ação de dentro pode ter aberto outra janela; ela vale mais.
         if fica && !self.janela.aberta() { self.janela = j; } else { q.animar(); }
+    }
+
+    /// Outro programa pode regravar, apagar ou renomear a foto com uma pergunta aberta: o sim que viesse depois valeria para outra.
+    pub fn conferir_alvo(&mut self) {
+        let (k, foto) = (self.chave(), self.foto());
+        let mesma = |f: &Foto| foto.as_ref().is_some_and(|a| mesmo(&a.caminho, &f.caminho));
+        let janela = match &self.janela {
+            Janela::Salvar(s) => k == Some(s.chave),
+            Janela::PorCima(c) => k == Some(*c),
+            Janela::Renomear { foto: f, .. } | Janela::Papel(f) => mesma(f),
+            Janela::Nenhuma | Janela::Atalhos | Janela::Sair => true,
+        };
+        let mesa = matches!(self.modo, Modo::Ver | Modo::Apresentar) || self.mesa.de() == k;
+        if janela && mesa { return; }
+        if !janela { self.janela = Janela::Nenhuma; }
+        if !mesa { self.sair_dos_modos(); }
+        self.dizer(t!("The photo on screen changed, so nothing was done"));
     }
 
     fn janela_salvar(&mut self, q: &mut Quadro, s: &mut Salvar) -> bool {
@@ -178,7 +197,7 @@ impl Visor {
         if !nota.is_empty() { d.topo(14.0); q.d.texto(d.topo(an - 14.0), &nota, &en, t.fraco); }
         if let Some(e) = &s.erro { d.topo(12.0); q.d.texto(d.topo(ae - 12.0), e, &en, t.erro); }
         let mut li = d.baixo(40.0);
-        if self.salvando { let p = li.dir(180.0); q.progresso(p.centro(p.l, 8.0), -1.0); q.d.texto(li, t!("Saving…"), &e, t.fraco); return !fora; }
+        if self.gravando.iter().any(|g| g.chave == s.chave) { let p = li.dir(180.0); q.progresso(p.centro(p.l, 8.0), -1.0); q.d.texto(li, t!("Saving…"), &e, t.fraco); return !fora; }
         if q.botao(id("salvar a cópia"), li.dir(130.0), t!("Save a copy"), Botao::Principal) { salvar = true; }
         li.dir(8.0);
         if q.botao(id("cancelar a cópia"), li.dir(100.0), t!("Cancel"), Botao::Leve) { fora = true; }
@@ -188,30 +207,31 @@ impl Visor {
     }
     fn salvar_copia(&mut self, s: &mut Salvar) {
         let nome = s.nome.texto().trim().to_string();
-        if let Some(e) = acoes::nome_ruim(&nome) { s.erro = Some(e.into()); return; }
+        if let Some(e) = acoes::nome_ruim(&nome, &format!(".{}", s.formato.extensao())) { s.erro = Some(e.into()); return; }
         let (Some(origem), Some(chave)) = (self.origem(), self.chave()) else { return };
         s.erro = None;
-        self.salvando = true;
         (self.prefs.formato, self.prefs.qualidade) = (s.formato, s.qualidade);
         self.prefs.gravar_simples();
-        let (c, edicao, pasta, formato, qualidade, auto) = (self.correio(), self.edicao(), s.pasta.clone(), s.formato, s.qualidade, s.automatico);
-        std::thread::spawn(move || {
+        let (edicao, pasta, formato, qualidade, auto) = (self.edicao(), s.pasta.clone(), s.formato, s.qualidade, s.automatico);
+        self.gravar(Gravacao { chave, edicao, por_cima: false }, move || {
             let arquivo = if auto { nome_livre(&pasta, &nome, formato.extensao()) } else { format!("{nome}.{}", formato.extensao()) };
-            c.mandar(Recado::Salvou {
-                chave, por_cima: false,
-                r: gravar::gravar(&Pedido { origem, edicao, destino: pasta.join(arquivo), formato, qualidade, por_cima: None })
-            });
+            Pedido { origem, edicao, destino: pasta.join(arquivo), formato, qualidade, por_cima: None }
+        });
+    }
+    /// Grava em outra linha. A janela não fecha enquanto há gravação em curso, então a resposta vem sempre, mesmo se algo quebrar no caminho.
+    fn gravar(&mut self, g: Gravacao, pedido: impl FnOnce() -> Pedido + Send + 'static) {
+        self.gravando.push(g.clone());
+        let c = self.correio();
+        std::thread::spawn(move || {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gravar::gravar(&pedido())));
+            c.mandar(Recado::Salvou { g, r: r.unwrap_or_else(|_| Err(t!("Windows couldn't save in this format.").into())) });
         });
     }
     fn salvar_por_cima(&mut self) {
         let (Some(origem), Some(chave), Some(f), Some(formato)) = (self.origem(), self.chave(), self.foto(), self.formato_original()) else { return };
-        self.salvando = true;
         self.dizer(t!("Saving…"));
-        let (c, edicao, qualidade) = (self.correio(), self.edicao(), self.prefs.qualidade.max(90));
-        std::thread::spawn(move || c.mandar(Recado::Salvou {
-            chave, por_cima: true,
-            r: gravar::gravar(&Pedido { origem, edicao, destino: f.caminho.clone(), formato, qualidade, por_cima: Some(f.mudou) })
-        }));
+        let (edicao, qualidade) = (self.edicao(), self.prefs.qualidade.max(90));
+        self.gravar(Gravacao { chave, edicao, por_cima: true }, move || Pedido { origem, edicao, destino: f.caminho.clone(), formato, qualidade, por_cima: Some(f.chave()) });
     }
 
     fn janela_renomear(&mut self, q: &mut Quadro, campo: &mut Campo, ext: &str, erro: &mut Option<String>) -> bool {
@@ -235,7 +255,7 @@ impl Visor {
         if q.botao(id("cancelar nome"), li.dir(100.0), t!("Cancel"), Botao::Leve) { fora = true; }
         if vai && !fora {
             let novo = campo.texto().trim().to_string();
-            if let Some(e) = acoes::nome_ruim(&novo) { *erro = Some(e.into()); return true; }
+            if let Some(e) = acoes::nome_ruim(&novo, ext) { *erro = Some(e.into()); return true; }
             let Some(f) = self.foto() else { return false };
             let novo = format!("{novo}{ext}");
             if novo == f.nome { return false; }
@@ -246,13 +266,16 @@ impl Visor {
         }
         !fora
     }
-    /// Leva à primeira foto com mudanças por salvar.
-    fn ir_para_editada(&mut self) {
-        let alvo = (0..self.fotos.len()).find(|i| {
-            let k = self.chave_de(&self.fotos[*i]);
-            self.historicos.get(&k).is_some_and(|h| { let e = h.atual(); !e.nenhuma() && !e.so_giro() })
-        });
-        if let Some(i) = alvo { self.direcao_livre(); self.ir(i); }
+    /// Leva a uma foto com mudanças por salvar: a da tela, a primeira da lista ou, se ela não está aqui, abre de onde ela é.
+    fn ir_para_editada(&mut self, q: &mut Quadro) {
+        if self.modo == Modo::Apresentar { self.terminar_apresentacao(q); }
+        if self.editadas().any(|(k, _)| self.chave() == Some(k)) { return; }
+        let onde = |d: &Dono| self.fotos.iter().position(|f| f.chave() == d.foto.chave());
+        let Some(d) = self.editadas().filter_map(|(_, h)| h.dono.clone()).min_by_key(|d| onde(d).unwrap_or(usize::MAX)) else { return };
+        let i = onde(&d);
+        self.direcao_livre();
+        self.pagina_de(&d.foto, d.pagina);
+        match i { Some(i) => self.ir(i), None => self.abrir(vec![d.foto.caminho.clone()]) }
     }
 }
 
@@ -296,7 +319,7 @@ mod testes {
     #[test]
     fn renomear_separa_a_extensao() {
         for (n, b, x) in [("Foto.jpg", "Foto", ".jpg"), ("a.b.png", "a.b", ".png"), ("sem", "sem", ""), (".oculto", ".oculto", "")] {
-            let Janela::Renomear { campo, ext, .. } = Janela::renomear(n) else { panic!() };
+            let Janela::Renomear { campo, ext, .. } = Janela::renomear(Foto::talvez(n.as_ref()).into()) else { panic!() };
             assert_eq!((campo.texto(), ext.as_str()), (b, x));
         }
     }

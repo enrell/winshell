@@ -47,6 +47,22 @@ function Foto($n) {
   $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = [Drawing.Bitmap]::new($r.Width, $r.Height); $g = [Drawing.Graphics]::FromImage($b)
   $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$fotos/$n.png"); $g.Dispose(); $b.Dispose()
 }
+function Ponto($x, $y) { $b = [Drawing.Bitmap]::new(1, 1); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($x, $y, 0, 0, $b.Size); $c = $b.GetPixel(0, 0); $g.Dispose(); $b.Dispose(); "$($c.R),$($c.G),$($c.B)" }
+# O que o Windows responde a quem pede para gravar sem a moldura em volta da tela. Perguntado pelo PowerShell antigo, que fala com o Windows Runtime.
+function SemMoldura {
+  $f = "$env:TEMP/sem-moldura.ps1"
+  Set-Content $f @'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+[void][Windows.Graphics.Capture.GraphicsCaptureAccess, Windows.Graphics.Capture, ContentType = WindowsRuntime]
+[void][Windows.Graphics.Capture.GraphicsCaptureAccessKind, Windows.Graphics.Capture, ContentType = WindowsRuntime]
+[void][Windows.Security.Authorization.AppCapabilityAccess.AppCapabilityAccessStatus, Windows.Security.Authorization, ContentType = WindowsRuntime]
+$como = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+$pedido = [Windows.Graphics.Capture.GraphicsCaptureAccess]::RequestAccessAsync([Windows.Graphics.Capture.GraphicsCaptureAccessKind]::Borderless)
+$t = $como.MakeGenericMethod([Windows.Security.Authorization.AppCapabilityAccess.AppCapabilityAccessStatus]).Invoke($null, @($pedido))
+if ($t.Wait(5000)) { "$($t.Result)" } else { 'no answer' }
+'@
+  (powershell -NoProfile -ExecutionPolicy Bypass -File $f 2>&1 | Out-String).Trim()
+}
 function Onde($t) { $r = [W]::Livre(); Diz "       $t`: free $($r.L),$($r.T) to $($r.D),$($r.B); taskbar found: $([W]::Quem([W]::FindWindowW('Shell_TrayWnd', $null))); in front: $([W]::Quem([W]::GetForegroundWindow()))" }
 function Abre($p, $a) { if ($a) { $x = Start-Process -PassThru "$bin/$p.exe" $a } else { $x = Start-Process -PassThru "$bin/$p.exe" }; Start-Sleep 2; if ($x.HasExited) { Diz ('       {0} left: 0x{1:X8}' -f $p, $x.ExitCode) } }
 function Tecla([byte[]]$k) { foreach ($x in $k) { [W]::keybd_event($x, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }; [array]::Reverse($k); foreach ($x in $k) { [W]::keybd_event($x, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 } }
@@ -176,6 +192,36 @@ Confere 'a program in the background only sees that there is something, not what
 Tecla 0x5B, 0x10, 0x53; Start-Sleep 3; $c = [bool](Nossas | Where-Object { $_.Classe -like 'WinshellCaptura*' -and $_.L -ge $tela.Width }); Tecla @(0x1B); Start-Sleep 1
 Confere 'Win+Shift+S does the same, and Esc closes it' ($c -and -not (Nossas | Where-Object { $_.Classe -like 'WinshellCaptura*' -and $_.L -ge $tela.Width }))
 
+# Gravação de tela: Win+Shift+R escolhe o que gravar, Enter leva o monitor, e Win+Shift+R de novo para e guarda.
+Diz "       media foundation: $(Test-Path "$env:WINDIR/System32/mfreadwrite.dll"), H.264 encoder: $(Test-Path "$env:WINDIR/System32/mfh264enc.dll")"
+$videos = "$([Environment]::GetFolderPath('MyVideos'))/Screen Recordings"
+[System.Windows.Forms.Clipboard]::Clear()
+[void][W]::SetCursorPos($tela.Width / 2, $tela.Height / 2)
+foreach ($raiz in 'HKLM:', 'HKCU:') {
+  $k = "$raiz/SOFTWARE/Microsoft/Windows/CurrentVersion/CapabilityAccessManager/ConsentStore/graphicsCaptureWithoutBorder"
+  Diz "       $raiz borderless capture: $((Get-ItemProperty $k -ErrorAction SilentlyContinue).Value), desktop apps: $((Get-ItemProperty "$k/NonPackaged" -ErrorAction SilentlyContinue).Value)"
+}
+$resposta = SemMoldura; Diz "       Windows on recording without a frame: $resposta"
+# A beira esquerda da tela, que é só papel de parede, antes de pedir a gravação.
+$beira = Ponto 0 ([int]($tela.Height * 0.65))
+Tecla 0x5B, 0x10, 0x52; Start-Sleep 3; Foto '9-gravar'
+Confere 'Win+Shift+R freezes the screen to choose what to record' ([bool](Nossas | Where-Object { $_.Classe -like 'WinshellCaptura*' -and $_.L -ge $tela.Width }))
+Tecla @(0x0D); Start-Sleep 1; Foto '9-gravar-contagem'; Start-Sleep 4
+Confere 'and records, with the control strip on screen' ([bool](Nossas | Where-Object Classe -eq 'WinshellCapturaGravando'))
+$agora = Ponto 0 ([int]($tela.Height * 0.65))
+# Só se cobra onde o Windows deixa: no Server e com a permissão desligada, a moldura é dele.
+if ($resposta -eq 'Allowed') { Confere "without a yellow frame around the screen (left edge $beira before, $agora while recording)" ($agora -eq $beira) }
+else { Diz "       frame check skipped (Windows answered $resposta): left edge $beira before, $agora while recording" }
+# Movimento para o vídeo ter o que mostrar: o ponteiro anda e um menu abre e fecha.
+foreach ($i in 1..60) { [void][W]::SetCursorPos(200 + 20 * $i, 200 + 8 * $i); Start-Sleep -Milliseconds 30 }
+Tecla @(0x5B); Start-Sleep 2; Foto '9-gravando'; Tecla @(0x1B); Start-Sleep 2
+Tecla 0x5B, 0x10, 0x52; Start-Sleep 6; Foto '9-gravado'
+$v = Get-ChildItem $videos -Filter *.mp4 -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+Confere "Win+Shift+R again stops and saves the video ($($v.Length) bytes)" ($v -and $v.Length -gt 20000 -and -not (Get-ChildItem $videos -Filter *.partial.mp4))
+Confere 'the video is copied as a file, ready to paste' ([System.Windows.Forms.Clipboard]::ContainsFileDropList())
+Confere 'the strip is gone and the card is up' (-not (Nossas | Where-Object Classe -eq 'WinshellCapturaGravando') -and [bool](Nossas | Where-Object Classe -eq 'WinshellCapturaCartao'))
+if ($v) { Copy-Item $v.FullName "$fotos/gravacao.mp4" }
+
 # Player com um som feito aqui. O Windows Server não traz o tocador: mesmo sem tocar, a janela tem de abrir e responder.
 $wav = "$env:TEMP/tom.wav"; $n = 8000 * 20; $m = [IO.MemoryStream]::new(); $w = [IO.BinaryWriter]::new($m)
 $w.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $w.Write([int](36 + $n)); $w.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $w.Write([int]16); $w.Write([int16]1); $w.Write([int16]1); $w.Write([int]8000); $w.Write([int]8000); $w.Write([int16]1); $w.Write([int16]8)
@@ -194,6 +240,16 @@ Start-Sleep 2; Confere 'still running after switching quickly' ([bool](Get-Proce
 Confere 'quitting brings the Windows taskbar back' ([bool](Nossas | Where-Object Classe -eq 'Shell_TrayWnd'))
 $fim = @(0x82, 0x90, 0x8E | ForEach-Object { Encaixe $_ }); Confere "quitting gives Windows its snapping back ($fim)" ("$fim" -eq "$era")
 $l = @(& $apps); Mostra $l; $volta = Volta $l; Confere "quitting puts the windows back too ($volta of $($soltas.Count))" ($volta -eq $soltas.Count)
+# Encerrada por um gerenciador de tarefas, a barra não arruma nada: o guarda devolve a do Windows e traz as janelas que esperavam fora da tela.
+Abre winshell; Start-Sleep 6; Jeito 1; Start-Sleep 2; $l = @(& $apps); Mostra $l
+$fora = { param($v) @($v | Where-Object { $_.X -ge $tela.Width -or $_.X + $_.L -le 0 }).Count }
+Diz "       scrolling: $(& $fora $l) window(s) waiting off screen"
+Confere 'a guard waits on the side' ([bool](Get-Process winshell-guarda -ErrorAction SilentlyContinue))
+Stop-Process -Name winshell -Force; Start-Sleep 6; Foto '11-encerrado'
+Confere 'ended by a task manager, the Windows taskbar still comes back' ([bool](Nossas | Where-Object Classe -eq 'Shell_TrayWnd'))
+$fim = @(0x82, 0x90, 0x8E | ForEach-Object { Encaixe $_ }); Confere "and so does its snapping ($fim)" ("$fim" -eq "$era")
+$l = @(& $apps); Mostra $l; Confere 'and no window is left off screen' ($l.Count -eq 4 -and (& $fora $l) -eq 0)
+Confere 'and the guard is done' (-not (Get-Process winshell-guarda -ErrorAction SilentlyContinue))
 $log | Set-Content "$fotos/resultado.txt"
 Get-Process winshell* -ErrorAction SilentlyContinue | Stop-Process -Force
 if ($script:falhas) { Write-Host "$($script:falhas) failed"; exit 1 }

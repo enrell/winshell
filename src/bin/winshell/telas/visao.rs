@@ -69,6 +69,10 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado) -> Option<(Vec<Vivo>, f32)> {
         e.mudou = true;
         return None;
     }
+    // Indo embora ela já não responde: o segundo clique de um clique duplo criaria outra área.
+    if v.fechando {
+        q.consumir();
+    }
     let t = q.t;
     let a = q.area;
     if e.amostra {
@@ -83,17 +87,25 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado) -> Option<(Vec<Vivo>, f32)> {
     let pe = if e.mac() { super::doca::reserva(e) } else { 0.0 };
     let livre = ret(a.x + 48.0, topo.base() + 6.0, a.l - 96.0, a.base() - topo.base() - 24.0 - pe);
     let casas = grade(&v.janelas.iter().map(|j| (j.1.l.max(60.0), j.1.a.max(40.0))).collect::<Vec<_>>(), livre);
-    if casas.is_empty() {
+    // Quem fechou deixa o lugar vago: as outras não andam sob o ponteiro.
+    let vivas: Vec<(isize, Ret)> = v.janelas.iter().map(|j| j.0).zip(casas.iter().copied()).filter(|c| e.janelas.iter().any(|j| j.h == c.0)).collect();
+    if vivas.is_empty() {
         q.d.texto(livre, t!("No windows are open."), &Estilo::novo(20.0).forte().centro(), BRANCO.alfa(0.7 * k));
     }
-    setas(q, e, &casas);
-    let foco = e.visao.as_ref().map_or(0, |v| v.foco);
+    let era = v.janelas.iter().position(|j| j.0 == v.foco).and_then(|i| casas.get(i));
+    let foco = da_vez(q, v.foco, era, &vivas);
+    // O ponteiro parado não desfaz o que as setas escolheram: só vale quando ele anda.
+    let ponteiro = q.rato();
+    let andou = v.ponteiro != ponteiro;
+    if let Some(v) = &mut e.visao {
+        (v.foco, v.ponteiro) = (foco, ponteiro);
+    }
     let mut vivos = vec![];
     for ((h, era), casa) in v.janelas.iter().zip(&casas) {
         let Some(j) = e.janelas.iter().find(|j| j.h == *h).cloned() else { continue };
         let r = era.misturar(casa, k);
         let s = q.tocar(id(("visao", *h)), casa.recuar(-8.0), Papel::Botao, &j.titulo);
-        if s.sobre {
+        if s.sobre && andou {
             if let Some(v) = &mut e.visao {
                 v.foco = *h;
             }
@@ -131,7 +143,9 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado) -> Option<(Vec<Vivo>, f32)> {
     if q.tecla_crua(Tecla::ENTER, Mods::NADA) && foco != 0 {
         sair(e, Some(foco));
     }
-    if q.tecla_crua(Tecla::DELETE, Mods::NADA) && foco != 0 {
+    // A tecla segurada fecharia, uma a uma, todas as outras.
+    let repete = matches!(q.evento(), Some(Evento::Tecla { repete: true, .. }));
+    if q.tecla_crua(Tecla::DELETE, Mods::NADA) && foco != 0 && !repete {
         fechar(e, foco);
     }
     // A última registrada fica por cima, como na tela.
@@ -154,32 +168,32 @@ pub fn sair(e: &mut Estado, vai: Option<isize>) {
         None => Acao::Devolver,
     });
 }
-/// As setas vão para a janela mais perto naquela direção.
-fn setas(q: &mut Quadro, e: &mut Estado, casas: &[Ret]) {
-    let Some(v) = &e.visao else { return };
+/// A janela da vez, entre as que ainda existem. Se a de antes fechou, vale a mais perto de onde ela `era`. Zero: não há nenhuma.
+fn da_vez(q: &mut Quadro, foco: isize, era: Option<&Ret>, vivas: &[(isize, Ret)]) -> isize {
     let dir = [(Tecla::ESQ, (-1.0, 0.0)), (Tecla::DIR, (1.0, 0.0)), (Tecla::CIMA, (0.0, -1.0)), (Tecla::BAIXO, (0.0, 1.0))];
-    let Some((_, (dx, dy))) = dir.into_iter().find(|d| q.tecla_crua(d.0, Mods::NADA)) else { return };
-    let i = v.janelas.iter().position(|j| j.0 == v.foco);
-    let novo = match i.and_then(|i| casas.get(i)) {
-        None => v.janelas.first().map(|j| j.0),
-        Some(de) => {
-            let (x, y) = de.meio();
-            v.janelas
-                .iter()
-                .zip(casas)
-                .filter_map(|(j, c)| {
-                    let (a, b) = (c.meio().0 - x, c.meio().1 - y);
-                    let (frente, lado) = (a * dx + b * dy, (a * dy + b * dx).abs());
-                    (frente > 8.0 && lado < frente * 3.0).then_some((j.0, frente + 2.0 * lado))
-                })
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|j| j.0)
+    let anda = dir.into_iter().find(|d| q.tecla_crua(d.0, Mods::NADA)).map(|d| d.1);
+    let Some(de) = era else { return vivas.first().map_or(0, |j| j.0) };
+    let foco = if vivas.iter().any(|j| j.0 == foco) { foco } else { vizinha(vivas, *de, None).unwrap_or(0) };
+    match anda.and_then(|d| vizinha(vivas, *de, Some(d))) {
+        Some(h) => {
+            q.animar();
+            h
         }
-    };
-    if let (Some(h), Some(v)) = (novo, &mut e.visao) {
-        v.foco = h;
-        q.animar();
+        None => foco,
     }
+}
+/// A mais perto de `de`, olhando só para o lado `anda` quando há um.
+fn vizinha(l: &[(isize, Ret)], de: Ret, anda: Option<(f32, f32)>) -> Option<isize> {
+    let (x, y) = de.meio();
+    l.iter()
+        .filter_map(|(h, c)| {
+            let (a, b) = (c.meio().0 - x, c.meio().1 - y);
+            let Some((dx, dy)) = anda else { return Some((*h, a.hypot(b))) };
+            let (frente, lado) = (a * dx + b * dy, (a * dy + b * dx).abs());
+            (frente > 8.0 && lado < frente * 3.0).then_some((*h, frente + 2.0 * lado))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|j| j.0)
 }
 /// As áreas, no alto: um clique leva até ela.
 fn areas(q: &mut Quadro, e: &mut Estado, r: Ret, k: f32) {
@@ -240,7 +254,7 @@ impl Visao {
         if !arruma {
             ordenar(&mut janelas);
         }
-        Visao { foco: janelas.iter().find(|j| j.0 == frente).or(janelas.first()).map_or(0, |j| j.0), janelas, fechando: false }
+        Visao { foco: janelas.iter().find(|j| j.0 == frente).or(janelas.first()).map_or(0, |j| j.0), janelas, ..Default::default() }
     }
 }
 
@@ -272,5 +286,51 @@ mod testes {
         let mut l = vec![j(1, 900.0, 600.0), j(2, 0.0, 0.0), j(3, 0.0, 600.0), j(4, 900.0, 0.0)];
         ordenar(&mut l);
         assert_eq!(l.iter().map(|x| x.0).collect::<Vec<_>>(), [2, 4, 3, 1]);
+    }
+    /// Dezenas de janelas, na tela pequena e na grande: todas aparecem, nenhuma sai da área nem cobre outra.
+    #[test]
+    fn dezenas_de_janelas_cabem() {
+        for (l, a) in [(1024.0, 600.0), (1366.0, 768.0), (2560.0, 1440.0)] {
+            let r = ret(48.0, 122.0, l - 96.0, a - 146.0 - 77.0);
+            for n in 30..=80 {
+                let t: Vec<(f32, f32)> = (0..n).map(|i| [(l, a - 42.0), (600.0, 900.0), (l / 2.0, a), (60.0, 40.0), (l, 40.0)][i * 7 % 5]).collect();
+                let v = grade(&t, r);
+                assert_eq!(v.len(), n, "{l}x{a}");
+                for (i, c) in v.iter().enumerate() {
+                    assert!(c.l > 0.5 && c.a > 0.5 && c.x >= r.x - 0.5 && c.direita() <= r.direita() + 0.5 && c.y >= r.y - 0.5 && c.base() + LEGENDA <= r.base() + 0.5, "{l}x{a}, {n}: {c:?}");
+                    let com = ret(c.x, c.y, c.l, c.a + LEGENDA);
+                    assert!(v[i + 1..].iter().all(|b| com.cruza(b).is_none()), "{l}x{a}, {n}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn a_visao_comeca_na_janela_da_frente() {
+        let j = |h: isize, x| (h, ret(x, 0.0, 100.0, 100.0));
+        let v = Visao::nova(vec![j(1, 500.0), j(2, 0.0), j(3, 900.0)], 3, false);
+        assert_eq!((v.foco, v.janelas.iter().map(|x| x.0).collect::<Vec<_>>()), (3, vec![2, 1, 3]));
+        // A da frente pode não estar na lista (a própria barra, outro monitor): vale a primeira que se vê.
+        assert_eq!(Visao::nova(vec![j(1, 500.0), j(2, 0.0)], 9, false).foco, 2);
+        // Nas roláveis a ordem já é a da faixa.
+        let v = Visao::nova(vec![j(1, 500.0), j(2, 0.0)], 9, true);
+        assert_eq!((v.foco, v.janelas[0].0), (1, 1));
+        assert_eq!(Visao::nova(vec![], 9, false).foco, 0);
+    }
+    /// Um clique e um Enter quase juntos, ou o atalho duas vezes: só o primeiro vale.
+    #[test]
+    fn a_visao_sai_uma_vez_so() {
+        let mut e = Estado::novo(false, true);
+        sair(&mut e, Some(1));
+        assert!(e.acoes.is_empty(), "sem visão não há de onde sair");
+        e.visao = Some(Visao::default());
+        e.mudou = false;
+        sair(&mut e, Some(5));
+        sair(&mut e, None);
+        sair(&mut e, Some(6));
+        assert!(e.acoes == [Acao::Trazer(5)] && e.mudou && e.visao.as_ref().is_some_and(|v| v.fechando));
+        let mut e = Estado::novo(false, true);
+        e.visao = Some(Visao::default());
+        sair(&mut e, None);
+        assert!(e.acoes == [Acao::Devolver]);
     }
 }

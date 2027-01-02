@@ -10,6 +10,10 @@ use winshell::{
     ui::*,
 };
 
+#[cfg(test)]
+#[path = "provas.rs"]
+pub mod provas;
+
 pub struct Tela {
     pedido: Pedido,
     /// Este executável traz os programas dentro. O que fica instalado não traz.
@@ -70,6 +74,11 @@ impl Tela {
         self.andamento.lock().map(|f| f.clone()).unwrap_or_default()
     }
     fn comecar(&self, q: &Quadro) {
+        // Nas provas nada é instalado: o pedido só fica anotado.
+        #[cfg(test)]
+        if true {
+            return provas::pedir(self.pedido, self.escolhas);
+        }
         trabalho::comecar(self.pedido, self.escolhas, self.andamento.clone(), q.punho.avisador());
     }
 
@@ -108,10 +117,13 @@ impl Tela {
         let largura = r.l - 78.0;
         let e = Estilo::novo(13.0).linhas();
         let a = q.d.altura(sobre, &e, largura);
-        let l = r.topo(a + 44.0);
+        // Em outro idioma o nome pode precisar de duas linhas.
+        let do_nome = Estilo::novo(15.0).forte().linhas();
+        let n = q.d.altura(nome, &do_nome, largura).max(21.0);
+        let l = r.topo(a + n + 23.0);
         q.d.ret(ret(l.x, l.y, l.l, 1.0), t.divisa);
-        q.d.texto(ret(l.x, l.y + 11.0, largura, 21.0), nome, &Estilo::novo(15.0).forte(), t.texto);
-        q.d.texto(ret(l.x, l.y + 33.0, largura, a), sobre, &e, t.fraco);
+        q.d.texto(ret(l.x, l.y + 11.0, largura, n), nome, &do_nome, t.texto);
+        q.d.texto(ret(l.x, l.y + 12.0 + n, largura, a), sobre, &e, t.fraco);
         if q.chave(id(nome), l, nome, *ligada) {
             *ligada = !*ligada;
         }

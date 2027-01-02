@@ -19,19 +19,18 @@ fn curto(n: &str) -> String {
     }
 }
 fn minutos(m: u32) -> String {
-    if m == 0 {
-        t!("never").into()
-    } else if m % 60 == 0 {
+    if m % 60 == 0 {
         tf!("in {}"; plural(m as usize / 60, t!("hour"), t!("hours")))
     } else {
         tf!("in {} min"; m)
     }
 }
 fn espera(e: Espera) -> String {
-    if e.tela == 0 && e.suspender == 0 {
-        t!("the screen and the PC always stay on").into()
-    } else {
-        tf!("the screen turns off {}, the PC sleeps {}"; minutos(e.tela), minutos(e.suspender))
+    match (e.tela, e.suspender) {
+        (0, 0) => t!("the screen and the PC always stay on").into(),
+        (t, 0) => tf!("the screen turns off {} and the PC never sleeps"; minutos(t)),
+        (0, s) => tf!("the screen always stays on and the PC sleeps {}"; minutos(s)),
+        (t, s) => tf!("the screen turns off {}, the PC sleeps {}"; minutos(t), minutos(s)),
     }
 }
 /// Dia, mês e ano de um instante em segundos desde 1970.
@@ -264,7 +263,7 @@ impl Ajustes {
         let s = if self.modo == Modo::Exemplo { 98_400 } else { pc::ligado_ha() };
         l.linha(q, "ligado", t!("On for"), &pc::duracao(s), 0.0);
         if let Some(b) = &e.bateria {
-            let t = match (b.na_tomada, b.carregando, b.resta) {
+            let t = match (b.tomada, b.carregando, b.resta) {
                 (_, true, _) => t!("Charging").into(),
                 (true, ..) => t!("Plugged in").to_string(),
                 (_, _, Some(m)) => tf!("{} left"; pc::duracao(m as u64 * 60)),
@@ -330,6 +329,7 @@ impl Ajustes {
             trilho(q, li.ctl.esq_de(160.0).centro(160.0, 8.0), v, if d.cheio() > 0.9 { q.t.erro } else { q.t.destaque });
             if l.botao(q, &li, b) {
                 if lendo {
+                    self.d.uso = None;
                     self.pedir(Acao::Medir(None));
                 } else if medida.is_some() {
                     self.d.uso = None;
@@ -388,7 +388,7 @@ impl Ajustes {
             tf!("The folders above add up to {}. Outside them there's {}, such as system files and backups."; tamanho(visto as f64), tamanho(resto as f64))
         };
         if u.fechadas > 0 && !u.lendo {
-            t += &tf!(" {} couldn't be read."; plural(u.fechadas, t!("folder"), t!("folders")));
+            t += &if u.fechadas == 1 { t!(" 1 folder couldn't be read.").to_string() } else { tf!(" {} folders couldn't be read."; u.fechadas) };
         }
         l.recado(q, &t);
     }
@@ -422,7 +422,9 @@ mod testes {
     }
     #[test]
     fn esperas() {
-        assert_eq!(espera(Espera { tela: 10, suspender: 0 }), "a tela apaga em 10 min, o PC suspende nunca");
+        assert_eq!(espera(Espera { tela: 10, suspender: 0 }), "a tela apaga em 10 min e o PC nunca suspende");
+        assert_eq!(espera(Espera { tela: 0, suspender: 60 }), "a tela fica sempre ligada e o PC suspende em 1 hora");
+        assert_eq!(espera(Espera { tela: 5, suspender: 120 }), "a tela apaga em 5 min, o PC suspende em 2 horas");
         assert_eq!(espera(Espera { tela: 0, suspender: 0 }), "a tela e o PC ficam sempre ligados");
         assert_eq!(minutos(120), "em 2 horas");
     }

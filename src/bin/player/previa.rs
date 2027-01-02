@@ -78,7 +78,7 @@ impl Leitor {
             MFCreateAttributes(&mut at, 1)?;
             let at = at.ok_or(windows::Win32::Foundation::E_POINTER)?;
             at.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
-            let s = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, &HSTRING::from(c))?;
+            let s = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, &winshell::nomes::largo(c))?;
             let r = MFCreateSourceReaderFromByteStream(&s, &at)?;
             r.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
             r.SetStreamSelection(VIDEO, true)?;

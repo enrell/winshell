@@ -91,8 +91,8 @@ pub fn correr() -> Result<()> {
         mesma("com o painel fechado");
     }
     // Prévias com as janelas que estiverem abertas: só se confere que o Windows entrega as imagens; nada é fotografado.
-    c.em(RECOLHER, 9000);
     c.trazer_barra();
+    c.em(RECOLHER, 9000);
     passar(500);
     let alvo = c
         .com(|e| {

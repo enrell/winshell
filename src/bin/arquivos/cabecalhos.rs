@@ -188,4 +188,28 @@ mod testes {
         }
         assert_eq!(de_bytes(b""), None);
     }
+
+    #[test]
+    fn webp_e_bmp() {
+        let webp = |tipo: &[u8], resto: &[u8]| [b"RIFF\0\0\0\0WEBP", tipo, b"\0\0\0\0", resto].concat();
+        let f = |l, a| Some(Foto { l, a, tirada: 0 });
+        // Com perda, sem perda, e o que tem cor transparente ou animação: cada um guarda a medida de um jeito.
+        let perda = webp(b"VP8 ", &[0, 0, 0, 0x9d, 1, 0x2a, 0x80, 0x42, 0x58, 0x02]);
+        assert_eq!(de_bytes(&perda), f(640, 600));
+        let (l, a) = (1919u32, 1079u32);
+        let sem = webp(b"VP8L", &[&[0x2f][..], &(l | a << 14 | 1 << 28).to_le_bytes()].concat());
+        assert_eq!(de_bytes(&sem), f(1920, 1080));
+        let estendido = webp(b"VP8X", &[16, 0, 0, 0, 0xff, 0x0f, 0, 0x37, 0x04, 0]);
+        assert_eq!(de_bytes(&estendido), f(4096, 1080));
+        assert_eq!(de_bytes(&webp(b"ALPH", &[0; 20])), None);
+        // Altura negativa: a imagem está guardada de cima para baixo.
+        let bmp = |l: i32, a: i32| [b"BM".to_vec(), vec![0; 16], l.to_le_bytes().to_vec(), a.to_le_bytes().to_vec()].concat();
+        assert_eq!((de_bytes(&bmp(40, 30)), de_bytes(&bmp(40, -30))), (f(40, 30), f(40, 30)));
+        for (l, a) in [(0, 30), (40, 0), (-1, 30), (40, i32::MIN), (i32::MAX, 30)] {
+            assert_eq!(de_bytes(&bmp(l, a)), None, "{l} {a}");
+        }
+        for b in [perda, sem, estendido, bmp(40, -30)] {
+            assert!((0..b.len()).all(|i| de_bytes(&b[..i]).is_none()), "um arquivo cortado não tem medida");
+        }
+    }
 }

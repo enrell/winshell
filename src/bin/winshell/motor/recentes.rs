@@ -3,6 +3,7 @@ use std::path::Path;
 use windows::{
     core::*,
     Win32::{
+        Storage::FileSystem::GetDriveTypeW,
         System::Com::*,
         UI::Shell::{Common::IObjectArray, *},
     },
@@ -16,14 +17,18 @@ pub struct Recente {
     pub quando: u64,
 }
 
-/// Um caminho de rede fora do ar deixaria o menu esperando: só conta o que está neste PC.
-fn e_local(c: &str) -> bool {
+/// Um caminho de rede fora do ar deixaria o menu esperando: só conta o que está neste PC. Uma pasta da rede também pode ter letra, e isso o
+/// Windows sabe sem ir até ela.
+fn e_local(c: &str, tipo: impl Fn(&str) -> u32) -> bool {
     let b = c.as_bytes();
-    b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\'
+    b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' && tipo(&c[..3]) != 4 /* DRIVE_REMOTE */
+}
+fn tipo(raiz: &str) -> u32 {
+    unsafe { GetDriveTypeW(&HSTRING::from(raiz)) }
 }
 fn novo(caminho: String, quando: u64) -> Option<Recente> {
     let p = Path::new(&caminho);
-    if !e_local(&caminho) || !p.is_file() {
+    if !e_local(&caminho, tipo) || !p.is_file() {
         return None;
     }
     Some(Recente { nome: p.file_name()?.to_string_lossy().into_owned(), quando, caminho })
@@ -62,10 +67,13 @@ mod testes {
     use super::*;
     #[test]
     fn so_o_que_esta_neste_pc() {
-        assert!(e_local(r"C:\a.txt"));
-        for c in [r"\\servidor\a.txt", "C:", "", "http://x", r"::{20D0}"] {
-            assert!(!e_local(c), "{c}");
+        // Z: é uma pasta da rede.
+        let tipo_de = |r: &str| if r == r"Z:\" { 4 } else { 3 };
+        assert!(e_local(r"C:\a.txt", tipo_de) && e_local(r"d:\é.txt", tipo_de));
+        for c in [r"Z:\a.txt", r"\\servidor\a.txt", "C:", r"C:\", "é:\\a", "C:é", "", "http://x", r"::{20D0}"] {
+            assert!(!e_local(c, tipo_de), "{c}");
         }
+        assert_eq!(tipo(r"C:\"), 3);
         assert!(novo(r"C:\Windows".into(), 0).is_none());
         assert_eq!(novo(r"C:\Windows\explorer.exe".into(), 7).unwrap().nome, "explorer.exe");
     }

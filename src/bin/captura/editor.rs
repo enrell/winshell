@@ -95,6 +95,8 @@ pub struct Editor {
     perguntar: bool,
     sair: bool,
     pediu_blocos: bool,
+    /// Pediram para copiar ou salvar antes de os blocos ficarem prontos: (copiar, perguntar onde).
+    esperando: Option<(bool, bool)>,
 }
 
 pub fn abrir(px: Pixels, arquivo: Option<PathBuf>) -> windows::core::Result<()> {
@@ -132,6 +134,7 @@ impl Editor {
             perguntar: false,
             sair: false,
             pediu_blocos: false,
+            esperando: None,
         }
     }
     fn hex(&self) -> u32 {
@@ -143,7 +146,12 @@ impl Editor {
     fn receber(&mut self, q: &mut Quadro) {
         while let Ok(r) = self.canal.1.try_recv() {
             match r {
-                Recado::Blocos(p) => self.blocos = Some(Arc::new(p)),
+                Recado::Blocos(p) => {
+                    self.blocos = Some(Arc::new(p));
+                    if let Some((copiar, perguntar)) = self.esperando.take() {
+                        self.levar(q, copiar, perguntar);
+                    }
+                }
                 Recado::Copiar(c) => {
                     self.ocupado = false;
                     let ok = c.is_some_and(|c| winshell::transferencia::copiar_imagem(q.punho.h, &c));
@@ -151,13 +159,17 @@ impl Editor {
                         self.h.salvei();
                     }
                     self.avisar(q, if ok { t!("Copied") } else { t!("Couldn't copy") });
+                    // Pediram para fechar enquanto copiava. Se ainda faltar salvar algo, a janela pergunta.
+                    if std::mem::take(&mut self.sair) {
+                        q.punho.fechar();
+                    }
                 }
                 Recado::Salvou(Some(c)) => {
                     self.ocupado = false;
                     self.arquivo = Some(c);
                     self.h.salvei();
                     self.avisar(q, t!("Saved"));
-                    if self.sair {
+                    if std::mem::take(&mut self.sair) {
                         q.punho.fechar();
                     }
                 }
@@ -173,8 +185,15 @@ impl Editor {
     fn levar(&mut self, q: &mut Quadro, copiar: bool, perguntar: bool) {
         self.terminar_texto();
         // Sem os blocos, o que era para esconder sairia como um retângulo cinza: ainda escondido, mas espera ficar pronto.
-        let (Some(blocos), false) = (self.blocos.clone(), self.ocupado) else { return };
+        if self.ocupado {
+            return;
+        }
+        let Some(blocos) = self.blocos.clone() else {
+            self.esperando = Some((copiar, perguntar));
+            return;
+        };
         self.ocupado = true;
+        self.h.gravar();
         let (px, f, manda, arquivo) = (self.px.clone(), self.h.folha.clone(), self.canal.0.clone(), self.arquivo.clone().filter(|_| !perguntar));
         q.depois(if copiar { "copiar" } else { "salvar" }, move |p| {
             let onde = if copiar { arquivo } else { arquivo.or_else(|| guardar::salvar_como(p.h)) };
@@ -277,7 +296,6 @@ impl Editor {
             q.cursor(match atual {
                 Mover if em.is_some() => Cursor::Mover,
                 Mover => Cursor::Seta,
-                Marca(Forma::Texto) => Cursor::Texto,
                 _ => Cursor::Mira,
             });
         }
@@ -327,7 +345,8 @@ impl Editor {
                     if !andou {
                         self.h.guardar();
                         self.gesto = Gesto::Leva(true);
-                    } else if let Some(m) = self.escolhida.and_then(|i| self.h.folha.marcas.get_mut(i)) {
+                    }
+                    if let Some(m) = self.escolhida.and_then(|i| self.h.folha.marcas.get_mut(i)) {
                         m.mover(dx, dy);
                     }
                 }
@@ -345,8 +364,9 @@ impl Editor {
             }
             _ => None,
         };
-        // Ao andar com a foto, o ponto sob o ponteiro não muda; nos outros gestos, muda.
-        if self.gesto != Gesto::Anda || s.apertou {
+        // Ao andar com a foto, o ponto sob o ponteiro não muda; nos outros gestos, muda. Antes de a marca sair do lugar,
+        // o que vale é onde o botão foi apertado: senão os primeiros pixels do arraste se perdem e ela fica atrás do ponteiro.
+        if !matches!(self.gesto, Gesto::Anda | Gesto::Leva(false)) || s.apertou {
             self.ultimo = p;
         }
         if s.soltou {
@@ -610,7 +630,7 @@ impl App for Editor {
                 }
                 Some(1) => {
                     self.perguntar = false;
-                    self.h.salvei();
+                    self.h.esquecer();
                     q.punho.fechar();
                 }
                 Some(_) => self.perguntar = false,
@@ -634,5 +654,211 @@ impl App for Editor {
     }
     fn dispositivo_novo(&mut self) {
         (self.imagem, self.borrada) = (None, None);
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use winshell::{
+        transferencia::ensaio::{self, Copiado},
+        ui::roteiro::Palco,
+    };
+
+    struct Cena {
+        e: Editor,
+        p: Palco,
+    }
+    impl Cena {
+        /// Uma foto de 720 × 450 na janela de 1120 × 760: aparece em tamanho real, com o canto em (200, 141).
+        fn nova() -> Cena {
+            let p = Palco::novo(OPCOES);
+            let foto = crate::tela::amostra().unwrap().recorte(ret(120.0, 90.0, 720.0, 450.0));
+            let mut e = Editor::novo(foto, None);
+            // O que a última vez deixou guardado não decide o teste.
+            (e.ferramenta, e.cor, e.grossura) = (0, 0, 1);
+            let mut c = Cena { e, p };
+            c.mandar("assenta");
+            // Os blocos do borrão são preparados em outra linha de execução: os testes começam com eles prontos.
+            for _ in 0..500 {
+                if c.e.blocos.is_some() {
+                    break;
+                }
+                c.mandar("espera 10");
+            }
+            assert!(c.e.blocos.is_some(), "os blocos não ficaram prontos");
+            c
+        }
+        #[track_caller]
+        fn mandar(&mut self, r: &str) {
+            self.p.mandar(&mut self.e, r);
+        }
+        fn pedidos(&self, nome: &str) -> usize {
+            self.p.pedidos.iter().filter(|p| **p == nome).count()
+        }
+        fn marcas(&self) -> &[folha::Marca] {
+            &self.e.h.folha.marcas
+        }
+        /// Um retângulo de (100, 59) a (300, 209) na foto.
+        fn retangulo(&mut self) {
+            self.mandar("tecla r; arrasta 300 200 500 350; assenta");
+        }
+    }
+    fn janela() -> Punho {
+        Punho { h: Default::default() }
+    }
+
+    #[test]
+    fn a_janela_abre_inteira_tambem_na_menor_medida() {
+        let mut c = Cena::nova();
+        for (l, a) in [(1120, 760), (900, 460)] {
+            c.mandar(&format!("tamanho {l} {a}; assenta"));
+            assert!(c.p.defeitos().is_empty(), "{l}: {:#?}", c.p.defeitos());
+            assert!(c.p.cortados().is_empty(), "{l}: {:?}", c.p.cortados());
+            for nome in [t!("Copy"), t!("Save"), t!("Crop"), t!("Thick"), t!("Red")] {
+                let (r, _) = c.p.peca(nome).unwrap_or_else(|| panic!("{l}: sem \"{nome}\""));
+                assert!(r.x >= 0.0 && r.direita() <= l as f32 && r.base() <= a as f32, "{l}: {nome}: {r:?}");
+            }
+        }
+    }
+    #[test]
+    fn desenha_desfaz_e_refaz() {
+        let mut c = Cena::nova();
+        c.retangulo();
+        assert_eq!(c.marcas().len(), 1);
+        assert_eq!((c.marcas()[0].forma, &c.marcas()[0].pontos), (Forma::Retangulo, &vec![(100.0, 59.0), (300.0, 209.0)]));
+        c.mandar("tecla ctrl+z");
+        assert!(c.marcas().is_empty());
+        c.mandar("tecla ctrl+y");
+        assert_eq!(c.marcas().len(), 1);
+        c.mandar("tecla ctrl+z; tecla ctrl+shift+z");
+        assert_eq!(c.marcas().len(), 1);
+        // Um clique sem arrastar não deixa marca nem passo para desfazer.
+        c.mandar("clique 600 400");
+        assert_eq!(c.marcas().len(), 1);
+        c.mandar(&format!("clique_em {}; assenta", t!("Undo")));
+        assert!(c.marcas().is_empty());
+        c.mandar(&format!("clique_em {}", t!("Redo")));
+        assert_eq!(c.marcas().len(), 1);
+    }
+    #[test]
+    fn leva_a_marca_ate_onde_o_ponteiro_foi() {
+        let mut c = Cena::nova();
+        c.retangulo();
+        // Pelo canto, 40 para a direita e 30 para baixo.
+        c.mandar("tecla v; arrasta 300 200 340 230; assenta");
+        assert_eq!(c.marcas()[0].pontos, [(140.0, 89.0), (340.0, 239.0)]);
+        c.mandar("tecla dir; tecla shift+baixo");
+        assert_eq!(c.marcas()[0].pontos, [(141.0, 99.0), (341.0, 249.0)]);
+        c.mandar("tecla delete");
+        assert!(c.marcas().is_empty());
+        c.mandar("tecla ctrl+z");
+        assert_eq!(c.marcas().len(), 1);
+    }
+    #[test]
+    fn escreve_um_texto_sem_os_atalhos_das_letras() {
+        let mut c = Cena::nova();
+        c.mandar("tecla t; clique 400 300");
+        assert!(c.e.escrita.is_some());
+        // As letras dos atalhos são texto enquanto se escreve.
+        c.mandar("tecla r; tecla v; texto abc; tecla enter");
+        assert_eq!(FERRAMENTAS[c.e.ferramenta].0, Marca(Forma::Texto));
+        assert_eq!((c.marcas().len(), c.marcas()[0].texto.as_str()), (1, "abc"));
+        c.mandar("clique 600 450; texto xy; tecla esc");
+        assert_eq!(c.marcas().len(), 1, "Esc desiste do texto novo");
+        // Dois cliques no texto o abrem de novo; apagar tudo o remove.
+        let (r, _) = c.p.peca(t!("Picture")).unwrap();
+        assert!(r.a > 400.0);
+        c.mandar("tecla v; duplo 410 292; tecla ctrl+a; tecla apaga; tecla enter");
+        assert!(c.marcas().is_empty());
+    }
+    #[test]
+    fn cor_espessura_numero_e_borrao() {
+        let mut c = Cena::nova();
+        c.mandar(&format!("clique_em {}; clique_em {}; tecla n; clique 300 200; clique 400 200", t!("Blue"), t!("Thick")));
+        assert_eq!(c.marcas().len(), 2, "o número vale mesmo sem arrastar");
+        assert!(c.marcas().iter().all(|m| m.cor == AZUL.para_hex() && m.grossura == 2));
+        // Com uma marca escolhida, a cor muda nela, e desfazer volta.
+        c.mandar(&format!("tecla v; clique 300 200; clique_em {}", t!("Green")));
+        assert_eq!((c.marcas()[0].cor, c.marcas()[1].cor), (VERDE.para_hex(), AZUL.para_hex()));
+        c.mandar("tecla ctrl+z");
+        assert_eq!(c.marcas()[0].cor, AZUL.para_hex());
+        c.mandar("tecla b; arrasta 500 400 700 500");
+        assert_eq!((c.marcas().len(), c.marcas()[2].forma), (3, Forma::Borrao));
+    }
+    #[test]
+    fn corta_e_aproxima() {
+        let mut c = Cena::nova();
+        c.mandar("tecla c; arrasta 250 200 500 400; assenta");
+        assert_eq!(c.e.h.folha.corte, ret(50.0, 59.0, 250.0, 200.0));
+        assert!(c.p.textos().iter().any(|t| t.starts_with("250 × 200")), "{:?}", c.p.textos());
+        c.mandar("tecla ctrl+z; assenta");
+        assert_eq!(c.e.h.folha.corte, ret(0.0, 0.0, 720.0, 450.0));
+        c.mandar("roda 500 300 2; assenta");
+        assert!(c.e.zoom > 1.0 && c.p.textos().iter().any(|t| t.contains('%')));
+        c.mandar("tecla ctrl+0; assenta");
+        assert_eq!((c.e.zoom, c.e.desvio), (1.0, (0.0, 0.0)));
+    }
+    #[test]
+    fn copiar_e_salvar_dizem_o_que_deu() {
+        let mut c = Cena::nova();
+        c.retangulo();
+        c.mandar(&format!("clique_em {}", t!("Copy")));
+        assert_eq!((c.pedidos("copiar"), c.e.ocupado), (1, true));
+        // Gravando: outro pedido espera o primeiro acabar.
+        c.mandar("tecla ctrl+s");
+        assert_eq!(c.pedidos("salvar"), 0);
+        let copia = ParaCopiar::de(&c.e.px);
+        c.e.canal.0.send(Recado::Copiar(copia)).unwrap();
+        c.mandar("passa 100");
+        assert_eq!((c.e.ocupado, ensaio::tem(), c.e.h.mudou()), (false, Copiado::Imagem, false));
+        assert!(c.p.textos().contains(&t!("Copied")));
+        c.mandar("tecla ctrl+shift+s");
+        assert_eq!(c.pedidos("salvar"), 1);
+        c.e.canal.0.send(Recado::Salvou(None)).unwrap();
+        c.mandar("passa 100");
+        assert!(!c.e.ocupado && c.p.textos().contains(&t!("Couldn't save")));
+        c.mandar(&format!("clique_em {}", t!("Save")));
+        c.e.canal.0.send(Recado::Salvou(Some("C:\\x.png".into()))).unwrap();
+        c.mandar("passa 100");
+        assert_eq!((c.e.arquivo.clone(), c.e.ocupado), (Some(PathBuf::from("C:\\x.png")), false));
+        c.mandar(&format!("clique_em {}", t!("Save")));
+        c.e.canal.0.send(Recado::Desistiu).unwrap();
+        c.mandar("passa 100");
+        assert!(!c.e.ocupado);
+    }
+    #[test]
+    fn copiar_antes_dos_blocos_espera_por_eles() {
+        let mut c = Cena::nova();
+        // Como se ainda não tivessem chegado: quem pede para copiar espera por eles.
+        c.e.blocos = None;
+        c.retangulo();
+        c.mandar(&format!("clique_em {}", t!("Copy")));
+        assert_eq!((c.pedidos("copiar"), c.e.esperando), (0, Some((true, false))), "sem os blocos, o borrão sairia aberto");
+        let blocos = c.e.px.em_blocos(20);
+        c.e.canal.0.send(Recado::Blocos(blocos)).unwrap();
+        c.mandar("passa 100");
+        assert_eq!((c.pedidos("copiar"), c.e.esperando), (1, None));
+    }
+    #[test]
+    fn fechar_com_marcas_pergunta() {
+        let mut c = Cena::nova();
+        assert!(c.e.fechar(janela()), "sem nada feito, fecha direto");
+        c.retangulo();
+        assert!(!c.e.fechar(janela()) && c.e.perguntar);
+        c.mandar(&format!("assenta; clique_em {}; assenta", t!("Cancel")));
+        assert!(!c.e.perguntar && c.marcas().len() == 1);
+        assert!(!c.e.fechar(janela()));
+        c.mandar(&format!("assenta; clique_em {}; assenta", t!("Don't save")));
+        assert!(c.e.fechar(janela()), "desistiu de guardar");
+        // Enquanto grava, fechar espera a gravação acabar.
+        c.retangulo();
+        c.mandar(&format!("clique_em {}", t!("Save")));
+        assert!(!c.e.fechar(janela()) && c.e.sair);
+    }
+    #[test]
+    fn o_macaco_nao_derruba_o_editor() {
+        let mut c = Cena::nova();
+        c.p.macaco(&mut c.e, 7, 400);
     }
 }

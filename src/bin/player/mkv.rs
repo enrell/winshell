@@ -13,6 +13,8 @@ pub struct Trilha {
     pub lingua: String,
     pub nome: String,
     pub padrao: bool,
+    /// Só traduz placas e trechos em outra língua.
+    pub parcial: bool,
     ass: bool,
     /// Bytes que faltam no começo de cada bloco.
     prefixo: Vec<u8>,
@@ -28,6 +30,13 @@ struct Leitor<R> {
 const PEDACO: usize = 4 << 10;
 /// Nenhuma fala chega perto disso.
 const MAIOR: u64 = 1 << 20;
+/// O começo igual de todos os blocos tem um ou dois bytes. Ele se repete em cada fala: grande, um arquivo pequeno encheria a memória.
+const PREFIXO: u64 = 256;
+/// O texto de todas as trilhas somado. Trinta línguas de um filme não chegam a um quinto disso.
+const TETO: usize = 16 << 20;
+/// Nomes e siglas, em bytes, e trilhas de um arquivo.
+const NOME: u64 = 1 << 10;
+const TRILHAS: usize = 250;
 impl<R: Read + Seek> Leitor<R> {
     fn novo(mut f: R) -> Option<Leitor<R>> {
         let tam = f.seek(SeekFrom::End(0)).ok()?;
@@ -79,7 +88,7 @@ impl<R: Read + Seek> Leitor<R> {
         self.ler(ini, (fim - ini).min(8)).map_or(0, |v| v.iter().fold(0, |x, b| x << 8 | *b as u64))
     }
     fn texto(&mut self, ini: u64, fim: u64) -> String {
-        self.ler(ini, fim - ini).map_or(String::new(), |v| String::from_utf8_lossy(v).trim_end_matches('\0').to_string())
+        self.ler(ini, (fim - ini).min(NOME)).map_or(String::new(), |v| String::from_utf8_lossy(v).trim_end_matches('\0').to_string())
     }
     /// Os filhos diretos de um elemento.
     fn filhos(&mut self, mut pos: u64, fim: u64) -> Vec<(u64, u64, u64)> {
@@ -92,8 +101,11 @@ impl<R: Read + Seek> Leitor<R> {
         v
     }
 
+    fn tem_imagem(&mut self, ini: u64, fim: u64) -> bool {
+        self.filhos(ini, fim).iter().any(|e| e.0 == 0x83 && self.numero(e.1, e.2) == 1)
+    }
     fn trilha(&mut self, ini: u64, fim: u64) -> Option<Trilha> {
-        let mut t = Trilha { numero: 0, lingua: "eng".into(), nome: String::new(), padrao: true, ass: false, prefixo: vec![] };
+        let mut t = Trilha { numero: 0, lingua: "eng".into(), nome: String::new(), padrao: true, parcial: false, ass: false, prefixo: vec![] };
         let (mut tipo, mut codec) = (0, String::new());
         for (n, a, b) in self.filhos(ini, fim) {
             match n {
@@ -105,6 +117,7 @@ impl<R: Read + Seek> Leitor<R> {
                 // A forma nova, "pt-BR", vale mais que a antiga.
                 0x22B59D => t.lingua = self.texto(a, b),
                 0x88 => t.padrao = self.numero(a, b) != 0,
+                0x55AA => t.parcial = self.numero(a, b) != 0,
                 0x6D80 => {
                     // Só o jeito que corta um começo sempre igual; o comprimido de verdade fica de fora.
                     for (_, a, b) in self.filhos(a, b) {
@@ -119,7 +132,7 @@ impl<R: Read + Seek> Leitor<R> {
                                     return None;
                                 }
                                 if let Some(c) = c.iter().find(|c| c.0 == 0x4255) {
-                                    t.prefixo = self.ler(c.1, c.2 - c.1)?.to_vec();
+                                    t.prefixo = self.ler(c.1, Some(c.2 - c.1).filter(|n| *n <= PREFIXO)?)?.to_vec();
                                 }
                             }
                         }
@@ -177,8 +190,8 @@ impl<R: Read + Seek> Leitor<R> {
     }
 }
 
-/// Lê o arquivo inteiro uma vez, começando pelo pedaço que toca em `inicio` segundos e depois voltando ao começo. `trilhas` chega logo; `falas` chega aos poucos, conforme anda. Qualquer um dos dois devolve `false` para parar.
-fn percorrer<R: Read + Seek>(f: R, inicio: f64, trilhas: &mut dyn FnMut(&[Trilha]) -> bool, falas: &mut dyn FnMut(usize, Vec<Fala>) -> bool) -> Option<()> {
+/// Lê o arquivo inteiro uma vez, começando pelo pedaço que toca em `inicio` segundos e depois voltando ao começo. `trilhas` chega logo, com a notícia de haver ou não imagem; `falas` chega aos poucos, conforme anda. Qualquer um dos dois devolve `false` para parar.
+fn percorrer<R: Read + Seek>(f: R, inicio: f64, trilhas: &mut dyn FnMut(&[Trilha], bool) -> bool, falas: &mut dyn FnMut(usize, Vec<Fala>) -> bool) -> Option<()> {
     let mut l = Leitor::novo(f)?;
     let tam = l.tam;
     let (nome, _, fim) = l.elemento(0, tam)?;
@@ -195,6 +208,7 @@ fn percorrer<R: Read + Seek>(f: R, inicio: f64, trilhas: &mut dyn FnMut(&[Trilha
     }
     let mut escala = 1_000_000u64;
     let mut t: Vec<Trilha> = vec![];
+    let (mut letras, mut quantas) = (0, 0);
     loop {
         if pos >= fim {
             // Chegou ao fim: falta o que ficou para trás no salto.
@@ -212,8 +226,10 @@ fn percorrer<R: Read + Seek>(f: R, inicio: f64, trilhas: &mut dyn FnMut(&[Trilha
                 }
             }
             0x1654AE6B => {
-                t = l.filhos(a, b).into_iter().filter(|e| e.0 == 0xAE).filter_map(|e| l.trilha(e.1, e.2)).collect();
-                if !trilhas(&t) || t.is_empty() {
+                let todas: Vec<_> = l.filhos(a, b).into_iter().filter(|e| e.0 == 0xAE).collect();
+                let imagem = todas.iter().any(|e| l.tem_imagem(e.1, e.2));
+                t = todas.into_iter().filter_map(|e| l.trilha(e.1, e.2)).take(TRILHAS).collect();
+                if !trilhas(&t, imagem) || t.is_empty() {
                     return Some(());
                 }
             }
@@ -229,7 +245,7 @@ fn percorrer<R: Read + Seek>(f: R, inicio: f64, trilhas: &mut dyn FnMut(&[Trilha
                 }
                 let mut achadas: Vec<Vec<Fala>> = vec![vec![]; t.len()];
                 let (mut p, mut base) = (a, 0u64);
-                while p < b {
+                while p < b && letras < TETO && quantas < legenda::MAXIMO {
                     let Some((n, x, y)) = l.elemento(p, b) else { break };
                     // Um grupo sem tamanho declarado acaba onde começa o próximo.
                     if matches!(n, 0x1F43B675 | 0x1C53BB6B | 0x1254C367 | 0x1043A770) {
@@ -245,6 +261,7 @@ fn percorrer<R: Read + Seek>(f: R, inicio: f64, trilhas: &mut dyn FnMut(&[Trilha
                                 let dura = filhos.iter().find(|e| e.0 == 0x9B).map(|e| l.numero(e.1, e.2));
                                 if let (Some(e), Some(d)) = (filhos.iter().find(|e| e.0 == 0xA1), dura) {
                                     if let Some((i, f)) = bloco(&mut l, &t, e.1, e.2, base, d, escala) {
+                                        (letras, quantas) = (letras + f.texto.len(), quantas + 1);
                                         achadas[i].push(f);
                                     }
                                 }
@@ -258,6 +275,9 @@ fn percorrer<R: Read + Seek>(f: R, inicio: f64, trilhas: &mut dyn FnMut(&[Trilha
                     if !falas(i, v) {
                         return Some(());
                     }
+                }
+                if letras >= TETO || quantas >= legenda::MAXIMO {
+                    return Some(());
                 }
             }
             _ => {}
@@ -279,19 +299,31 @@ fn bloco<R: Read + Seek>(l: &mut Leitor<R>, t: &[Trilha], ini: u64, fim: u64, ba
     let bruto = [&t[i].prefixo[..], l.ler(ini, fim.checked_sub(ini)?)?].concat();
     let texto = String::from_utf8_lossy(&bruto);
     // Dentro do .mkv a linha do .ass vem sem as horas: ordem, camada, estilo, nome, três margens, efeito e texto.
-    let texto = if t[i].ass { legenda::de_ass(texto.splitn(9, ',').nth(8)?) } else { legenda::de_ass(&texto) };
+    let texto = if t[i].ass { legenda::de_ass(texto.splitn(9, ',').nth(8)?) } else { legenda::limpar(&texto) };
     let s = |v: i64| (v.max(0) as f64) * escala as f64 / 1e9;
     let de = (base as i64).checked_add(desvio)?;
     (!texto.is_empty()).then(|| (i, Fala { de: s(de), ate: s(de.saturating_add(dura.min(i64::MAX as u64 / 2) as i64)), texto }))
 }
-pub fn ler(p: &Path, inicio: f64, trilhas: &mut dyn FnMut(&[Trilha]) -> bool, falas: &mut dyn FnMut(usize, Vec<Fala>) -> bool) -> Option<()> {
+pub fn ler(p: &Path, inicio: f64, trilhas: &mut dyn FnMut(&[Trilha], bool) -> bool, falas: &mut dyn FnMut(usize, Vec<Fala>) -> bool) -> Option<()> {
     percorrer(File::open(p).ok()?, inicio, trilhas, falas)
 }
 
 #[cfg(test)]
-mod testes {
+pub mod testes {
     use super::*;
     use std::io::Cursor;
+    /// Uma trilha só, deste tipo: 1 é imagem e 2 é som. Nenhuma fala.
+    pub fn so_com(tipo: u8) -> Vec<u8> {
+        [e(0x1A45DFA3, &[]), e(0x18538067, &e(0x1654AE6B, &e(0xAE, &[e(0xD7, &[1]), e(0x83, &[tipo])].concat())))].concat()
+    }
+    /// Um vídeo com estas legendas: a língua, se o arquivo a sugere, se só traduz placas e a única fala de cada uma, em 1 s.
+    pub fn com_legendas(v: &[(&str, bool, bool, &str)]) -> Vec<u8> {
+        let imagem = e(0xAE, &[e(0xD7, &[99]), e(0x83, &[1])].concat());
+        let t = v.iter().enumerate().map(|(i, x)| trilha(i as u8 + 1, "S_TEXT/UTF8", &[e(0x22B59D, x.0.as_bytes()), e(0x88, &[x.1 as u8]), e(0x55AA, &[x.2 as u8])].concat()));
+        let g = v.iter().enumerate().map(|(i, x)| grupo(i as u8 + 1, 0, 200, x.3));
+        let info = e(0x1549A966, &e(0x2AD7B1, &10_000_000u32.to_be_bytes()));
+        [e(0x1A45DFA3, &[]), e(0x18538067, &[info, e(0x1654AE6B, &[vec![imagem], t.collect()].concat().concat()), e(0x1F43B675, &[vec![e(0xE7, &[100])], g.collect()].concat().concat())].concat())].concat()
+    }
     fn e(nome: u32, d: &[u8]) -> Vec<u8> {
         let mut v: Vec<u8> = nome.to_be_bytes().into_iter().skip_while(|b| *b == 0).collect();
         v.push(0x40 | (d.len() >> 8) as u8);
@@ -319,7 +351,7 @@ mod testes {
     type Lido = (Vec<Trilha>, Vec<(usize, Fala)>);
     fn tudo(b: Vec<u8>) -> Lido {
         let (mut t, mut f) = (vec![], vec![]);
-        percorrer(Cursor::new(b), 0.0, &mut |x| { t = x.to_vec(); true }, &mut |i, v| { f.extend(v.into_iter().map(|x| (i, x))); true });
+        percorrer(Cursor::new(b), 0.0, &mut |x, _| { t = x.to_vec(); true }, &mut |i, v| { f.extend(v.into_iter().map(|x| (i, x))); true });
         (t, f)
     }
     #[test]
@@ -335,9 +367,9 @@ mod testes {
     #[test]
     fn para_quando_pedem() {
         let mut n = 0;
-        percorrer(Cursor::new(arquivo()), 0.0, &mut |_| true, &mut |_, _| { n += 1; false });
+        percorrer(Cursor::new(arquivo()), 0.0, &mut |_, _| true, &mut |_, _| { n += 1; false });
         assert_eq!(n, 1);
-        percorrer(Cursor::new(arquivo()), 0.0, &mut |_| false, &mut |_, _| panic!("não era para ler"));
+        percorrer(Cursor::new(arquivo()), 0.0, &mut |_, _| false, &mut |_, _| panic!("não era para ler"));
     }
     /// Três grupos, um a cada 30 s, com mapa no começo e índice no fim.
     fn com_indice() -> Vec<u8> {
@@ -356,7 +388,7 @@ mod testes {
     }
     fn ordem(inicio: f64) -> Vec<String> {
         let mut v = vec![];
-        percorrer(Cursor::new(com_indice()), inicio, &mut |_| true, &mut |_, f| {
+        percorrer(Cursor::new(com_indice()), inicio, &mut |_, _| true, &mut |_, f| {
             v.extend(f.into_iter().map(|f| f.texto));
             true
         });
@@ -368,6 +400,47 @@ mod testes {
         assert_eq!(ordem(45.0), ["fala 1", "fala 2", "fala 0"]);
         assert_eq!(ordem(9999.0), ["fala 2", "fala 0", "fala 1"]);
     }
+    /// Sem tamanho declarado: vai até onde começa o próximo do mesmo nível.
+    fn aberto(nome: u32, d: &[u8]) -> Vec<u8> {
+        [&nome.to_be_bytes()[..], &[0xFF], d].concat()
+    }
+    fn so_textos(b: Vec<u8>) -> Vec<String> {
+        tudo(b).1.into_iter().map(|f| f.1.texto).collect()
+    }
+    /// Quem grava a tela ou uma transmissão não sabe o tamanho antes de acabar.
+    #[test]
+    fn gravacao_sem_tamanhos() {
+        let g = |quando: u8, t: &str| aberto(0x1F43B675, &[e(0xE7, &[quando]), e(0xA3, &[0x81, 0, 0, 0, 9]), grupo(2, 0, 9, t)].concat());
+        let b = [e(0x1A45DFA3, &[]), aberto(0x18538067, &[e(0x1654AE6B, &trilha(2, "S_TEXT/UTF8", &[])), g(1, "um"), g(2, "dois"), e(0x1C53BB6B, &[]), g(3, "três")].concat())].concat();
+        assert_eq!(so_textos(b), ["um", "dois", "três"]);
+    }
+    #[test]
+    fn so_as_que_sabemos_ler() {
+        let com = |codec: &str, extra: &[u8], t: &str| so_textos([e(0x1A45DFA3, &[]), e(0x18538067, &[e(0x1654AE6B, &trilha(2, codec, extra)), e(0x1F43B675, &[e(0xE7, &[1]), grupo(2, 0, 9, t)].concat())].concat())].concat());
+        assert_eq!(com("S_TEXT/WEBVTT", &[], "<v Ana>Oi<00:00:01.000> você {risos}"), ["Oi você {risos}"]);
+        assert_eq!(com("S_TEXT/ASS", &[], "0,0,Default,,0,0,0,,{nota}Oi, você"), ["Oi, você"]);
+        // Comprimida de verdade, o que também é o combinado quando o arquivo não diz como, ou trancada com senha.
+        let jeito = |d: &[u8]| e(0x6D80, &e(0x6240, d));
+        for extra in [jeito(&e(0x5034, &e(0x4254, &[0]))), jeito(&e(0x5034, &[])), jeito(&e(0x5035, &[]))] {
+            assert!(com("S_TEXT/UTF8", &extra, "x").is_empty());
+        }
+        assert!(com("S_VOBSUB", &[], "x").is_empty());
+    }
+    /// O começo guardado na trilha se repete em cada fala: um arquivo pequeno encheria a memória.
+    #[test]
+    fn o_texto_tem_teto() {
+        let com = |prefixo: usize, falas: usize, t: &str| {
+            let corta = e(0x6D80, &e(0x6240, &e(0x5034, &[e(0x4254, &[3]), e(0x4255, &vec![b'a'; prefixo])].concat())));
+            let g = aberto(0x1F43B675, &[e(0xE7, &[0]), grupo(2, 0, 9, t).repeat(falas)].concat());
+            let v = so_textos([e(0x1A45DFA3, &[]), aberto(0x18538067, &[e(0x1654AE6B, &trilha(2, "S_TEXT/UTF8", &corta)), g].concat())].concat());
+            (v.len(), v.iter().map(String::len).sum::<usize>())
+        };
+        assert_eq!(com(200, 3, "b"), (3, 603));
+        assert_eq!(com(10_000, 3000, "b"), (0, 0));
+        let (n, letras) = com(250, 100_000, "b");
+        assert!(n > 10_000 && letras <= 17 << 20, "{n} falas, {letras} letras");
+        assert_eq!(com(0, legenda::MAXIMO + 50_000, "b"), (legenda::MAXIMO, legenda::MAXIMO));
+    }
     #[test]
     fn arquivo_estragado_nao_derruba() {
         let c = com_indice();
@@ -375,7 +448,7 @@ mod testes {
             for x in [0, 1, 0x7F, 0x80, 0xFF] {
                 let mut c = c.clone();
                 c[i] = x;
-                percorrer(Cursor::new(c), 45.0, &mut |_| true, &mut |_, _| true);
+                percorrer(Cursor::new(c), 45.0, &mut |_, _| true, &mut |_, _| true);
             }
         }
         let b = arquivo();

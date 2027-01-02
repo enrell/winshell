@@ -22,6 +22,8 @@ pub enum Resposta {
     /// O texto final do ditado mais antigo ainda sem resposta. Vazio: não ouviu fala.
     Texto(String, String),
     Falhou(String),
+    /// Ficou parado tempo demais e vai embora: o que chegou depois disso ele não leu.
+    Saindo,
 }
 
 fn escrever(w: &mut impl Write, tipo: u8, dados: &[u8]) -> io::Result<()> {
@@ -84,6 +86,7 @@ impl Resposta {
             Resposta::Previa(l, t) => escrever(w, 2, &com_lingua(l, t)),
             Resposta::Texto(l, t) => escrever(w, 3, &com_lingua(l, t)),
             Resposta::Falhou(t) => escrever(w, 4, t.as_bytes()),
+            Resposta::Saindo => escrever(w, 5, &[]),
         }
     }
     pub fn ler(r: &mut impl Read) -> io::Result<Option<Resposta>> {
@@ -93,6 +96,7 @@ impl Resposta {
             Some((2, d)) => Some(sem_lingua(d).map(|(l, t)| Resposta::Previa(l, t))?),
             Some((3, d)) => Some(sem_lingua(d).map(|(l, t)| Resposta::Texto(l, t))?),
             Some((4, d)) => Some(Resposta::Falhou(String::from_utf8(d).map_err(|_| ruim())?)),
+            Some((5, _)) => Some(Resposta::Saindo),
             Some(_) => return Err(ruim()),
         })
     }
@@ -112,7 +116,8 @@ mod testes {
         }
         assert_eq!(Pedido::ler(&mut r).unwrap(), None);
         let mut b = vec![];
-        let respostas = [Resposta::Pronto, Resposta::Previa("pt".into(), "Olá".into()), Resposta::Texto("pt".into(), String::new()), Resposta::Falhou("x".into())];
+        let respostas =
+            [Resposta::Pronto, Resposta::Previa("pt".into(), "Olá".into()), Resposta::Texto("pt".into(), String::new()), Resposta::Falhou("x".into()), Resposta::Saindo];
         respostas.iter().for_each(|p| p.escrever(&mut b).unwrap());
         let mut r = &b[..];
         for p in &respostas {

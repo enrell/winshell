@@ -14,6 +14,12 @@ use winshell::ui::*;
 /// Espera a seleção parar: segurar a seta não abre cem arquivos.
 const CALMA: f64 = 0.09;
 
+/// A largura que a prévia quer, ou a que cabe sem deixar os arquivos com menos de 400. Sem lugar nem para a menor, ela sai.
+pub fn largura(livre: f32, quer: f32) -> Option<f32> {
+    let cabe = (livre - 408.0).floor();
+    (cabe >= 220.0).then(|| quer.clamp(220.0, cabe.min(560.0)))
+}
+
 impl Arquivos {
     /// O item que a prévia mostra: com vários escolhidos, nenhum.
     pub fn item_da_previa(&self) -> Option<&Item> {
@@ -59,7 +65,8 @@ impl Arquivos {
         }
     }
 
-    pub fn painel(&mut self, q: &mut Quadro, fora: Ret) {
+    /// `livre` é o que o painel divide com os arquivos.
+    pub fn painel(&mut self, q: &mut Quadro, fora: Ret, livre: f32) {
         let r = ret(fora.x, fora.y + 4.0, fora.l - 8.0, fora.a - 12.0);
         let raio = q.t.raio(10.0);
         q.tocar(id("painel fundo"), r, Papel::Area, t!("Preview"));
@@ -80,19 +87,19 @@ impl Arquivos {
         self.painel_alt = d.y - ini + 28.0;
         q.soltar();
         q.barra_rolagem(chave, r);
-        // A beirada esquerda muda a largura.
-        let b = ret(r.x - 7.0, r.y, 8.0, r.a);
+        // A beirada esquerda muda a largura. Do lado de dentro: do outro fica a barra de rolagem da lista.
+        let b = ret(r.x, r.y, 8.0, r.a);
         let s = q.tocar(id("painel largura"), b, Papel::Area, t!("Preview width"));
         let g = q.liga(id("painel largura g"), s.sobre || s.segura, FIRME);
-        q.d.caixa(ret(r.x - 4.0, r.y + 12.0, 2.0, r.a - 24.0), 1.0, q.t.destaque.alfa(g));
+        q.d.caixa(ret(r.x + 2.0, r.y + 12.0, 2.0, r.a - 24.0), 1.0, q.t.destaque.alfa(g));
         if s.sobre || s.segura {
             q.cursor(Cursor::Lados);
         }
         if s.apertou {
-            self.coluna = Some((99, self.gosto.painel_l));
+            self.coluna = Some((99, fora.l - 8.0));
         }
         if let (Some((dx, _)), Some((99, de))) = (s.arrasta, self.coluna) {
-            let nova = (de - dx).clamp(220.0, (q.area.l * 0.5).clamp(220.0, 560.0));
+            let nova = largura(livre, de - dx).unwrap_or(de);
             if s.soltou {
                 self.gosto.painel_l = de;
                 self.mudar_gosto(|g| g.painel_l = nova.round());
@@ -279,4 +286,22 @@ fn detalhe(q: &Quadro, d: &mut Ret, nome: &str, valor: &str) {
     q.d.texto(r, nome, &E13, q.t.fraco);
     let v = ret(r.x + l, r.y, r.l - l, r.a);
     q.d.texto(v, &encurtar(q.d, valor, &E13, v.l), &E13.direita(), q.t.texto);
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    #[test]
+    fn a_previa_cabe_ou_sai() {
+        for livre in 0..2000 {
+            let livre = livre as f32 * 0.9;
+            for quer in [0.0, 220.0, 276.0, 400.5, 560.0, 9000.0] {
+                match largura(livre, quer) {
+                    Some(l) => assert!((220.0..=560.0).contains(&l) && livre - l - 8.0 >= 400.0 && (l == quer || quer < 220.0 || l < quer), "{livre} {quer}"),
+                    None => assert!(livre < 629.0),
+                }
+            }
+        }
+        assert_eq!((largura(900.0, 300.0), largura(900.0, 560.0), largura(627.0, 300.0)), (Some(300.0), Some(492.0), None));
+    }
 }

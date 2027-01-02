@@ -1,14 +1,16 @@
 //! O estado do programa: abas, o que cada uma mostra, e a chegada do que as outras linhas de execução preparam.
 use super::{
-    arranjo::*, arraste, busca, detalhes, discos, enderecos::*, fundo::*, itens::*, lista::*, listar, miniaturas::*, nativo, operacoes::*, previa, som, tamanhos, vigia,
+    arranjo::*, arraste, busca, detalhes, discos, enderecos::*, fundo::*, gestos::*, itens::*, lista::*, listar, miniaturas::*, nativo, operacoes::*, previa, som,
+    tamanhos, transferencia, vigia,
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
         mpsc::{channel, Receiver},
         Arc,
     },
+    time::{Duration, Instant},
 };
 use winshell::{
     tela::Preferencias,
@@ -36,6 +38,9 @@ pub struct Vista {
     pub carga: u32,
     pub parar: Parar,
     pub estado: Estado,
+    /// A pasta está sendo lida de novo, e se alguém pediu outra leitura nesse meio-tempo: vem uma de cada vez.
+    relendo: bool,
+    outra_vez: bool,
     /// Quanto está rolado agora.
     pub y: f32,
     /// Rolagem a repor quando o conteúdo chegar.
@@ -44,14 +49,38 @@ pub struct Vista {
     pub medida: f32,
     /// Quantas vezes a ordem foi refeita: quem depende dela sabe que mudou.
     pub arrumacoes: u32,
-    /// Já procurou `escolher` com a lista completa.
-    pub tentou: bool,
     /// O cursor andou pelo teclado: a rolagem acompanha.
     pub mostrar: bool,
     /// Muitos detalhes chegando: refaz o arranjo só neste instante.
     pub refazer_em: Option<f64>,
-    /// Nomes a escolher assim que aparecerem.
-    pub escolher: Vec<String>,
+    pub escolher: Option<Escolher>,
+    /// Quando a pessoa tocou em algo pela última vez com esta lista à vista. O relógio é `Arquivos::numero`: o que foi pedido depois tem um
+    /// número maior.
+    pub tocada: u32,
+}
+/// O que o programa vai escolher sozinho assim que aparecer: o que acabou de ser colado, a pasta de onde a pessoa veio.
+pub struct Escolher {
+    /// O número do pedido. Se a pessoa tocou em algo depois, a seleção já é dela, e isto não vale mais.
+    pub desde: u32,
+    pub nomes: Vec<String>,
+    /// Algum já apareceu: os próximos se somam.
+    pub achou: bool,
+    /// Rola até o primeiro.
+    pub mostrar: bool,
+    pub criando: Option<Criando>,
+}
+/// Uma pasta ou um arquivo novo que ainda não apareceu. O nome dele abre para escrever, e a pessoa já pode estar digitando.
+#[derive(Default)]
+pub struct Criando {
+    pub pasta: bool,
+    pub letras: String,
+    /// Já veio o Enter.
+    pub pronto: bool,
+}
+impl Escolher {
+    pub fn novo(desde: u32, nomes: Vec<String>) -> Escolher {
+        Escolher { desde, nomes, achou: false, mostrar: true, criando: None }
+    }
 }
 /// O que você escolheu para uma pasta. Fica guardado por pasta.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -138,7 +167,7 @@ pub struct Aba {
 }
 impl Aba {
     pub fn forma(&self) -> Forma {
-        if self.busca.as_ref().is_some_and(Busca::ativa) {
+        if self.buscando() {
             return if self.jeito.visao == Visao::Grade { Forma::Grade } else { Forma::Detalhes };
         }
         match self.jeito.visao {
@@ -160,18 +189,35 @@ impl Aba {
     }
     pub fn v(&self) -> &Vista {
         match &self.busca {
-            Some(b) if b.ativa() => &b.vista,
+            Some(b) if b.ativa() && !self.na_lista() => &b.vista,
             _ => &self.vista,
         }
     }
     pub fn vm(&mut self) -> &mut Vista {
+        let na_lista = self.na_lista();
         match &mut self.busca {
-            Some(b) if b.ativa() => &mut b.vista,
+            Some(b) if b.ativa() && !na_lista => &mut b.vista,
             _ => &mut self.vista,
         }
     }
     pub fn buscando(&self) -> bool {
-        self.busca.as_ref().is_some_and(Busca::ativa)
+        self.busca.as_ref().is_some_and(Busca::ativa) && !self.na_lista()
+    }
+    /// Lugares que não são pastas do disco: buscar neles é escolher o que fica à vista. Procurar nos documentos mostraria arquivos vivos como
+    /// se estivessem na Lixeira.
+    pub fn na_lista(&self) -> bool {
+        matches!(self.local, Local::Lixeira | Local::Rede | Local::Casca { .. })
+    }
+    pub fn filtro(&self) -> &str {
+        self.busca.as_ref().filter(|_| self.na_lista()).map_or("", |b| b.feita.0.as_str())
+    }
+    pub fn base(&self) -> PathBuf {
+        self.local.pasta().map(Path::to_path_buf).unwrap_or_default()
+    }
+    pub fn alvo(&self, i: &Item) -> Alvo {
+        // Em pastas de verdade o caminho basta; o identificador só serve ao que só o shell conhece.
+        let so_shell = !matches!(self.local, Local::Pasta(_)) && i.pidl.is_some();
+        Alvo { caminho: i.onde(&self.base()), nome: i.nome.clone(), pasta: i.pasta, tam: i.tam, pidl: if so_shell { i.pidl.clone() } else { None } }
     }
 }
 /// Vale para o programa inteiro.
@@ -184,6 +230,14 @@ pub struct Gosto {
     /// Larguras: data, origem, tamanho, tipo.
     pub colunas: [f32; 4],
 }
+/// Onde o Windows pode não contar o que mudou: a Lixeira, os celulares, a rede.
+pub fn sem_aviso(l: &Local, discos: &[Disco]) -> bool {
+    match l {
+        Local::Pasta(p) => p.to_string_lossy().starts_with(r"\\") || discos.iter().any(|d| d.tipo == TipoDisco::Rede && dentro(Path::new(&d.raiz), p)),
+        Local::Inicio => false,
+        _ => true,
+    }
+}
 /// Uma operação em andamento.
 pub struct Trabalho {
     pub id: u32,
@@ -192,10 +246,18 @@ pub struct Trabalho {
     pub desde: f64,
     pub feito: Feito,
 }
+impl Trabalho {
+    /// Quem trabalha segura uma cópia do andamento: quando só resta a nossa, acabou, mesmo que o resultado ainda não tenha sido lido.
+    pub fn vivo(&self) -> bool {
+        Arc::strong_count(&self.a) > 1
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Feito {
     Copiou,
     Moveu,
+    /// Moveu o que foi recortado. O número é o da área de transferência na hora de colar.
+    Colou(u32),
     Excluiu,
     Apagou,
     Renomeou,
@@ -205,6 +267,8 @@ pub enum Feito {
     Compactou,
     Extraiu,
     Desfez,
+    Trocou,
+    Atalho,
 }
 /// O que a barra branca do rodapé oferece junto do aviso.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,13 +287,18 @@ pub enum Dialogo {
     SemLixeira(Vec<Alvo>),
     Esvaziar(usize, u64),
     Conflito(Conflitos, Feito),
+    /// Chegaram ao lado de quem iam substituir, que a Lixeira não aceita.
+    Trocar(Vec<Troca>),
     Erros(Vec<(String, String)>),
     Renomear { itens: Vec<(Alvo, i64)>, campo: Campo, focou: bool },
     Fechar,
 }
 pub struct Renomeando {
-    pub id: u32,
+    pub quem: Quem,
+    /// O arquivo, para o nome valer mesmo que a pasta já não esteja aberta.
+    pub alvo: Alvo,
     pub campo: Campo,
+    /// O campo já teve o teclado.
     pub focou: bool,
     pub erro: Option<&'static str>,
 }
@@ -253,13 +322,7 @@ pub struct Arrastando {
     pub itens: Vec<Alvo>,
     pub caminhos: Vec<PathBuf>,
 }
-/// O botão do mouse apertado sobre um item, antes de virar clique ou arraste.
-#[derive(Clone, Copy, Debug)]
-pub struct Aperto {
-    pub id: u32,
-    pub ja_estava: bool,
-    pub vazio: bool,
-}
+/// O retângulo que escolhe o que cerca. `de` é onde o botão desceu, contado a partir do conteúdo.
 pub struct Laco {
     pub de: (f32, f32),
     pub antes: Vec<u32>,
@@ -300,14 +363,22 @@ pub struct Arquivos {
     pub aviso: Option<Aviso>,
     pub erros: Vec<(String, String)>,
     pub dialogo: Option<Dialogo>,
+    /// Perguntas que esperam a vez.
+    pub espera: VecDeque<Dialogo>,
+    /// Desde quando está à vista uma pergunta que surgiu sozinha; -1 antes do primeiro quadro.
+    pub surgiu: Option<f64>,
     pub menu: Option<super::menus::Aberto>,
     pub visao_aberta: Option<winshell::ui::Ret>,
     pub endereco: Option<Campo>,
     pub endereco_focou: bool,
     pub busca_focou: bool,
+    /// O último aperto foi o segundo de dois. Uma tecla o esquece.
+    pub segundo_clique: bool,
     pub renomeando: Option<Renomeando>,
-    /// Acabou de ser criado: assim que aparecer, já abre o nome para você escrever.
-    pub renomear_ao_surgir: Option<PathBuf>,
+    /// Nomes que já mudaram na tela enquanto o Windows os muda no disco: a operação, a lista e o que os itens eram.
+    pub nomes: HashMap<u32, (u32, Vec<Renomeado>)>,
+    /// O que cada operação em andamento tira do lugar. Só enquanto há um resultado de busca para acertar.
+    saem: HashMap<u32, Vec<PathBuf>>,
     pub programas: HashMap<String, Vec<nativo::Programa>>,
     pub recorte: (u32, HashSet<PathBuf>),
     pub arrastando: Option<Arrastando>,
@@ -316,8 +387,11 @@ pub struct Arquivos {
     pub movendo: Option<(usize, usize)>,
     /// Só dentro daqui os itens aceitam algo solto: o resto está escondido pela rolagem.
     pub limite: Option<winshell::ui::Ret>,
-    /// Item apertado: se já estava escolhido, e se foi longe do nome.
-    pub aperto: Option<Aperto>,
+    /// O que o botão esquerdo está fazendo com os itens.
+    pub gesto: Gesto,
+    /// Onde ele desceu, contado a partir do conteúdo, e o item em que acabou de subir.
+    pub apertou_em: (f32, f32),
+    pub soltou_em: Option<Quem>,
     /// Aba embaixo de um arraste, e desde quando.
     pub pairou: Option<(u32, f64)>,
     pub mesa: arraste::MesaDividida,
@@ -348,23 +422,42 @@ pub struct Arquivos {
     pub relogio: Relogio,
     ouvindo: u32,
     pub pode_fechar: bool,
+    /// A janela sai quando as operações acabarem, ou nesta hora. E se foi o desligamento do PC que pediu.
+    saindo: Option<(Instant, bool)>,
     lateral_em: Option<f64>,
 }
 
 /// Preferências à parte para as fotos de teste não misturarem amostra com as pastas de verdade.
-fn nome_prefs() -> &'static str {
-    if amostra().is_some() {
-        "ArquivosAmostra"
+fn nome_prefs() -> String {
+    if cfg!(test) {
+        // Os testes correm juntos: cada um com as suas.
+        format!("Arquivos {:?}", std::thread::current().id())
+    } else if amostra().is_some() {
+        "ArquivosAmostra".into()
     } else {
-        t!("Files")
+        "Arquivos".into()
     }
+}
+fn abrir_prefs() -> Option<Preferencias> {
+    let nome = nome_prefs();
+    let p = Preferencias::abrir(&nome)?;
+    // A chave já teve o nome da tela: com o Windows em inglês, as escolhas ficaram em outro lugar. Vêm de lá uma vez só.
+    if p.texto("Fixadas").is_none() {
+        for sub in ["", "\\Pastas"] {
+            let velha = Preferencias::existente(&format!("{}{sub}", nome.replace("Arquivos", "Files")));
+            if let (Some(v), Some(n)) = (velha, Preferencias::abrir(&format!("{nome}{sub}"))) {
+                n.trazer(&v);
+            }
+        }
+    }
+    Some(p)
 }
 
 impl Arquivos {
     pub fn novo(punho: Punho, pedido: Option<String>) -> Arquivos {
         let (tx, rx) = channel();
         let canal = Canal { tx, av: punho.avisador() };
-        let prefs = Preferencias::abrir(nome_prefs());
+        let prefs = abrir_prefs();
         let n = |c: &str| prefs.as_ref().and_then(|p| p.numero(c));
         let colunas = prefs.as_ref().and_then(|p| p.texto("Colunas")).unwrap_or_default();
         let mut c = [140.0, 190.0, 76.0, 130.0];
@@ -416,20 +509,26 @@ impl Arquivos {
             aviso: None,
             erros: vec![],
             dialogo: None,
+            espera: VecDeque::new(),
+            surgiu: None,
             menu: None,
             visao_aberta: None,
             endereco: None,
             endereco_focou: false,
             busca_focou: false,
+            segundo_clique: false,
             renomeando: None,
-            renomear_ao_surgir: None,
+            nomes: HashMap::new(),
+            saem: HashMap::new(),
             programas: HashMap::new(),
             recorte: (0, HashSet::new()),
             arrastando: None,
             laco: None,
             movendo: None,
             limite: None,
-            aperto: None,
+            gesto: Gesto::default(),
+            apertou_em: (0.0, 0.0),
+            soltou_em: None,
             pairou: None,
             mesa,
             coluna: None,
@@ -453,6 +552,7 @@ impl Arquivos {
             relogio: Relogio::novo(),
             ouvindo: nativo::ouvir(punho),
             pode_fechar: false,
+            saindo: None,
             lateral_em: None,
         };
         a.ler_fixadas();
@@ -517,6 +617,7 @@ impl Arquivos {
         if self.abas.len() < 2 || i >= self.abas.len() {
             return false;
         }
+        let a_vista = i == self.aba;
         let a = self.abas.remove(i);
         a.vista.parar.parar();
         if let Some(b) = &a.busca {
@@ -529,15 +630,22 @@ impl Arquivos {
         if self.aba > i || self.aba == self.abas.len() {
             self.aba -= 1;
         }
-        self.trocou_de_lugar();
+        // Fechar outra aba não é sair desta.
+        if a_vista {
+            self.trocou_de_lugar();
+        }
         true
     }
     /// O que estava aberto por cima do lugar antigo não vale para o novo.
     fn trocou_de_lugar(&mut self) {
-        self.renomeando = None;
+        self.largar_nome();
         self.endereco = None;
         self.visao_aberta = None;
+        // O que já está no ar continua, para poder cair em outra aba; o resto do gesto era com o lugar antigo.
         self.laco = None;
+        if !self.gesto.levando() {
+            self.gesto.desistir();
+        }
         self.rapida = false;
         self.visiveis.clear();
         self.foco_item = 0;
@@ -549,15 +657,17 @@ impl Arquivos {
         if self.a().local == l && self.a().busca.is_none() {
             return self.atualizar();
         }
-        self.anotar();
-        let i = self.aba;
-        self.am().depois.clear();
-        self.mostrar_local(i, l, vec![], None);
+        self.ir_em(self.aba, l, vec![]);
     }
-    fn anotar(&mut self) {
-        let i = self.aba;
+    /// Em uma aba que pode não ser a que está à vista.
+    pub fn ir_em(&mut self, i: usize, l: Local, escolher: Vec<String>) {
+        self.anotar(i);
+        self.abas[i].depois.clear();
+        self.mostrar_local(i, l, escolher, None);
+    }
+    fn anotar(&mut self, i: usize) {
         let p = self.parada(i);
-        let a = self.am();
+        let a = &mut self.abas[i];
         a.antes.push(p);
         if a.antes.len() > 100 {
             a.antes.remove(0);
@@ -595,10 +705,7 @@ impl Arquivos {
             Local::Pasta(p) => p.file_name().map_or_else(|| p.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned()),
             o => o.nome(),
         };
-        self.anotar();
-        let i = self.aba;
-        self.am().depois.clear();
-        self.mostrar_local(i, l, vec![de], None);
+        self.ir_em(self.aba, l, vec![de]);
     }
     fn mostrar_local(&mut self, i: usize, l: Local, escolher: Vec<String>, rola: Option<f32>) {
         let jeito = self.jeito_de(&l);
@@ -616,6 +723,8 @@ impl Arquivos {
             Local::Pasta(p) if conhecida(p).is_some_and(|c| c.chave == "Downloads") => Forma::Datas,
             _ => Forma::Detalhes,
         };
+        // Quem volta encontra a rolagem como deixou, mesmo que o escolhido esteja fora da vista.
+        let escolher = (!escolher.is_empty()).then(|| Escolher { mostrar: rola.is_none(), ..Escolher::novo(carga, escolher) });
         a.vista = Vista { carga, rola: Some(rola.unwrap_or(0.0)), escolher, sujo: true, ..Default::default() };
         a.vigia = None;
         a.nasceu = -1.0;
@@ -629,6 +738,7 @@ impl Arquivos {
             self.pedir_recentes();
             return;
         }
+        self.abas[i].vista.lista.vai_ler();
         let parar = self.abas[i].vista.parar.clone();
         listar::carregar(l.clone(), carga, self.canal.clone(), parar);
         if let Local::Pasta(p) = &l {
@@ -645,6 +755,16 @@ impl Arquivos {
         self.tamanhos.duvidar(&self.base());
         self.pedidos_tam = 0;
         let i = self.aba;
+        let v = &mut self.abas[i].vista;
+        if v.estado == Estado::Carregando && v.carga > 0 {
+            // Está demorando, e a pessoa pediu de novo: começa do zero.
+            let p = self.parada(i);
+            return self.mostrar_local(i, p.local, p.escolhidos, Some(p.rola));
+        }
+        if v.relendo {
+            v.parar.parar();
+            (v.parar, v.relendo) = (Parar::default(), false);
+        }
         self.recarregar(i);
         if self.a().buscando() {
             self.buscar(true);
@@ -660,7 +780,22 @@ impl Arquivos {
             let l = a.local.clone();
             return self.mostrar_local(i, l, vec![], None);
         }
+        let a = &mut self.abas[i];
+        if a.vista.estado == Estado::Carregando || a.vista.relendo {
+            a.vista.outra_vez = true;
+            return;
+        }
+        a.vista.relendo = true;
+        a.vista.lista.vai_ler();
         listar::recarregar(a.local.clone(), a.vista.carga, self.canal.clone(), a.vista.parar.clone());
+    }
+    fn acabou_de_ler(&mut self, i: usize) {
+        self.decidir(i);
+        let v = &mut self.abas[i].vista;
+        v.relendo = false;
+        if std::mem::take(&mut v.outra_vez) {
+            self.recarregar(i);
+        }
     }
     fn pedir_recentes(&self) {
         let c = self.canal.clone();
@@ -686,11 +821,15 @@ impl Arquivos {
     }
     pub fn pedir_destino(&self, texto: String, nova_aba: bool) {
         let (c, l) = (self.canal.clone(), self.abas.get(self.aba).map_or(Local::Inicio, |a| a.local.clone()));
+        let de = self.abas.get(self.aba).map_or((0, 0), |a| (a.n, a.vista.carga));
         trabalhar("endereco", move || {
-            c.mandar(Novidade::Destino { nova_aba, destino: resolver(&texto, &l) });
+            c.mandar(Novidade::Destino { nova_aba, destino: resolver(&texto, &l), de });
         });
     }
     pub fn abrir_janela(&mut self, l: &Local) {
+        if nativo::de_mentira(|| format!("outra janela em {}", l.nome())) {
+            return;
+        }
         let r = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg(l.endereco()).spawn());
         if r.is_err() {
             self.avisar(t!("Couldn't open another window"));
@@ -699,7 +838,9 @@ impl Arquivos {
 
     // Preferências ---------------------------------------------------------------------------------------------------
     fn jeito_de(&self, l: &Local) -> Jeito {
-        self.por_pasta.as_ref().and_then(|p| p.texto(&l.endereco().to_lowercase())).map(|t| Jeito::ler(&t)).unwrap_or_default()
+        let p = self.por_pasta.as_ref();
+        // Antes a chave era o endereço como estava escrito, no idioma do PC.
+        p.and_then(|p| p.texto(&l.chave()).or_else(|| p.texto(&l.endereco().to_lowercase()))).map(|t| Jeito::ler(&t)).unwrap_or_default()
     }
     pub fn mudar_jeito(&mut self, f: impl FnOnce(&mut Jeito)) {
         let a = self.am();
@@ -709,13 +850,18 @@ impl Arquivos {
             return;
         }
         a.vm().sujo = true;
+        // A pasta que está por trás de uma busca também é deste jeito.
+        a.vista.sujo = true;
         if a.jeito.visao != antes.visao {
             a.nasceu = -1.0;
             a.vm().rola = Some(0.0);
         }
-        let (j, k) = (a.jeito, a.local.endereco().to_lowercase());
+        let (j, k, antiga) = (a.jeito, a.local.chave(), a.local.endereco().to_lowercase());
         // O nome de um valor no registro não passa disso.
         if let Some(p) = self.por_pasta.as_ref().filter(|_| k.encode_utf16().count() < 16000) {
+            if k != antiga {
+                p.apagar(&antiga);
+            }
             if j == Jeito::default() {
                 p.apagar(&k);
             } else {
@@ -730,21 +876,34 @@ impl Arquivos {
         if *g == antes {
             return;
         }
+        // Só o que mudou aqui: outra janela pode ter mudado o resto.
         if let Some(p) = &self.prefs {
-            p.gravar_numero("Ocultos", g.ocultos as u32);
-            p.gravar_numero("Extensoes", g.extensoes as u32);
-            p.gravar_numero("Painel", g.painel as u32);
-            p.gravar_numero("PainelLargura", g.painel_l as u32);
-            p.gravar_texto("Colunas", &g.colunas.map(|c| c.round().to_string()).join(";"));
+            for (nome, era, e) in [
+                ("Ocultos", antes.ocultos as u32, g.ocultos as u32),
+                ("Extensoes", antes.extensoes as u32, g.extensoes as u32),
+                ("Painel", antes.painel as u32, g.painel as u32),
+                ("PainelLargura", antes.painel_l as u32, g.painel_l as u32),
+            ] {
+                if era != e {
+                    p.gravar_numero(nome, e);
+                }
+            }
+            if g.colunas != antes.colunas {
+                p.gravar_texto("Colunas", &g.colunas.map(|c| c.round().to_string()).join(";"));
+            }
         }
         for a in &mut self.abas {
             a.vista.sujo = true;
             a.vm().sujo = true;
         }
     }
+    fn fixadas_guardadas(&self) -> Option<Vec<PathBuf>> {
+        let t = self.prefs.as_ref()?.texto("Fixadas")?;
+        Some(t.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect())
+    }
     fn ler_fixadas(&mut self) {
-        match self.prefs.as_ref().and_then(|p| p.texto("Fixadas")) {
-            Some(t) => self.fixadas = t.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect(),
+        match self.fixadas_guardadas() {
+            Some(v) => self.fixadas = v,
             None => {
                 let c = self.canal.clone();
                 trabalhar("fixadas", move || {
@@ -760,22 +919,28 @@ impl Arquivos {
         }
         self.encher_inicio();
     }
-    pub fn fixar(&mut self, p: &Path, em: Option<usize>) {
-        if conhecida(p).is_some() {
-            return;
-        }
-        let mut v = self.fixadas.clone();
-        let mut em = em.unwrap_or(v.len());
-        if let Some(i) = v.iter().position(|x| mesmo(x, p)) {
-            v.remove(i);
-            em -= (em > i) as usize;
-        }
-        v.insert(em.min(v.len()), p.into());
+    /// Muda a partir do que está guardado: outra janela pode ter fixado algo depois que esta abriu.
+    fn mudar_fixadas(&mut self, f: impl FnOnce(&mut Vec<PathBuf>)) {
+        let mut v = self.fixadas_guardadas().unwrap_or_else(|| self.fixadas.clone());
+        f(&mut v);
         self.por_fixadas(v);
     }
+    pub fn fixar(&mut self, p: &Path, em: Option<usize>) {
+        if conhecida(p).is_none() {
+            self.por_na_ordem(p, em.unwrap_or(self.fixadas.len()));
+        }
+    }
+    /// Entra antes da que está nesta posição da tela. Já fixada, só troca de lugar.
+    pub fn por_na_ordem(&mut self, p: &Path, em: usize) {
+        let seguinte = self.fixadas.iter().skip(em).find(|x| !mesmo(x, p)).cloned();
+        self.mudar_fixadas(|v| {
+            v.retain(|x| !mesmo(x, p));
+            let em = seguinte.and_then(|s| v.iter().position(|x| mesmo(x, &s))).unwrap_or(v.len());
+            v.insert(em, p.into());
+        });
+    }
     pub fn desafixar(&mut self, p: &Path) {
-        let v = self.fixadas.iter().filter(|x| !mesmo(x, p)).cloned().collect();
-        self.por_fixadas(v);
+        self.mudar_fixadas(|v| v.retain(|x| !mesmo(x, p)));
     }
 
     // Discos ---------------------------------------------------------------------------------------------------------
@@ -829,6 +994,17 @@ impl Arquivos {
     }
     /// Recomeça a busca se o texto ou os filtros mudaram.
     pub fn buscar(&mut self, de_novo: bool) {
+        if self.a().na_lista() {
+            let a = self.am();
+            if let Some(b) = &mut a.busca {
+                b.feita.0 = b.campo.texto().trim().to_string();
+                a.vista.sujo = true;
+            }
+            return;
+        }
+        if de_novo {
+            self.largar_nome();
+        }
         let carga = self.numero();
         let (canal, ocultos) = (self.canal.clone(), self.gosto.ocultos);
         let raizes: Vec<PathBuf> = match &self.a().local {
@@ -848,7 +1024,6 @@ impl Arquivos {
         if b.ativa() {
             busca::buscar(quer.0, raizes, quer.1, ocultos, carga, canal, b.vista.parar.clone());
         }
-        self.renomeando = None;
         self.visiveis.clear();
         self.foco_item = 0;
     }
@@ -858,6 +1033,9 @@ impl Arquivos {
         self.aviso = Some(Aviso { texto: t.into(), oferta: Oferta::Nada, ate: -1.0 });
     }
     pub fn operar(&mut self, p: Pedido, feito: Feito) {
+        // As provas da janela respondem no lugar do disco.
+        #[cfg(test)]
+        use super::provas::comecar;
         let id = self.numero();
         let n = |v: usize| itens(v as u64);
         let titulo = match &p {
@@ -865,32 +1043,44 @@ impl Arquivos {
             Pedido::Levar { itens, .. } => tf!("Copying {}"; n(itens.len())),
             Pedido::Excluir { itens, .. } => tf!("Deleting {}"; n(itens.len())),
             Pedido::Renomear(_) => t!("Renaming").into(),
-            Pedido::Criar { .. } => t!("Creating").into(),
+            Pedido::Criar { .. } | Pedido::Atalhos { .. } => t!("Creating").into(),
             Pedido::Restaurar(v) => tf!("Restoring {}"; n(v.len())),
             Pedido::Esvaziar(_) => t!("Emptying the Recycle Bin").into(),
             Pedido::Compactar { itens, .. } => tf!("Compressing {}"; n(itens.len())),
             Pedido::Extrair { .. } => t!("Extracting").into(),
             Pedido::Desfazer(_) => t!("Undoing").into(),
+            Pedido::Trocar(v) => tf!("Replacing {}"; n(v.len())),
         };
         // Um arquivo tocando ou aberto na prévia ficaria preso.
-        if !matches!(p, Pedido::Criar { .. } | Pedido::Compactar { .. } | Pedido::Levar { mover: false, .. }) && self.som.qual.is_some() {
-            if let Some(t) = &self.tocador {
-                t.parar();
+        let mut soltando = None;
+        if !matches!(p, Pedido::Criar { .. } | Pedido::Compactar { .. } | Pedido::Levar { mover: false, .. }) {
+            if let (Some(t), Some(q)) = (&self.tocador, &self.som.qual) {
+                soltando = Some(t.parar(q.clone()));
             }
         }
         self.aviso = None;
-        let a = comecar(id, p, self.canal.clone(), self.punho.h.0 as isize);
+        if self.abas.iter().any(|a| a.busca.is_some()) {
+            self.saem.insert(id, p.saem_de(|_| true));
+        }
+        let a = comecar(id, p, self.canal.clone(), self.punho.h.0 as isize, soltando);
         self.trabalhos.push(Trabalho { id, a, titulo, desde: -1.0, feito });
     }
     fn acabou(&mut self, id: u32, r: Resultado) {
         let Some(i) = self.trabalhos.iter().position(|t| t.id == id) else { return };
         let t = self.trabalhos.remove(i);
-        if t.feito == Feito::Criou {
-            self.renomear_ao_surgir = r.criados.first().cloned();
+        match t.feito {
+            Feito::Criou => self.surgiu(id, r.criados.first()),
+            Feito::Renomeou => self.assentar_nomes(id, &r.criados),
+            _ => self.escolher_criados(id, &r.criados),
         }
-        self.escolher_criados(&r.criados);
+        self.acertar_buscas(id, t.feito, &r.voltas);
+        // Só agora o recorte foi gasto: se algo ficou para trás, dá para colar de novo. E o que foi copiado nesse meio-tempo é outra coisa.
+        if r.feitos > 0 && r.erros.is_empty() && !r.cancelado && t.feito == Feito::Colou(transferencia::numero()) {
+            transferencia::esvaziar();
+            self.recorte = Default::default();
+        }
         let um = match (&r.criados[..], &t.feito) {
-            ([p], Feito::Copiou | Feito::Moveu | Feito::Restaurou | Feito::Compactou | Feito::Extraiu) => {
+            ([p], Feito::Copiou | Feito::Moveu | Feito::Colou(_) | Feito::Restaurou | Feito::Compactou | Feito::Extraiu) => {
                 p.file_name().map(|n| n.to_string_lossy().into_owned())
             }
             _ => None,
@@ -900,23 +1090,25 @@ impl Arquivos {
         let verbo = |v: &str| if um.is_some() { format!("{q}: {v}") } else { format!("{q} {v}{s}") };
         let mut texto = match t.feito {
             Feito::Copiou => verbo(t!("copied")),
-            Feito::Moveu => verbo(t!("moved")),
+            Feito::Moveu | Feito::Colou(_) => verbo(t!("moved")),
             Feito::Excluiu if r.feitos == 1 => t!("1 item went to the Recycle Bin").into(),
             Feito::Excluiu => tf!("{q} went to the Recycle Bin", q),
             Feito::Apagou => verbo(t!("deleted")),
             Feito::Renomeou if r.feitos == 1 => t!("Renamed").into(),
             Feito::Renomeou => verbo(t!("renamed")),
-            Feito::Criou => String::new(),
+            Feito::Criou | Feito::Atalho => String::new(),
             Feito::Restaurou => verbo(t!("restored")),
             Feito::Esvaziou => t!("The Recycle Bin is empty").into(),
             Feito::Compactou => tf!("{} is ready"; um.unwrap_or_else(|| t!("The file").into())),
             Feito::Extraiu => tf!("Extracted to {}"; um.unwrap_or_else(|| t!("the folder").into())),
             Feito::Desfez => t!("Undone").into(),
+            Feito::Trocou => verbo(t!("replaced")),
         };
         if r.cancelado {
             texto = t!("Canceled").into();
         }
-        let volta = !r.voltas.is_empty() && t.feito != Feito::Desfez;
+        // Desfazer também devolve passos: os que não deram agora, para tentar de novo.
+        let volta = !r.voltas.is_empty();
         if volta {
             self.voltas.push(r.voltas);
             if self.voltas.len() > 50 {
@@ -924,6 +1116,10 @@ impl Arquivos {
             }
         }
         if !r.erros.is_empty() {
+            // Fechar sozinha agora esconderia o que deu errado.
+            if matches!(self.dialogo, Some(Dialogo::Fechar)) {
+                self.dialogo = None;
+            }
             let (n, m) = &r.erros[0];
             let texto = match (r.erros.len(), n.is_empty()) {
                 (1, true) => tf!("It didn't work: {m}", m),
@@ -943,36 +1139,116 @@ impl Arquivos {
             self.aviso = Some(Aviso { texto, oferta: if volta { Oferta::Desfazer } else { Oferta::Nada }, ate: -1.0 });
         }
         if !r.sem_lixeira.is_empty() {
-            self.dialogo = Some(Dialogo::SemLixeira(r.sem_lixeira));
+            self.perguntar(Dialogo::SemLixeira(r.sem_lixeira));
+        }
+        if !r.trocas.is_empty() {
+            self.perguntar(Dialogo::Trocar(r.trocas));
         }
         self.atualizar_lateral();
         // Onde não há aviso de mudança (Lixeira, rede), lista de novo.
         for i in 0..self.abas.len() {
-            let precisa = match &self.abas[i].local {
-                Local::Pasta(p) => p.to_string_lossy().starts_with(r"\\"),
-                Local::Inicio => false,
-                _ => true,
-            };
-            if precisa {
+            if sem_aviso(&self.abas[i].local, &self.discos) {
                 self.recarregar(i);
             }
         }
     }
-    fn escolher_criados(&mut self, criados: &[PathBuf]) {
+    /// Deixa escolhido o que a operação trouxe, se ninguém tocou em nada desde que ela foi pedida: a pessoa pode já estar com outro arquivo
+    /// escolhido, e a próxima tecla é para ele.
+    fn escolher_criados(&mut self, id: u32, criados: &[PathBuf]) {
         let a = self.am();
-        let Some(p) = a.local.pasta() else { return };
+        let Some(p) = a.local.pasta().filter(|_| a.vista.carga < id && a.vista.tocada < id) else { return };
         let v: Vec<String> = criados
             .iter()
             .filter(|c| c.parent().is_some_and(|x| mesmo(x, p)))
             .filter_map(|c| c.file_name().map(|n| n.to_string_lossy().into_owned()))
             .collect();
         if !v.is_empty() {
-            a.vista.escolher = v;
+            a.vista.escolher = Some(Escolher::novo(id, v));
             a.vista.sujo = true;
+        }
+    }
+    /// Deixa estes escolhidos na pasta atual, assim que aparecerem.
+    pub fn escolher_logo(&mut self, nomes: Vec<String>) {
+        if nomes.is_empty() {
+            return;
+        }
+        let desde = self.numero();
+        let v = &mut self.am().vista;
+        v.escolher = Some(Escolher::novo(desde, nomes));
+        v.sujo = true;
+    }
+    /// O que foi criado entra na lista na hora, sem esperar o aviso do disco: a pessoa quer escrever o nome.
+    fn surgiu(&mut self, id: u32, criado: Option<&PathBuf>) {
+        let Some(v) = self.abas.iter_mut().map(|a| &mut a.vista).find(|v| v.escolher.as_ref().is_some_and(|e| e.desde == id)) else { return };
+        let nome = criado.and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+        let (Some(nome), Some(e)) = (nome, &mut v.escolher) else {
+            v.escolher = None;
+            return;
+        };
+        e.nomes = vec![nome.clone()];
+        let pasta = e.criando.as_ref().is_some_and(|c| c.pasta);
+        v.sujo = true;
+        if !v.lista.itens.iter().any(|i| i.nome == nome) {
+            v.lista.mudar(vec![(nome.clone(), Some(Item::novo(nome, pasta, 0, agora(), agora(), 0)))]);
+        }
+    }
+    /// Renomeia. Na tela os nomes mudam já, nos próprios itens; quando a operação acabar, `assentar_nomes` devolve os que o Windows recusou.
+    pub fn dar_nomes(&mut self, carga: u32, v: Vec<(Alvo, String)>) {
+        let base = self.vista_com(carga).map(|(a, _)| a.base()).unwrap_or_default();
+        let mut antes = vec![];
+        if let Some((_, x)) = self.vista_de(carga) {
+            antes = x.lista.renomear(&base, &v.iter().map(|(a, n)| (&*a.caminho, n.as_str())).collect());
+            x.sujo = true;
+        }
+        self.operar(Pedido::Renomear(v), Feito::Renomeou);
+        if let Some(t) = self.trabalhos.last() {
+            self.nomes.insert(t.id, (carga, antes));
+        }
+        self.punho.redesenhar();
+    }
+    fn assentar_nomes(&mut self, id: u32, criados: &[PathBuf]) {
+        let Some((carga, antes)) = self.nomes.remove(&id) else { return };
+        let base = self.vista_com(carga).map(|(a, _)| a.base()).unwrap_or_default();
+        if let Some((i, x)) = self.vista_de(carga) {
+            x.sujo = true;
+            if x.lista.assentar(&base, antes, &criados.iter().map(|p| igualado(p)).collect()) {
+                self.recarregar(i);
+            }
+        }
+    }
+    /// O resultado de uma busca vem de muitas pastas, e ninguém vigia todas: depois de cada operação ele é acertado aqui.
+    fn acertar_buscas(&mut self, id: u32, feito: Feito, voltas: &[Volta]) {
+        let saem = self.saem.remove(&id).unwrap_or_default();
+        for a in &mut self.abas {
+            let raiz = a.local.pasta().map(Path::to_path_buf);
+            let Some(b) = a.busca.as_mut().filter(|b| b.ativa()) else { continue };
+            if matches!(feito, Feito::Desfez | Feito::Restaurou) {
+                // Voltou algo que o resultado talvez já tenha deixado para trás: procura de novo quando a aba aparecer.
+                b.feita.0 = "\0".into();
+                b.quando = Some(0.0);
+                continue;
+            }
+            // Quem foi para fora da pasta da busca sai do resultado.
+            let fica = |p: &Path| raiz.as_ref().is_none_or(|r| dentro(r, p));
+            let foram = voltas.iter().filter_map(|v| match v {
+                Volta::Levar { de, para } => Some((para.as_path(), Some(de.as_path()).filter(|p| fica(p)))),
+                _ => None,
+            });
+            b.vista.sujo |= b.vista.lista.seguir(foram);
+        }
+        if !saem.is_empty() {
+            let c = self.canal.clone();
+            trabalhar("sumiram", move || {
+                c.mandar(Novidade::Sumiram(saem.into_iter().filter(|p| !ha(p)).collect()));
+            });
         }
     }
 
     // Chegadas -------------------------------------------------------------------------------------------------------
+    /// A aba e a lista com esta carga, se ainda estiverem abertas.
+    pub fn vista_com(&self, carga: u32) -> Option<(&Aba, &Vista)> {
+        self.abas.iter().find_map(|a| [Some(&a.vista), a.busca.as_ref().map(|b| &b.vista)].into_iter().flatten().find(|v| v.carga == carga).map(|v| (a, v)))
+    }
     fn vista_de(&mut self, carga: u32) -> Option<(usize, &mut Vista)> {
         self.abas.iter_mut().enumerate().find_map(|(i, a)| {
             if a.vista.carga == carga {
@@ -1006,7 +1282,8 @@ impl Arquivos {
                 if let Some((i, x)) = self.vista_de(c) {
                     x.estado = f.map_or(Estado::Pronta, Estado::Falhou);
                     x.sujo = true;
-                    self.decidir(i);
+                    x.lista.acabou_de_ler();
+                    self.acabou_de_ler(i);
                 }
             }
             Novidade::Tudo(c, r) => {
@@ -1022,12 +1299,24 @@ impl Arquivos {
                         }
                     }
                     x.sujo = true;
-                    self.decidir(i);
+                    self.acabou_de_ler(i);
                 }
             }
             Novidade::Mudou(c, v) => {
-                if let Some((_, x)) = self.vista_de(c) {
-                    x.sujo |= x.lista.mudar(v);
+                if let Some(i) = self.abas.iter().position(|a| a.vista.carga == c) {
+                    let a = &mut self.abas[i];
+                    if let (Some(b), Some(p)) = (a.busca.as_mut(), a.local.pasta()) {
+                        // Do que está sendo mudado aqui cuida o fim da operação, que sabe para onde foi.
+                        let nosso = |x: &PathBuf| self.saem.values().flatten().any(|s| s == x);
+                        let sumiram: Vec<PathBuf> = v.iter().filter(|m| m.1.is_none()).map(|m| p.join(&m.0)).filter(|x| !nosso(x)).collect();
+                        b.vista.sujo |= b.vista.lista.seguir(sumiram.iter().map(|p| (p.as_path(), None)));
+                    }
+                    a.vista.sujo |= a.vista.lista.mudar(v);
+                }
+            }
+            Novidade::Sumiram(v) => {
+                for b in self.abas.iter_mut().filter_map(|a| a.busca.as_mut()) {
+                    b.vista.sujo |= b.vista.lista.seguir(v.iter().map(|p| (p.as_path(), None)));
                 }
             }
             Novidade::Refazer(c) => {
@@ -1038,36 +1327,43 @@ impl Arquivos {
             Novidade::Extras(v) => self.extras(q, v),
             Novidade::Tamanho(p, o) => self.chegou_tamanho(q, &p, o),
             Novidade::Miniatura(k, p) => self.minis.receber(k, p),
-            Novidade::Destino { nova_aba, destino } => match destino {
-                Destino::Ir(l, sel) => {
-                    if nova_aba {
-                        self.nova_aba(l, true);
-                    } else if self.a().vista.carga == 0 {
-                        // Primeira pasta desta janela: não há para onde voltar.
-                        let i = self.aba;
-                        self.mostrar_local(i, l, sel.clone().into_iter().collect(), None);
-                    } else {
-                        self.ir(l);
+            Novidade::Destino { nova_aba, destino, de } => {
+                // Uma resposta que demorou não tira ninguém de onde já está: vale se a aba ainda existe e não saiu do lugar.
+                let onde = self.abas.iter().position(|a| (a.n, a.vista.carga) == de);
+                let Some(i) = onde.or(nova_aba.then_some(self.aba)) else { return };
+                let primeira = self.abas[i].vista.carga == 0;
+                match destino {
+                    Destino::Ir(l, sel) => {
+                        let sel: Vec<String> = sel.into_iter().collect();
+                        if nova_aba {
+                            self.nova_aba(l, true);
+                            self.escolher_logo(sel);
+                        } else if primeira {
+                            // Primeira pasta desta janela: não há para onde voltar.
+                            self.mostrar_local(i, l, sel, None);
+                        } else if self.abas[i].local != l || self.abas[i].busca.is_some() {
+                            self.ir_em(i, l, sel);
+                        } else {
+                            self.recarregar(i);
+                            if i == self.aba {
+                                self.escolher_logo(sel);
+                            }
+                        }
                     }
-                    if let Some(s) = sel {
-                        self.am().vista.escolher = vec![s];
+                    Destino::Abrir(p) => {
+                        if primeira {
+                            self.mostrar_local(i, casa(), vec![], None);
+                        }
+                        nativo::abrir(vec![Alvo::so(Path::new(&p))], self.punho.h.0 as isize, self.canal.clone());
+                    }
+                    Destino::Falha(t) => {
+                        if primeira {
+                            self.mostrar_local(i, casa(), vec![], None);
+                        }
+                        self.avisar(t);
                     }
                 }
-                Destino::Abrir(p) => {
-                    if self.a().vista.carga == 0 {
-                        let i = self.aba;
-                        self.mostrar_local(i, casa(), vec![], None);
-                    }
-                    nativo::abrir(vec![Alvo::de(Path::new(&p))], self.punho.h.0 as isize, self.canal.clone());
-                }
-                Destino::Falha(t) => {
-                    if self.a().vista.carga == 0 {
-                        let i = self.aba;
-                        self.mostrar_local(i, casa(), vec![], None);
-                    }
-                    self.avisar(t);
-                }
-            },
+            }
             Novidade::Lateral { discos, lixeira } => {
                 let mudou = self.discos != discos;
                 self.lixeira = lixeira;
@@ -1081,7 +1377,12 @@ impl Arquivos {
                     }
                 }
             }
-            Novidade::Fixadas(v) => self.por_fixadas(v),
+            Novidade::Fixadas(mut v) => self.mudar_fixadas(|ja| {
+                // O que a pessoa fixou antes de as do Windows chegarem fica no fim.
+                ja.retain(|p| !v.iter().any(|x| mesmo(x, p)));
+                v.append(ja);
+                *ja = v;
+            }),
             Novidade::Recentes(v) => {
                 self.recentes = Some(v);
                 self.encher_inicio();
@@ -1092,7 +1393,8 @@ impl Arquivos {
             Novidade::Conflito(id, c) => {
                 if let Some(i) = self.trabalhos.iter().position(|t| t.id == id) {
                     let t = self.trabalhos.remove(i);
-                    self.dialogo = Some(Dialogo::Conflito(c, t.feito));
+                    self.saem.remove(&id);
+                    self.perguntar(Dialogo::Conflito(c, t.feito));
                 }
             }
             Novidade::Uso(r, u) => {
@@ -1103,13 +1405,19 @@ impl Arquivos {
                 self.usos.insert(r, u);
             }
             Novidade::Programas(p, v) => {
-                let e = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-                self.programas.insert(e, v);
-                self.programas_no_menu(&p);
+                self.programas.insert(nativo::terminacao(&p), v);
+                self.programas_no_menu();
+            }
+            Novidade::Apontam { pastas, resto, na_frente } => {
+                for p in pastas {
+                    self.nova_aba(Local::Pasta(p), na_frente);
+                }
+                self.abrir_arquivos(resto);
             }
             Novidade::Aviso(t) => self.avisar(t),
             Novidade::Escolha(e) => self.escolha_do_windows(q, e),
             Novidade::Solto(s) => self.caiu(s),
+            Novidade::Fixar(v, em) => v.iter().enumerate().for_each(|(k, p)| self.fixar(p, Some(em + k))),
             Novidade::Arrastou(f) => {
                 if f == arraste::Fora::Moveu {
                     let i = self.aba;
@@ -1260,19 +1568,18 @@ impl Arquivos {
 
     // Itens ----------------------------------------------------------------------------------------------------------
     pub fn base(&self) -> PathBuf {
-        self.a().local.pasta().map(Path::to_path_buf).unwrap_or_default()
+        self.a().base()
     }
     pub fn alvo(&self, i: &Item) -> Alvo {
-        // Em pastas de verdade o caminho basta; o identificador só serve ao que só o shell conhece.
-        let so_shell = !matches!(self.a().local, Local::Pasta(_)) && i.pidl.is_some();
-        Alvo { caminho: i.onde(&self.base()), nome: i.nome.clone(), pasta: i.pasta, tam: i.tam, pidl: if so_shell { i.pidl.clone() } else { None } }
+        self.a().alvo(i)
     }
     pub fn escolhidos(&self) -> Vec<Alvo> {
         let l = &self.a().v().lista;
         l.escolhidos().into_iter().filter_map(|p| l.em(p)).map(|i| self.alvo(i)).collect()
     }
+    /// Os números recomeçam em cada lugar: sem a carga, o foco e o movimento de um item passariam para outro, na pasta seguinte.
     pub fn id_item(&self, i: u32) -> Id {
-        winshell::ui::id(("item", self.a().n, i))
+        winshell::ui::id(("item", self.a().v().carga, i))
     }
 
     // Janela ---------------------------------------------------------------------------------------------------------
@@ -1301,7 +1608,75 @@ impl Arquivos {
         // À meia-noite "Hoje" muda.
         if q.agora > 0.0 && agora() > self.relogio.hoje + DIA {
             self.relogio = Relogio::novo();
-            self.am().vm().sujo = true;
+            for a in &mut self.abas {
+                a.vista.sujo = true;
+                a.vm().sujo = true;
+            }
+        }
+    }
+    /// Pediram para fechar. Com algo em andamento, pergunta antes.
+    pub fn quer_fechar(&mut self) -> bool {
+        if self.pode_fechar || self.trabalhos.is_empty() {
+            self.encerrar();
+            return true;
+        }
+        if self.saindo.is_none() {
+            // O que já estava sendo perguntado volta depois.
+            if let Some(d) = self.dialogo.replace(Dialogo::Fechar).filter(|d| !matches!(d, Dialogo::Fechar)) {
+                self.espera.push_front(d);
+            }
+            self.surgiu = None;
+            nativo::levantar(self.punho);
+            self.punho.redesenhar();
+        }
+        false
+    }
+    /// Para tudo, e fecha quando o que estava no meio se desfizer: o pedaço de um arquivo, um .zip pela metade.
+    pub fn sair_ja(&mut self) {
+        for t in &self.trabalhos {
+            t.a.parar.parar();
+        }
+        self.sair_em(Duration::from_secs(10));
+    }
+    pub fn sair_em(&mut self, limite: Duration) {
+        self.saindo = Some((Instant::now() + limite, false));
+        nativo::relogio_de_saida(self.punho, true);
+    }
+    pub fn cuidar_da_saida(&mut self) {
+        let Some((ate, _)) = self.saindo else { return };
+        if self.trabalhos.iter().any(Trabalho::vivo) && Instant::now() < ate {
+            return;
+        }
+        self.saindo = None;
+        nativo::relogio_de_saida(self.punho, false);
+        self.pode_fechar = true;
+        self.punho.fechar();
+    }
+    /// O PC vai desligar. Com algo no meio, pede que espere e diz por quê; quando acabar, a janela sai do caminho sozinha.
+    pub fn segurar_o_pc(&mut self) -> bool {
+        let Some(t) = self.trabalhos.iter().find(|t| t.vivo()) else { return false };
+        nativo::segurar_desligamento(self.punho, Some(&t.titulo));
+        if self.saindo.is_none() {
+            self.sair_em(Duration::from_secs(86_400));
+            self.saindo.iter_mut().for_each(|s| s.1 = true);
+        }
+        true
+    }
+    /// O PC desliga já (`sim`), ou alguém desistiu de desligar.
+    pub fn fim_da_sessao(&mut self, sim: bool) {
+        nativo::segurar_desligamento(self.punho, None);
+        if !sim {
+            if self.saindo.is_some_and(|s| s.1) {
+                self.saindo = None;
+                nativo::relogio_de_saida(self.punho, false);
+            }
+            return;
+        }
+        self.encerrar();
+        // O Windows dá uns cinco segundos antes de matar o programa: é o tempo de desfazer o que estava no meio.
+        let ate = Instant::now() + Duration::from_secs(4);
+        while self.trabalhos.iter().any(Trabalho::vivo) && Instant::now() < ate {
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
     pub fn encerrar(&mut self) {

@@ -160,6 +160,8 @@ pub fn nome_da_tecla(k: u8) -> String {
     }
     let c = unsafe { MapVirtualKeyW(k as u32, MAPVK_VK_TO_CHAR) } & 0xFFFF;
     match char::from_u32(c).filter(|c| !c.is_control()) {
+        // Os sinais do teclado numérico também estão fora dele.
+        Some(c) if matches!(k, 0x6A..=0x6F | 0xC2) => tf!("Num {}"; c),
         Some(c) => c.to_uppercase().collect(),
         None => tf!("Key {k}", k),
     }
@@ -174,6 +176,7 @@ pub fn no_windows(c: Combo) -> Option<&'static str> {
     }
     Some(match (c.shift, c.tecla) {
         (true, 0x53) => t!("captures part of the screen"),
+        (true, 0x52) => t!("records part of the screen"),
         (true, _) => return None,
         (_, k) => match k {
             IMPRIMIR => t!("saves a picture of the screen"),
@@ -220,6 +223,8 @@ pub enum Fixo {
     Capturar,
     CapturarTecla,
     CapturarTela,
+    /// Escolhe o que gravar; de novo, para a gravação.
+    Gravar,
     /// Vale enquanto as teclas estão apertadas, e só com a voz ligada nos Ajustes.
     Ditar,
     /// Um toque começa e outro acaba, também só com a voz ligada.
@@ -250,7 +255,7 @@ pub enum Fixo {
 }
 /// Uma lógica só: Win e uma tecla de direção (setas, Page Up e Down, números) vai até lá; com Shift, leva a janela junto; com Ctrl, muda o tamanho. Win e
 /// uma letra faz uma coisa. Onde o Windows já tinha uma letra para o mesmo assunto, ela continua a mesma.
-const FIXOS: [(Fixo, &str, &str, Option<Combo>); 38] = {
+const FIXOS: [(Fixo, &str, &str, Option<Combo>); 39] = {
     use Fixo::*;
     const fn win(k: u8) -> Option<Combo> {
         Some(Combo::win(k))
@@ -276,6 +281,7 @@ const FIXOS: [(Fixo, &str, &str, Option<Combo>); 38] = {
         (Capturar, "Capturar", marca!("Capture part of the screen"), shift(b'S')),
         (CapturarTecla, "CapturarTecla", marca!("Capture part of the screen, second shortcut"), Some(Combo::sozinha(IMPRIMIR))),
         (CapturarTela, "CapturarTela", marca!("Capture the whole screen"), win(IMPRIMIR)),
+        (Gravar, "Gravar", marca!("Record the screen"), shift(b'R')),
         (Ditar, "Ditar", marca!("Hold to speak"), Some(Combo { ctrl: true, ..Combo::sozinha(ESPACO) })),
         (DitarToque, "DitarToque", marca!("Tap to speak"), Some(Combo::sozinha(ALT_DIREITO))),
         (Rolaveis, "Rolaveis", marca!("Let the windows float, or go back"), win(b'O')),
@@ -304,11 +310,11 @@ const FIXOS: [(Fixo, &str, &str, Option<Combo>); 38] = {
 };
 impl Fixo {
     /// Os primeiros valem sempre; os outros, só quando o winshell arruma as janelas (menos o que as solta).
-    pub const GERAIS: usize = 16;
-    pub const TODOS: [Fixo; 38] = {
-        let mut t = [Fixo::Arquivos; 38];
+    pub const GERAIS: usize = 17;
+    pub const TODOS: [Fixo; 39] = {
+        let mut t = [Fixo::Arquivos; 39];
         let mut i = 0;
-        while i < 38 {
+        while i < 39 {
             t[i] = FIXOS[i].0;
             i += 1;
         }
@@ -338,9 +344,15 @@ pub struct Meu {
     pub alvo: String,
 }
 impl Meu {
+    /// Só pelo texto: a lista é desenhada a cada quadro, e o alvo pode estar na rede ou em um disco que dorme.
     pub fn nome(&self) -> String {
-        let p = std::path::Path::new(&self.alvo);
-        p.file_stem().filter(|_| !p.is_dir()).or(p.file_name()).map_or_else(|| self.alvo.clone(), |n| n.to_string_lossy().into_owned())
+        let inteiro = std::path::Path::new(&self.alvo).file_name().map_or_else(|| self.alvo.clone(), |n| n.to_string_lossy().into_owned());
+        // Só some o que tem cara de extensão: a pasta "Projeto v1.2" fica como está.
+        let extensao = |e: &str| (1..=5).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric()) && e.bytes().any(|b| b.is_ascii_alphabetic());
+        match inteiro.rsplit_once('.') {
+            Some((n, e)) if !n.is_empty() && extensao(e) => n.into(),
+            _ => inteiro,
+        }
     }
 }
 pub const MAXIMO: usize = 40;
@@ -350,7 +362,7 @@ pub struct Atalhos {
     pub menu: bool,
     /// Win + 1 a 9.
     pub numeros: bool,
-    pub fixos: [Option<Combo>; 38],
+    pub fixos: [Option<Combo>; 39],
     pub meus: Vec<Meu>,
 }
 impl Default for Atalhos {
@@ -387,10 +399,19 @@ impl Atalhos {
         }
         p.gravar_texto("Meus", &para_texto(&self.meus));
     }
-    /// Quem já usa essa combinação.
-    pub fn dono(&self, c: Combo) -> Option<String> {
-        let f = Fixo::TODOS.into_iter().find(|f| self.fixos[*f as usize] == Some(c)).map(|f| f.nome().to_string());
+    /// Quem já usa essa combinação. Com as janelas soltas, os atalhos que as arrumam não valem e não prendem tecla nenhuma.
+    pub fn dono(&self, c: Combo, arruma: bool) -> Option<String> {
+        let f = Fixo::TODOS.into_iter().find(|f| (arruma || !f.da_rolagem()) && self.fixos[*f as usize] == Some(c)).map(|f| f.nome().to_string());
         f.or_else(|| self.meus.iter().find(|m| m.combo == Some(c)).map(Meu::nome))
+    }
+    /// Uma combinação escolhida com as janelas soltas e que um atalho de arrumar janelas também usa: quem fica com ela, quem perde e qual é.
+    pub fn repetida(&self) -> Option<(String, String, Combo)> {
+        let gerais = Fixo::TODOS.into_iter().filter(|f| !f.da_rolagem()).filter_map(|f| Some((self.fixos[f as usize]?, f)));
+        let da_rolagem = |c: Combo| Fixo::TODOS.into_iter().find(|f| f.da_rolagem() && self.fixos[*f as usize] == Some(c));
+        // A barra dá a tecla ao primeiro da lista: os gerais, os das janelas e os seus, nesta ordem.
+        let g = gerais.filter_map(|(c, f)| Some((f.nome().to_string(), da_rolagem(c)?.nome().to_string(), c)));
+        let m = self.meus.iter().filter_map(|m| Some((da_rolagem(m.combo?)?.nome().to_string(), m.nome(), m.combo?)));
+        g.chain(m).next()
     }
 }
 fn para_texto(v: &[Meu]) -> String {
@@ -469,6 +490,43 @@ mod testes {
         }
     }
     #[test]
+    fn como_o_windows_conta() {
+        for m in 0..16u8 {
+            let x = Combo { alt: m & 1 != 0, ctrl: m & 2 != 0, shift: m & 4 != 0, win: m & 8 != 0, tecla: b'K' };
+            let quer = [(x.alt, MOD_ALT), (x.ctrl, MOD_CONTROL), (x.shift, MOD_SHIFT), (x.win, MOD_WIN)].iter().filter(|y| y.0).fold(MOD_NOREPEAT, |s, y| s | y.1);
+            assert_eq!(x.marcas(), quer, "{x:?}");
+            assert_eq!(Combo::de_texto(&x.escrever()), Some(x));
+        }
+    }
+    /// O teclado numérico repete sinais que também estão fora dele: com o mesmo nome, dois atalhos diferentes pareceriam um só.
+    #[test]
+    fn cada_tecla_tem_nome() {
+        let numerico = |k: u8| matches!(k, 0x60..=0x6F | 0xC2);
+        let de_fora: Vec<String> = (0..=255).filter(|k| !numerico(*k)).map(nome_da_tecla).collect();
+        for k in 0..=255 {
+            let n = nome_da_tecla(k);
+            assert!(!n.trim().is_empty() && !n.contains(char::is_control), "{k:#x}: {n:?}");
+            assert!(!numerico(k) || !de_fora.contains(&n), "{k:#x}: {n:?}");
+        }
+    }
+    /// Sem Win, ou com Ctrl ou Alt junto, a combinação não é do Windows. O que ele faz pode ser trocado.
+    #[test]
+    fn o_que_o_windows_faz() {
+        for k in 0..=255 {
+            for m in ["", "s", "c", "a", "cs", "ca", "wc", "wa", "wcs", "wcas"] {
+                assert_eq!(no_windows(c(m, k)).is_some(), (m, k) == ("", IMPRIMIR), "{m} {k:#x}");
+            }
+            for m in ["w", "ws"] {
+                assert!(no_windows(c(m, k)).is_none_or(|t| !t.is_empty() && c(m, k).serve().is_ok()), "{m} {k:#x}");
+            }
+        }
+        // Com Shift é outra coisa.
+        for k in [b'S', b'R'] {
+            assert!(no_windows(c("ws", k)).is_some() && no_windows(c("ws", k)) != no_windows(c("w", k)));
+        }
+        assert_eq!(no_windows(c("ws", b'S')), no_windows(c("", IMPRIMIR)));
+    }
+    #[test]
     fn meus_no_texto() {
         let v = vec![Meu { combo: Some(c("w", b'Y')), alvo: r"C:\a|b\x.exe".into() }, Meu { combo: None, alvo: r"C:\Pasta".into() }];
         assert_eq!(de_texto(&para_texto(&v)), v);
@@ -478,9 +536,36 @@ mod testes {
     #[test]
     fn donos() {
         let mut a = Atalhos::default();
-        assert_eq!(a.dono(c("w", b'E')).as_deref(), Some("Abrir os arquivos"));
+        assert_eq!(a.dono(c("w", b'E'), true).as_deref(), Some("Abrir os arquivos"));
         a.meus.push(Meu { combo: Some(c("cs", b'M')), alvo: r"C:\m\Mapa.exe".into() });
-        assert_eq!(a.dono(c("cs", b'M')).as_deref(), Some("Mapa"));
-        assert_eq!(a.dono(c("cs", b'N')), None);
+        assert_eq!(a.dono(c("cs", b'M'), false).as_deref(), Some("Mapa"));
+        assert_eq!(a.dono(c("cs", b'N'), true), None);
+    }
+    /// Win + J junta janelas só quando o winshell as arruma: com elas soltas, a tecla está livre, e ao voltar alguém tem de perder.
+    #[test]
+    fn so_prende_a_tecla_quem_vale() {
+        let (j, mut a) = (c("w", b'J'), Atalhos::default());
+        assert_eq!(a.fixos[Fixo::Juntar as usize], Some(j));
+        assert!(a.dono(j, true).is_some() && a.dono(j, false).is_none());
+        assert_eq!(a.repetida(), None, "de fábrica ninguém disputa");
+        a.meus.push(Meu { combo: Some(j), alvo: r"C:\m\Jogo.exe".into() });
+        assert_eq!(a.repetida(), Some((Fixo::Juntar.nome().into(), "Jogo".into(), j)));
+        a.fixos[Fixo::Notas as usize] = Some(j);
+        assert_eq!(a.repetida(), Some((Fixo::Notas.nome().into(), Fixo::Juntar.nome().into(), j)));
+    }
+    #[test]
+    fn nome_sem_olhar_o_disco() {
+        for (alvo, n) in [
+            (r"C:\a\Mapa.exe", "Mapa"),
+            (r"C:\a\foto.de.ontem.jpeg", "foto.de.ontem"),
+            (r"C:\Projeto v1.2", "Projeto v1.2"),
+            (r"C:\Meus textos\", "Meus textos"),
+            (r"C:\.config", ".config"),
+            (r"\\servidor\pasta\Notas.txt", "Notas"),
+            (r"D:\", r"D:\"),
+            ("", ""),
+        ] {
+            assert_eq!(Meu { combo: None, alvo: alvo.into() }.nome(), n, "{alvo}");
+        }
     }
 }

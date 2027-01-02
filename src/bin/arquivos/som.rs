@@ -2,8 +2,9 @@
 //! `unsafe` aqui: chamadas COM do tocador; ele nasce, trabalha e morre nesta linha.
 use super::{fundo::*, transferencia::em_teste};
 use std::{
+    os::windows::fs::OpenOptionsExt,
     path::PathBuf,
-    sync::mpsc::{channel, RecvTimeoutError, Sender},
+    sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender},
     time::{Duration, Instant},
 };
 use windows::{
@@ -27,11 +28,25 @@ pub struct Estado {
 enum Ordem {
     Tocar(PathBuf),
     Pausar(bool),
-    Parar,
+    Parar(Sender<()>),
     Fim,
     Erro(HRESULT),
 }
 pub struct Tocador(Sender<Ordem>);
+
+/// O arquivo que o tocador está largando.
+pub struct Soltando(Receiver<()>, PathBuf);
+impl Soltando {
+    /// Espera o arquivo ficar livre, no máximo uns segundos. Chame fora da linha da janela.
+    pub fn esperar(self) {
+        let _ = self.0.recv_timeout(Duration::from_secs(5));
+        // O Windows fecha o arquivo um pouco depois de o tocador responder.
+        let fim = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < fim && std::fs::OpenOptions::new().read(true).share_mode(0).open(&self.1).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
 
 #[implement(IMFPMediaPlayerCallback)]
 struct Ouvido(Sender<Ordem>);
@@ -102,11 +117,12 @@ impl Tocador {
                             e.tocando = if sim { p.Pause().is_err() } else { p.Play().is_ok() };
                         }
                     }
-                    Ok(Ordem::Parar) => {
+                    Ok(Ordem::Parar(feito)) => {
                         if let Some(p) = p.take() {
                             let _ = p.Shutdown();
                         }
                         e = Estado::default();
+                        let _ = feito.send(());
                     }
                     Ok(Ordem::Fim) => {
                         e.tocando = false;
@@ -140,8 +156,69 @@ impl Tocador {
     pub fn pausar(&self, sim: bool) {
         let _ = self.0.send(Ordem::Pausar(sim));
     }
-    /// Fecha o arquivo: ele pode ser movido ou apagado.
-    pub fn parar(&self) {
-        let _ = self.0.send(Ordem::Parar);
+    /// Fecha o arquivo que está tocando. Ele só pode ser movido ou apagado depois de [`Soltando::esperar`].
+    pub fn parar(&self, arquivo: PathBuf) -> Soltando {
+        let (feito, resposta) = channel();
+        let _ = self.0.send(Ordem::Parar(feito));
+        Soltando(resposta, arquivo)
+    }
+}
+
+#[cfg(test)]
+pub mod provas {
+    use super::*;
+    use winshell::ui::Punho;
+    /// Um .wav de silêncio.
+    pub fn silencio(ms: u32) -> Vec<u8> {
+        let n = ms * 16;
+        let formato = [&16u32.to_le_bytes()[..], &[1, 0, 1, 0], &8_000u32.to_le_bytes(), &16_000u32.to_le_bytes(), &[2, 0, 16, 0]].concat();
+        let mut v = [b"RIFF", &(36 + n).to_le_bytes()[..], b"WAVEfmt ", &formato, b"data", &n.to_le_bytes()].concat();
+        v.resize(v.len() + n as usize, 0);
+        v
+    }
+    /// Há por onde sair som? Um servidor, como o do GitHub, não tem.
+    pub fn ha_saida() -> bool {
+        use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL).and_then(|e| e.GetDefaultAudioEndpoint(eRender, eConsole)).is_ok()
+        }
+    }
+    #[test]
+    fn toca_pausa_acaba_e_conta_o_erro() {
+        if !ha_saida() {
+            return println!("sem saída de som neste PC");
+        }
+        let m = crate::operacoes::provas::Mesa::nova("som", &[("ruim.mp3", "isto não é música")]);
+        std::fs::write(m.join("a.wav"), silencio(400)).unwrap();
+        let (tx, rx) = channel();
+        let t = Tocador::novo(Canal { tx, av: Punho { h: Default::default() }.avisador() });
+        let ate = |o_que: &str, f: &dyn Fn(&Estado) -> bool| {
+            let mut vistos = vec![];
+            loop {
+                match rx.recv_timeout(Duration::from_secs(10)) {
+                    Ok(Novidade::Som(e)) if f(&e) => return e,
+                    Ok(Novidade::Som(e)) => vistos.push(e),
+                    Ok(_) => {}
+                    Err(_) => panic!("não aconteceu: {o_que}; o tocador contou {vistos:?}"),
+                }
+            }
+        };
+        t.tocar(m.caminho("a.wav"));
+        let e = ate("tocar", &|e| e.tocando || e.erro.is_some());
+        if let Some(e) = e.erro {
+            return println!("sem som neste PC: {e}");
+        }
+        assert_eq!(e.qual, Some(m.caminho("a.wav")));
+        t.pausar(true);
+        ate("pausar", &|e| !e.tocando && !e.acabou);
+        t.pausar(false);
+        let e = ate("acabar", &|e| e.acabou);
+        assert!(!e.tocando && (0.35..0.5).contains(&e.dur), "{e:?}");
+        t.tocar(m.caminho("ruim.mp3"));
+        let e = ate("dar erro", &|e| e.erro.is_some());
+        assert!(!e.tocando && e.qual == Some(m.caminho("ruim.mp3")), "{e:?}");
+        t.parar(m.caminho("ruim.mp3")).esperar();
+        assert_eq!(Estado { desde: None, ..ate("parar", &|e| e.qual.is_none()) }, Estado::default());
     }
 }

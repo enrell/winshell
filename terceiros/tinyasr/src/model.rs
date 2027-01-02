@@ -1469,23 +1469,22 @@ pub(crate) enum Placa {
 
 #[cfg(all(feature = "std", windows, target_arch = "x86_64"))]
 impl Model {
-    /// A mesma conta nos dois lugares, sobre dois segundos de um sinal qualquer: uma placa que erra, ou que só imita as instruções que
-    /// os kernels usam e por isso é lenta, não fica com o trabalho.
-    fn conferir_placa(&self, g: &zip::EncoderGpu) -> Result<(), String> {
-        const T: usize = 200;
+    /// A mesma conta nos dois lugares, sobre `t` quadros (100 por segundo) de um sinal qualquer: uma placa que erra, ou que só imita as
+    /// instruções que os kernels usam e por isso é lenta, não fica com o trabalho.
+    fn conferir_placa(&self, g: &zip::EncoderGpu, t: usize) -> Result<(), String> {
         // entre -12 e 4, a faixa do logaritmo da energia de uma fala, variando no tempo e na frequência
-        let x: Vec<f32> = (0..T * BINS)
+        let x: Vec<f32> = (0..t * BINS)
             .map(|i| {
                 let (t, b) = ((i / BINS) as f32, (i % BINS) as f32);
                 -4.0 + 5.0 * (t * 0.13 + b * 0.05).sin() + 3.0 * (t * 0.041 - b * 0.21).cos()
             })
             .collect();
-        g.encode(&x, T, 0)?; // a primeira vez paga a preparação do driver
+        g.encode(&x, t, 0)?; // a primeira vez paga a preparação do driver
         let t0 = std::time::Instant::now();
-        let (a, _) = g.encode(&x, T, 0)?;
+        let (a, _) = g.encode(&x, t, 0)?;
         let na_placa = t0.elapsed();
         let t0 = std::time::Instant::now();
-        let (b, _) = self.encode_full(&x, T, 0);
+        let (b, _) = self.encode_full(&x, t, 0);
         let na_cpu = t0.elapsed();
         let erro = a.iter().zip(&b).map(|(a, b)| (a - b).powi(2)).sum::<f32>() / b.iter().map(|b| b * b).sum::<f32>().max(1e-9);
         // o normal, pelo arredondamento diferente, fica perto de 0,02 (aqui ao quadrado)
@@ -1502,7 +1501,7 @@ impl Model {
     /// que roda na CPU, deixa de funcionar).
     pub fn usar_placa(&mut self, placa: &crate::gpu::cl::Placa, cache: Option<&std::path::Path>, so_nela: bool) -> Result<(), String> {
         let g = zip::EncoderGpu::novo(self, placa, cache, false)?;
-        self.conferir_placa(&g)?;
+        self.conferir_placa(&g, 200)?;
         *self.placa.get_mut().unwrap_or_else(|e| e.into_inner()) = Placa::Pronta(Box::new(g));
         if so_nela {
             self.embed = None;

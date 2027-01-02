@@ -19,9 +19,12 @@ mod janelas;
 mod ladrilho;
 mod ler;
 mod lista;
+mod miolo;
 mod painel;
 mod pecinhas;
 mod prefs;
+#[cfg(test)]
+mod provas;
 mod tocador;
 mod troca;
 mod visor;

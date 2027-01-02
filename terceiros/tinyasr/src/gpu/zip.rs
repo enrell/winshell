@@ -6,8 +6,13 @@ use crate::gpu::cl::{Arg::*, Buf, Fila, Kernel, Placa, Programa};
 
 type Rs<T> = Result<T, String>;
 
-/// Linhas (50 por segundo) que cabem de uma vez: 24 s de um trecho com contexto, com folga.
-const TMAX: usize = 1280;
+/// Linhas (50 por segundo) que cabem de uma vez: o maior trecho que uma transcrição manda, e a folga dos blocos. Passar disto deixaria a
+/// placa de fora, como se tivesse travado.
+const TMAX: usize = linhas(Fbank::num_frames(crate::file::LONGEST)).next_multiple_of(256);
+/// As linhas que saem da frente para `t` quadros de características (100 por segundo): duas convoluções de 3, a segunda de dois em dois.
+const fn linhas(t: usize) -> usize {
+    (t - 5) / 2 - 1
+}
 /// Opções dos kernels: entram na chave da cópia compilada.
 const OPCOES: &str = "-cl-std=CL3.0 -cl-mad-enable -cl-fast-relaxed-math";
 const FONTE: &str = include_str!("zip.cl");
@@ -495,9 +500,8 @@ impl EncoderGpu {
 
     /// Saída do encoder (te x 512 a 25 por segundo) para `t` linhas de características (t x 80).
     pub fn encode(&self, feats: &[f32], t: usize, lang: usize) -> Rs<(Vec<f32>, usize)> {
-        let t0 = t - 2;
-        let t1 = (t0 - 3) / 2 + 1;
-        let tc = t1 - 2;
+        let (t0, tc) = (t - 2, linhas(t));
+        let t1 = tc + 2;
         if tc > TMAX {
             return Err(format!("trecho longo demais para a placa ({tc} linhas)"));
         }
@@ -659,6 +663,30 @@ impl EncoderGpu {
         sa(&c.sa[1])?;
         cv(&c.cv[1])?;
         ff(&k.ff_norma, &c.ff[2], xb, xa, &[B(xa), B(&c.fim), B(&c.nb), F(c.ns)])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn o_maior_trecho_cabe() {
+        let l = linhas(Fbank::num_frames(crate::file::LONGEST));
+        assert!(l <= TMAX && TMAX < l + 256, "{l} linhas");
+        // as tabelas de posição: `pc` par em todas as pilhas, até na que junta oito linhas em uma
+        for ds in [1, 2, 4, 8] {
+            assert_eq!((TMAX % ds, (TMAX / ds + 32) % 2), (0, 0));
+        }
+    }
+    /// O maior trecho dá na placa o mesmo que no processador. `MODELO=arquivo.tzf cargo test -p tinyasr -- --ignored`.
+    #[test]
+    #[ignore = "usa a placa de vídeo e um modelo baixado"]
+    fn o_maior_trecho_na_placa() {
+        let m = Model::from_bytes(&std::fs::read(std::env::var("MODELO").unwrap()).unwrap()).unwrap();
+        let placas = crate::gpu::cl::placas();
+        let g = EncoderGpu::novo(&m, placas.iter().find(|p| p.fabricante == 0x8086).unwrap(), None, false).unwrap();
+        m.conferir_placa(&g, Fbank::num_frames(crate::file::LONGEST)).unwrap();
     }
 }
 

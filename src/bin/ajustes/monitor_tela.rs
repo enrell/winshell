@@ -12,6 +12,10 @@ pub struct Mesa {
     /// Saída do monitor que as linhas mostram; vazio é o principal.
     escolhido: String,
     brilho: f64,
+    /// Uma leitura do brilho chegou com o dedo na faixa e foi deixada de lado: falta perguntar de novo ao monitor.
+    deve_ler: bool,
+    /// Uma mudança de imagem foi pedida e ainda não acabou. Fechar a janela agora tem de desfazê-la.
+    pub experiencia: bool,
     solto: Option<(String, f32, f32)>,
 }
 impl Mesa {
@@ -20,9 +24,21 @@ impl Mesa {
         self.brilho = agora;
     }
     pub fn mexendo(&self, agora: f64) -> bool {
-        self.brilho > 0.0 && agora - self.brilho < 1.0
+        self.brilho > 0.0 && agora - self.brilho < QUIETO
+    }
+    /// Chegou uma leitura: vale já? Com o dedo na faixa ela pode ser de antes do toque, e fica para uma pergunta nova; a de uma recusa vale sempre.
+    pub fn leitura(&mut self, recusou: bool, agora: f64) -> bool {
+        let vale = recusou || !self.mexendo(agora);
+        self.deve_ler = !vale;
+        vale
+    }
+    /// `Some(0)`: a faixa foi solta e é hora de perguntar de novo. Antes disso, quanto falta.
+    fn falta_ler(&self, agora: f64) -> Option<f64> {
+        self.deve_ler.then(|| (self.brilho + QUIETO - agora).max(0.0))
     }
 }
+/// Quanto tempo depois do último toque na faixa do brilho o monitor já diz a verdade.
+const QUIETO: f64 = 1.0;
 /// Escala para os monitores caberem em `r` e o meio deles na área de trabalho.
 fn encaixe(ms: &[Monitor], r: Ret) -> (f32, f32, f32) {
     let (mut a, mut b) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
@@ -38,6 +54,21 @@ fn res(l: u32, a: u32) -> String {
 }
 
 impl Ajustes {
+    /// Pergunta o brilho a todos os monitores que se conhece.
+    pub fn ler_brilho(&mut self) {
+        self.tela.deve_ler = false;
+        if let Some(t) = self.d.telas.as_ref().filter(|t| !t.is_empty()) {
+            self.pedidos.push(Acao::LerBrilho(t.iter().map(|m| brilho::Tela { saida: m.saida.clone(), punho: m.punho, interna: m.interna }).collect()));
+        }
+    }
+    /// A leitura que chegou no meio de um arraste foi deixada de lado: refaz a pergunta quando a faixa é solta.
+    pub fn cuidar_do_brilho(&mut self, q: &mut Quadro) {
+        match self.tela.falta_ler(q.agora) {
+            Some(s) if s > 0.0 => q.acordar_em(s),
+            Some(_) => self.ler_brilho(),
+            None => {}
+        }
+    }
     fn monitor(&self) -> Option<&Monitor> {
         let t = self.d.telas.as_ref()?;
         t.iter().find(|m| m.saida == self.tela.escolhido).or_else(|| t.iter().find(|m| m.principal)).or(t.first())
@@ -310,8 +341,9 @@ impl Ajustes {
                 vec![
                     t(t!("Extend"), Topologia::Estender),
                     t(t!("Same picture on both"), Topologia::Duplicar),
-                    t(t!("Main one only"), Topologia::SoEste),
-                    t(t!("Other one only"), Topologia::SoOutro),
+                    // Os nomes do Windows, porque quem decide qual é cada uma é ele: a do PC não é sempre a principal.
+                    t(t!("PC screen only"), Topologia::SoEste),
+                    t(t!("Second screen only"), Topologia::SoOutro),
                 ],
                 li.ctl.centro(li.ctl.l, 40.0),
             ));
@@ -367,7 +399,8 @@ impl Ajustes {
         let n = resta.ceil() as usize;
         q.acordar_em((resta - (n as f64 - 1.0)).clamp(0.02, 1.0));
         let t = tf!("If you don't answer, the screen goes back to how it was in {}."; plural(n, t!("second"), t!("seconds")));
-        if let Some(i) = q.dialogo(id("confirmar tela"), t!("Does it look good?"), &t, &[(t!("Keep"), Botao::Principal), (t!("Go back"), Botao::Comum)]) {
+        // Sem ver a tela, quem aperta Enter às cegas quer a imagem de volta.
+        if let Some(i) = q.dialogo_com(id("confirmar tela"), t!("Does it look good?"), &t, &[(t!("Keep"), Botao::Principal), (t!("Go back"), Botao::Comum)], 1) {
             self.d.confirmar = None;
             self.pedir(Acao::Tela(if i == 0 { Pedido::Manter } else { Pedido::Voltar }));
         }
@@ -399,5 +432,21 @@ mod testes {
         assert!(!t.mexendo(0.5));
         t.mexeu(5.0);
         assert!(t.mexendo(5.9) && !t.mexendo(6.1));
+    }
+    #[test]
+    fn leitura_no_meio_do_arraste_e_refeita() {
+        let mut t = Mesa::default();
+        assert!(t.leitura(false, 9.0) && t.falta_ler(9.0).is_none());
+        t.mexeu(10.0);
+        // A que vem de uma recusa é a verdade: vale na hora, e não sobra nada a perguntar.
+        assert!(t.leitura(true, 10.1) && t.falta_ler(10.1).is_none());
+        // As outras podem ser de antes do toque.
+        assert!(!t.leitura(false, 10.3));
+        assert!((t.falta_ler(10.3).unwrap() - 0.7).abs() < 1e-6);
+        // Mexeu de novo: espera mais.
+        t.mexeu(10.9);
+        assert!(t.falta_ler(11.1).unwrap() > 0.7);
+        assert_eq!(t.falta_ler(12.0), Some(0.0));
+        assert!(t.leitura(false, 12.1) && t.falta_ler(12.1).is_none());
     }
 }

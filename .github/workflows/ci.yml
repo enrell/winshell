@@ -1,7 +1,8 @@
 name: CI
 on:
   push:
-    branches: [main]
+    # `telas` é o ramo das janelas de verdade: enviado para lá, tudo roda antes de chegar à main.
+    branches: [main, telas]
   pull_request:
 permissions:
   contents: read
@@ -11,6 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: cargo test --locked --no-fail-fast
+      # O reconhecimento de voz está aqui dentro (terceiros/tinyasr) e os testes dele não vêm junto com os de cima.
+      - run: cargo test --locked -p tinyasr
   installer:
     runs-on: windows-2025
     steps:

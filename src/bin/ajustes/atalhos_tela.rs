@@ -57,14 +57,19 @@ impl Mesa {
             }
         }
     }
-    /// Por que essa combinação não serve para `q`. `None`: pode.
-    fn recusa(&self, q: Qual, c: Combo) -> Option<String> {
+    /// Por que essa combinação não serve para `q`. `None`: pode. `arruma`: o winshell põe cada janela no lugar.
+    fn recusa(&self, q: Qual, c: Combo, arruma: bool) -> Option<String> {
         if let Err(t) = c.serve().or_else(|t| if aceita_toque(q) && c.toque() { Ok(()) } else { Err(t) }) {
             return Some(t.into());
         }
         let mut outros = Mesa { cfg: self.cfg.clone(), gravando: None };
         outros.por(q, None);
-        if let Some(d) = outros.cfg.dono(c) {
+        // O histórico de cópias fica com esta em todo programa que não é terminal.
+        let so_texto = c == (Combo { ctrl: true, shift: true, ..Combo::sozinha(b'V') });
+        // Com as janelas soltas, Win e as setas encaixam a janela, como no Windows.
+        let encaixe = !arruma && c.win && (0x25..=0x28).contains(&c.tecla);
+        let d = outros.cfg.dono(c, arruma).or_else(|| so_texto.then(|| t!("Paste text only").into())).or_else(|| encaixe.then(|| t!("Snap the window").into()));
+        if let Some(d) = d {
             return Some(tf!("{} already belongs to \"{d}\".", d; c.nome()));
         }
         c.escreve().map(|l| tf!("On your keyboard, {} types \"{l}\".", l; c.nome()))
@@ -106,6 +111,18 @@ impl Ajustes {
     fn vale(&self, f: Fixo) -> bool {
         !f.da_rolagem() || self.rolagem.cfg.modo.arruma()
     }
+    /// O menu da barra e outra janela destes ajustes também mudam os atalhos.
+    pub fn ler_atalhos(&mut self) {
+        if self.modo == Modo::Real && self.atalhos.gravando.is_none() {
+            self.atalhos.cfg = Atalhos::ler();
+        }
+    }
+    /// Ao voltar para um jeito que arruma as janelas, as teclas dele podem já ter outro dono.
+    pub fn avisar_repetida(&mut self, agora: f64) {
+        if let Some((fica, perde, c)) = self.atalhos.cfg.repetida() {
+            self.dizer(agora, tf!("{} now means \"{fica}\". \"{perde}\" needs other keys.", fica, perde; c.nome()), None);
+        }
+    }
     fn gravar_atalhos(&self, q: &mut Quadro) {
         let c = self.atalhos.cfg.clone();
         q.depois("gravar atalhos", move |_| {
@@ -122,7 +139,7 @@ impl Ajustes {
     pub fn teclas(&mut self, q: &mut Quadro, c: Option<Combo>) {
         let Some((qual, _)) = self.atalhos.gravando.take() else { return };
         let Some(c) = c.filter(|c| self.atalhos.combo(qual) != Some(*c)) else { return };
-        if let Some(t) = self.atalhos.recusa(qual, c) {
+        if let Some(t) = self.atalhos.recusa(qual, c, self.rolagem.cfg.modo.arruma()) {
             return self.dizer(q.agora, t, None);
         }
         if atalhos::ocupada(c) {
@@ -271,6 +288,7 @@ impl Ajustes {
                 } else {
                     self.atalhos.cfg.numeros = !ligado;
                 }
+                self.sem_desfazer();
                 self.gravar_atalhos(q);
             }
         }
@@ -284,6 +302,7 @@ impl Ajustes {
                 Fixo::Rapido => t!("Sound, brightness, network and music"),
                 Fixo::Avisos => t!("The ones under the clock on the bar"),
                 Fixo::Todas => t!("Every window side by side. Click one to go to it"),
+                Fixo::Gravar => t!("Pick what to record. Press it again to stop"),
                 Fixo::Copias => t!("Search and paste again. Ctrl + Shift + V pastes text only in any program"),
                 Fixo::Ditar => t!("Hold them to speak and release to write. Works with Voice typing on"),
                 Fixo::DitarToque => t!("One tap starts and another writes. Works with Voice typing on"),
@@ -354,7 +373,7 @@ impl Ajustes {
         let mut v = vec![ItemMenu::novo(if c.is_some() { t!("Change the keys") } else { t!("Choose the keys") }, a(Pedido::Gravar(qual)))];
         if let Qual::Fixo(f) = qual {
             if let Some(p) = f.padrao().filter(|p| Some(*p) != c) {
-                v.push(ItemMenu::novo(tf!("Back to {}"; p.nome()), a(Pedido::Por(qual, Some(p)))).apagado(self.atalhos.recusa(qual, p).is_some()));
+                v.push(ItemMenu::novo(tf!("Back to {}"; p.nome()), a(Pedido::Por(qual, Some(p)))).apagado(self.atalhos.recusa(qual, p, self.rolagem.cfg.modo.arruma()).is_some()));
             }
         }
         if c.is_some() {
@@ -394,17 +413,38 @@ mod testes {
     fn recusa_o_que_ja_tem_dono() {
         let mut m = Mesa { cfg: Atalhos::default(), gravando: None };
         let e = Combo::win(b'E');
-        assert!(m.recusa(Qual::Fixo(Fixo::Notas), e).unwrap().contains("Abrir os arquivos"));
+        assert!(m.recusa(Qual::Fixo(Fixo::Notas), e, true).unwrap().contains("Abrir os arquivos"));
         // Repetir a própria não é conflito.
-        assert_eq!(m.recusa(Qual::Fixo(Fixo::Arquivos), e), None);
+        assert_eq!(m.recusa(Qual::Fixo(Fixo::Arquivos), e, true), None);
         m.por(Qual::Fixo(Fixo::Arquivos), None);
-        assert_eq!(m.recusa(Qual::Fixo(Fixo::Notas), e), None);
-        assert!(m.recusa(Qual::Meu(7), Combo::win(b'L')).is_some());
+        assert_eq!(m.recusa(Qual::Fixo(Fixo::Notas), e, true), None);
+        assert!(m.recusa(Qual::Meu(7), Combo::win(b'L'), true).is_some());
         // O Alt direito sozinho só serve para falar com um toque.
         let alt = Combo::sozinha(ALT_DIREITO);
-        assert_eq!(m.recusa(Qual::Fixo(Fixo::DitarToque), alt), None);
-        assert!(m.recusa(Qual::Fixo(Fixo::Ditar), alt).is_some() && m.recusa(Qual::Meu(7), alt).is_some());
+        assert_eq!(m.recusa(Qual::Fixo(Fixo::DitarToque), alt, true), None);
+        assert!(m.recusa(Qual::Fixo(Fixo::Ditar), alt, true).is_some() && m.recusa(Qual::Meu(7), alt, true).is_some());
         m.por(Qual::Meu(7), Some(e));
         assert_eq!(linha(Qual::Fixo(Fixo::Arquivos)), "atalho-arquivos");
+    }
+    /// O que prende uma tecla depende do jeito das janelas: um atalho que não vale nem aparece não pode recusar nada.
+    #[test]
+    fn recusa_conforme_o_jeito() {
+        let m = Mesa { cfg: Atalhos::default(), gravando: None };
+        for f in Fixo::TODOS.into_iter().filter(|f| f.da_rolagem()) {
+            let Some(c) = f.padrao() else { continue };
+            let eu = Qual::Meu(0);
+            assert!(m.recusa(eu, c, true).unwrap().contains(f.nome()), "{f:?}");
+            let solta = m.recusa(eu, c, false);
+            if (0x25..=0x28).contains(&c.tecla) {
+                assert!(solta.unwrap().contains(t!("Snap the window")), "{f:?}: as setas encaixam a janela");
+            } else if c.serve().is_ok() && Fixo::TODOS.iter().all(|g| g.da_rolagem() || g.padrao() != Some(c)) {
+                assert_eq!(solta, None, "{f:?}");
+            }
+        }
+        // Colar só o texto já é disto, em qualquer jeito.
+        let v = Combo { ctrl: true, shift: true, ..Combo::sozinha(b'V') };
+        for arruma in [true, false] {
+            assert!(m.recusa(Qual::Meu(0), v, arruma).unwrap().contains("Ctrl + Shift + V"));
+        }
     }
 }

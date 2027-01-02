@@ -1,12 +1,13 @@
 //! O visualizador: o que está aberto, o que já foi carregado e a ordem de cada quadro da janela.
 //! Nada aqui toca no disco: pedidos vão para outras linhas de execução e voltam como `Recado`. Sem `unsafe`.
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender}, Arc}};
+use windows::Win32::UI::WindowsAndMessaging::{WM_ENDSESSION, WM_QUERYENDSESSION};
 use winshell::ui::*;
 
 use crate::{
-    acoes::{acordado, minimizada, Apagada}, comandos::Acao, cores::{self, Cores}, edicao::{aplicar, Edicao}, editar::Mesa, fila::{Guarda, Oficina},
-    historico::Historico, info::{self, Info}, inicial::Inicial, janelas::Janela,
-    ladrilho::{self, Cheia}, ler::{abrir, jpeg_inteiro, transparente, Falha}, lista::{self, Foto, Vigia}, prefs::{mesmo, Prefs},
+    acoes::{acordado, minimizada, segurar_desligamento, Apagada}, comandos::Acao, cores::{self, Cores}, edicao::{aplicar, Edicao}, editar::Mesa, fila::{Guarda, Oficina},
+    historico::{Dono, Historico}, info::{self, Info}, inicial::Inicial, janelas::Janela,
+    gravar, ladrilho::{self, Cheia}, ler::{abrir, transparente, Falha}, lista::{self, Foto, Vigia}, miolo::inteiro, prefs::{mesmo, Listas, Prefs},
     tocador::Tocador, troca::{self, Colado, ParaCopiar}, vista::Vista, apresentar::Apresentacao,
 };
 
@@ -27,13 +28,23 @@ pub const PAINEL: f32 = 300.0;
 
 /// Uma foto decodificada na medida da tela.
 pub struct Pronta { pub px: Arc<Pixels>, /// Medida do arquivo, já na posição certa.
-    pub medida: (u32, u32), pub alfa: bool, pub quadros: u32, pub pagina: u32, pub formato: &'static str, pub parcial: bool, teto: u32 }
+    pub medida: (u32, u32), pub alfa: bool, pub quadros: u32, pub pagina: u32, pub formato: &'static str, pub parcial: bool,
+    /// Por que não dá para trocar o original, se for o caso.
+    pub so_copia: Option<&'static str>, teto: u32 }
 pub struct Mini { px: Pixels, medida: (u32, u32), cores: Cores }
+/// Uma imagem colada: só existe aqui, até ser salva.
+pub struct Colada { chave: u64, tela: Arc<Pronta>, pub cheia: Arc<Pixels>, pub pasta: Option<PathBuf> }
+
+/// Uma gravação que ainda corre em outra linha: a foto, o que foi pedido dela e se é no lugar do original.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gravacao { pub chave: u64, pub edicao: Edicao, pub por_cima: bool }
 
 /// O que as outras linhas de execução mandam para a janela.
 pub enum Recado {
     Lista { vez: u64, r: Result<Vec<Arc<Foto>>, Falha>, abrir: Option<PathBuf>, /// A pasta de onde veio, quando foi pedido um só arquivo ou pasta.
-        pasta: Option<PathBuf>, completa: bool },
+        pasta: Option<PathBuf>, completa: bool, /// Posto antes de ler a pasta, para nenhuma mudança escapar entre um e outro.
+        vigia: Option<Vigia>, /// A ordem do pedido: cada leitura corre na sua linha, e a de antes pode chegar depois.
+        pedido: u64 },
     PastaMudou(u64),
     Mini { chave: u64, r: Result<Box<Mini>, Falha> },
     Tela { chave: u64, r: Result<(Arc<Pronta>, Box<Cores>), Falha> },
@@ -42,18 +53,22 @@ pub enum Recado {
     Abrir(Vec<PathBuf>),
     Colou(Colado),
     Copiar(Option<Box<ParaCopiar>>),
-    Salvou { chave: u64, por_cima: bool, r: Result<Foto, String> },
+    Salvou { g: Gravacao, r: Result<Foto, String> },
     PastaParaSalvar(PathBuf),
     Apagou { foto: Arc<Foto>, r: Result<Option<Apagada>, String> },
     Voltou { era: PathBuf, r: Result<(), String> },
     Renomeou { de: Arc<Foto>, r: Result<PathBuf, String> },
     Disse(String),
-    Inicial { recentes: Vec<Arc<Foto>>, favoritas: Vec<Arc<Foto>> },
+    Inicial { pedido: u64, listas: Listas, recentes: Vec<Arc<Foto>>, favoritas: Vec<Arc<Foto>>, acabou: bool },
 }
 /// Manda recados para a janela e a acorda.
 #[derive(Clone)]
 pub struct Correio { tx: Sender<Recado>, av: Avisador }
-impl Correio { pub fn mandar(&self, r: Recado) { let _ = self.tx.send(r); self.av.avisar(); } }
+impl Correio {
+    pub fn mandar(&self, r: Recado) { let _ = self.tx.send(r); self.av.avisar(); }
+    /// Toca no disco: chame fora da linha da janela.
+    fn vigiar(&self, pasta: &Path, vez: u64) -> Option<Vigia> { let c = self.clone(); Vigia::novo(pasta, move || c.mandar(Recado::PastaMudou(vez))) }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fonte { Nada, Pasta(PathBuf), Soltas(Vec<PathBuf>), Favoritas, Colada }
@@ -64,6 +79,8 @@ pub enum Modo { Ver, Cortar, Cor, Tamanho, Apresentar }
 pub struct Mostra { pub chave: u64, pub foto: Option<Arc<Foto>>, pub medida: (u32, u32) }
 struct Previa { chave: u64, edicao: Edicao, img: Imagem }
 pub struct Recadinho { pub texto: String, pub acao: Option<(&'static str, Acao)>, pub ate: f64 }
+/// Segundos que um aviso fica na tela: o mínimo dele, ou o bastante para ler sem pressa uma frase comprida.
+fn tempo_de_ler(t: &str, minimo: f64) -> f64 { (t.chars().count() as f64 / 12.0).clamp(minimo, 20.0) }
 
 pub struct Visor {
     rx: Receiver<Recado>,
@@ -82,6 +99,11 @@ pub struct Visor {
     pub so_favoritas: bool,
     pub atual: usize,
     pub listando: bool,
+    /// Quantas leituras da lista já foram pedidas, e de qual delas é a que está valendo.
+    pub lista_pedida: u64,
+    pub lista_aplicada: u64,
+    /// A lista a caminho é de uma abertura nova, e não da mesma pasta lida de novo.
+    nova: bool,
     pub falha_lista: Option<Falha>,
     vigia: Option<Vigia>,
     pub apagando: HashSet<PathBuf>,
@@ -96,8 +118,10 @@ pub struct Visor {
     medidas: HashMap<u64, (u32, u32)>,
     pub cores: HashMap<u64, Arc<Cores>>,
     pub falhas: HashMap<u64, Falha>,
+    /// Falhas que talvez já tenham passado: são conferidas com o aviso ainda na tela, para ele não piscar. `true`: a da miniatura.
+    duvidas: HashSet<(u64, bool)>,
     pub infos: HashMap<u64, Info>,
-    pub colada: Option<(u64, Arc<Pronta>)>,
+    pub colada: Option<Colada>,
     paginas: HashMap<u64, u32>,
     teto: u32,
 
@@ -145,7 +169,7 @@ pub struct Visor {
     pub janela: Janela,
     pub menu: Option<Menu<Acao>>,
     pub recado: Option<Recadinho>,
-    pub salvando: bool,
+    pub gravando: Vec<Gravacao>,
     pub fechar_mesmo: bool,
     /// Pediram para fechar no meio de uma gravação: fecha quando ela terminar.
     fechar_ao_salvar: bool,
@@ -169,17 +193,17 @@ impl Visor {
         // Duas linhas para as fotos: a que se quer ver nunca espera uma vizinha terminar.
         Visor {
             rx, tx, rx_cheia, tx_cheia, av: Punho { h: Default::default() }.avisador(), prefs: Prefs::ler(), pedidos, comecou: false,
-            fonte: Fonte::Nada, vez: 0, todas: vec![], fotos: vec![], so_favoritas: false, atual: 0, listando: false, falha_lista: None, vigia: None,
+            fonte: Fonte::Nada, vez: 0, todas: vec![], fotos: vec![], so_favoritas: false, atual: 0, listando: false, lista_pedida: 0, lista_aplicada: 0, nova: false, falha_lista: None, vigia: None,
             apagando: HashSet::new(),
             of_telas: Oficina::nova(2), of_minis: Oficina::nova(2), of_previa: Oficina::nova(1), of_info: Oficina::nova(1),
             telas: Guarda::nova(MEMORIA), imagens: Guarda::nova(MEMORIA), minis: Guarda::nova(MEMORIA_MINIS), medidas: HashMap::new(),
-            cores: HashMap::new(), falhas: HashMap::new(), infos: HashMap::new(), colada: None, paginas: HashMap::new(), teto: 0,
+            cores: HashMap::new(), falhas: HashMap::new(), duvidas: HashSet::new(), infos: HashMap::new(), colada: None, paginas: HashMap::new(), teto: 0,
             mostra: None, espera: None, ultimo: None, saindo: None, direcao: 0.0, vez_troca: 0, suave: false, inicio_troca: 0.0, vez_giro: 0,
             giro_anim: (0.0, 1.0), vista: Vista::default(), previa: None, cheia: None, cheia_pronta: false, cheia_desde: 0.0,
             tocador: None, pega: None, rastro: vec![], fundo: (cores::NEUTRO, cores::NEUTRO), vez_fundo: 0,
             historicos: HashMap::new(), gesto: 1, modo: Modo::Ver, mesa: Mesa::default(), apres: Apresentacao::default(), info: false,
             altura_do_painel: 0.0, inicio: Inicial::default(), sobre_controles: false, arrastando: false, apresentou: false, moveu: f64::NEG_INFINITY, quer: None, focar: None, em_tela_cheia: false,
-            janela: Janela::Nenhuma, menu: None, recado: None, salvando: false, fechar_mesmo: false, fechar_ao_salvar: false,
+            janela: Janela::Nenhuma, menu: None, recado: None, gravando: vec![], fechar_mesmo: false, fechar_ao_salvar: false,
             copiada: None, rolagem_tira: None,
             soltando: Arc::new(AtomicBool::new(cfg!(debug_assertions) && std::env::var_os("WINSHELL_SOLTAR").is_some())), agora: 0.0, dt: 0.0,
             mexeu: 0.0, soltou: false, rato: None, titulo: String::new(), vista_desde: 0.0, anotada: 0,
@@ -191,10 +215,10 @@ impl Visor {
     pub fn foto(&self) -> Option<Arc<Foto>> { self.fotos.get(self.atual).cloned() }
     pub fn chave_de(&self, f: &Foto) -> u64 { let k = f.chave(); self.paginas.get(&k).map_or(k, |p| id((k, p))) }
     /// Identifica a foto pedida (e a página dela), já carregada ou não.
-    pub fn chave(&self) -> Option<u64> { if let Some((k, _)) = &self.colada { return Some(*k); } self.fotos.get(self.atual).map(|f| self.chave_de(f)) }
+    pub fn chave(&self) -> Option<u64> { if let Some(c) = &self.colada { return Some(c.chave); } self.fotos.get(self.atual).map(|f| self.chave_de(f)) }
     pub fn pronta(&mut self) -> Option<Arc<Pronta>> {
         let k = self.chave()?;
-        if let Some((c, p)) = &self.colada { if *c == k { return Some(p.clone()); } }
+        if let Some(c) = &self.colada { if c.chave == k { return Some(c.tela.clone()); } }
         self.telas.pegar(k).cloned()
     }
     pub fn falha(&self) -> Option<&Falha> { self.falhas.get(&self.chave()?) }
@@ -208,28 +232,34 @@ impl Visor {
         self.vez += 1;
         self.vigia = None;
         self.sair_dos_modos();
+        self.janela = Janela::Nenhuma;
         self.colada = None;
         self.falha_lista = None;
         self.so_favoritas = false;
-        self.listando = true;
-        let (c, vez, ordem) = (self.correio(), self.vez, self.prefs.ordem);
+        (self.listando, self.nova) = (true, true);
+        self.lista_pedida += 1;
+        let (c, vez, ordem, pedido) = (self.correio(), self.vez, self.prefs.ordem, self.lista_pedida);
         // Se é arquivo ou pasta, só a outra linha descobre; ela manda a pasta certa junto com a lista.
         self.fonte = if let [um] = v.as_slice() { Fonte::Pasta(um.clone()) } else { Fonte::Soltas(v.clone()) };
         std::thread::spawn(move || {
             if let [um] = v.as_slice() {
                 let um = std::path::absolute(um).unwrap_or_else(|_| um.clone());
-                if um.is_dir() { return c.mandar(Recado::Lista { vez, r: lista::listar(&um, None, ordem), abrir: None, pasta: Some(um), completa: true }); }
+                if um.is_dir() {
+                    let vigia = c.vigiar(&um, vez);
+                    return c.mandar(Recado::Lista { vez, pedido, r: lista::listar(&um, None, ordem), abrir: None, pasta: Some(um), completa: true, vigia });
+                }
                 let pasta = um.parent().unwrap_or(&um).to_path_buf();
-                c.mandar(Recado::Lista { vez, r: Ok(vec![Arc::new(Foto::talvez(&um))]), abrir: Some(um.clone()), pasta: Some(pasta.clone()), completa: false });
+                c.mandar(Recado::Lista { vez, pedido, r: Ok(vec![Arc::new(Foto::talvez(&um))]), abrir: Some(um.clone()), pasta: Some(pasta.clone()), completa: false, vigia: None });
+                let vigia = c.vigiar(&pasta, vez);
                 let r = lista::listar(&pasta, Some(&um), ordem).map(|mut l| {
                     if !l.iter().any(|f| mesmo(&f.caminho, &um)) { l.push(Arc::new(Foto::talvez(&um))); lista::ordenar(&mut l, ordem); }
                     l
                 });
                 // Se a pasta não puder ser lida, a foto pedida continua na tela sozinha.
-                c.mandar(Recado::Lista { vez, r: r.or_else(|_| Ok(vec![Arc::new(Foto::talvez(&um))])), abrir: Some(um), pasta: Some(pasta), completa: true });
+                c.mandar(Recado::Lista { vez, pedido, r: r.or_else(|_| Ok(vec![Arc::new(Foto::talvez(&um))])), abrir: Some(um), pasta: Some(pasta), completa: true, vigia });
             } else {
                 let primeira = v.iter().find(|p| !p.is_dir()).cloned();
-                c.mandar(Recado::Lista { vez, r: Ok(juntar(&v, ordem)), abrir: primeira, pasta: None, completa: true });
+                c.mandar(Recado::Lista { vez, pedido, r: Ok(juntar(&v, ordem)), abrir: primeira, pasta: None, completa: true, vigia: None });
             }
         });
     }
@@ -241,14 +271,16 @@ impl Visor {
         self.falha_lista = None;
         self.so_favoritas = false;
         self.fonte = Fonte::Favoritas;
-        self.listando = true;
+        (self.listando, self.nova) = (true, true);
         self.relistar();
     }
     pub fn voltar_ao_inicio(&mut self) {
         self.vez += 1;
         self.vigia = None;
         self.sair_dos_modos();
+        self.janela = Janela::Nenhuma;
         self.fonte = Fonte::Nada;
+        self.inicio.pediu = false;
         self.colada = None;
         self.info = false;
         (self.todas, self.fotos, self.atual) = (vec![], vec![], 0);
@@ -257,17 +289,20 @@ impl Visor {
     }
     /// Lê de novo a mesma fonte: algo mudou no disco, na ordem ou nas favoritas.
     pub fn relistar(&mut self) {
-        let (c, vez, ordem, fonte) = (self.correio(), self.vez, self.prefs.ordem, self.fonte.clone());
+        self.lista_pedida += 1;
+        let (c, vez, ordem, fonte, pedido) = (self.correio(), self.vez, self.prefs.ordem, self.fonte.clone(), self.lista_pedida);
         let aberta = self.foto().map(|f| f.caminho.clone());
-        let favoritas = self.prefs.favoritas.clone();
+        let favoritas = self.prefs.listas.favoritas.clone();
+        let vigiar = self.vigia.as_ref().is_none_or(Vigia::acabou);
         std::thread::spawn(move || {
+            let vigia = if let (true, Fonte::Pasta(p)) = (vigiar, &fonte) { c.vigiar(p, vez) } else { None };
             let r = match fonte {
                 Fonte::Pasta(p) => lista::listar(&p, aberta.as_deref(), ordem),
                 Fonte::Soltas(v) => Ok(juntar(&v, ordem)),
                 Fonte::Favoritas => Ok(juntar(&favoritas, ordem)),
                 _ => return
             };
-            c.mandar(Recado::Lista { vez, r, abrir: None, pasta: None, completa: true });
+            c.mandar(Recado::Lista { vez, pedido, r, abrir: None, pasta: None, completa: true, vigia });
         });
     }
     /// Refaz a lista visível a partir da lida, mantendo a foto atual quando ela ainda está lá.
@@ -296,18 +331,43 @@ impl Visor {
     pub fn pagina_pedida(&self) -> Option<u32> { self.foto().and_then(|f| self.paginas.get(&f.chave()).copied()) }
     /// A próxima troca aparece no lugar, sem deslizar para um lado.
     pub fn direcao_livre(&mut self) { self.direcao = 0.0; }
+    /// A página em que esta foto vai estar quando for vista. `None`: a que ela abre.
+    pub fn pagina_de(&mut self, f: &Foto, p: Option<u32>) { match p { Some(p) => self.paginas.insert(f.chave(), p), None => self.paginas.remove(&f.chave()) }; }
     pub fn por_pagina(&mut self, p: u32) { if let Some(f) = self.foto() { self.paginas.insert(f.chave(), p); self.direcao = 0.0; } }
 
     // Edições ------------------------------------------------------------------------------------------------------------
     pub fn edicao(&self) -> Edicao { self.chave().and_then(|k| self.historicos.get(&k)).map(Historico::atual).unwrap_or_default() }
+    /// A gravação em curso da foto que está na tela.
+    pub fn gravando_esta(&self) -> Option<&Gravacao> { let k = self.chave()?; self.gravando.iter().find(|g| g.chave == k) }
     pub fn editar(&mut self, e: Edicao, gesto: u64) {
         let Some(k) = self.chave() else { return };
+        // O arquivo está virando a versão editada: uma mudança agora seria sobre a de antes.
+        if self.gravando_esta().is_some_and(|g| g.por_cima) { return self.dizer(t!("Saving…")); }
         if let Some(t) = &mut self.tocador { t.pausar(); }
-        self.historicos.entry(k).or_default().por(e, gesto);
+        let dono = self.foto().filter(|_| self.colada.is_none()).map(|foto| Dono { foto, pagina: self.pagina_pedida(), apagada: false });
+        let h = self.historicos.entry(k).or_default();
+        h.dono = dono;
+        h.por(e, gesto);
     }
     pub fn medida(&self) -> (u32, u32) { self.mostra.as_ref().map_or((1, 1), |m| m.medida) }
-    /// Fotos com corte, cor ou tamanho por salvar. Giro sozinho não conta: é fácil refazer.
-    pub fn por_salvar(&self) -> usize { self.historicos.values().filter(|h| { let e = h.atual(); !e.nenhuma() && !e.so_giro() }).count() }
+    /// As edições por salvar de fotos que ainda existem.
+    pub fn editadas(&self) -> impl Iterator<Item = (u64, &Historico)> { self.historicos.iter().map(|(k, h)| (*k, h)).filter(|(k, h)| h.por_salvar() && self.ainda_existe(*k, h)) }
+    pub fn por_salvar(&self) -> usize { self.editadas().count() }
+    /// Da pasta aberta sabemos tudo. De outra, só que a foto não foi apagada por aqui. Uma imagem colada só existe na tela.
+    fn ainda_existe(&self, k: u64, h: &Historico) -> bool {
+        let Some(d) = &h.dono else { return self.chave() == Some(k) };
+        let p = &d.foto.caminho;
+        if d.apagada || self.apagando.contains(p) { return false; }
+        let daqui = matches!(&self.fonte, Fonte::Pasta(f) if p.parent().is_some_and(|x| mesmo(x, f))) && !self.listando && self.falha_lista.is_none();
+        !daqui || self.todas.iter().any(|f| f.chave() == d.foto.chave())
+    }
+    /// O que falta para poder sair, se falta: o fim de uma gravação, que não pode ser cortada no meio, ou a resposta sobre o que não foi salvo.
+    fn falta_para_sair(&mut self) -> Option<&'static str> {
+        if !self.gravando.is_empty() { self.fechar_ao_salvar = true; return Some(t!("Saving a photo")); }
+        if self.por_salvar() == 0 || self.fechar_mesmo { return None; }
+        self.janela = Janela::Sair;
+        Some(t!("Some photos have changes that weren't saved"))
+    }
     /// O que a tela deve mostrar agora: no corte, a imagem inteira; com "ver original" seguro, sem as cores.
     fn desejada(&self) -> Edicao {
         let mut e = self.edicao();
@@ -323,9 +383,10 @@ impl Visor {
         (m.0 as f64, m.1 as f64)
     }
 
-    pub fn dizer(&mut self, t: impl Into<String>) { self.recado = Some(Recadinho { texto: t.into(), acao: None, ate: self.agora + 4.0 }); }
+    pub fn dizer(&mut self, t: impl Into<String>) { let texto = t.into(); self.recado = Some(Recadinho { ate: self.agora + tempo_de_ler(&texto, 4.0), texto, acao: None }); }
     pub fn dizer_com(&mut self, t: impl Into<String>, nome: &'static str, a: Acao) {
-        self.recado = Some(Recadinho { texto: t.into(), acao: Some((nome, a)), ate: self.agora + 8.0 });
+        let texto = t.into();
+        self.recado = Some(Recadinho { ate: self.agora + tempo_de_ler(&texto, 8.0), texto, acao: Some((nome, a)) });
     }
 
 
@@ -345,6 +406,11 @@ impl Visor {
             || self.fotos.is_empty() && self.colada.is_none() || self.menu.is_some() || self.janela.aberta() || q.em_modal();
         sempre || !self.arrastando && (self.sobre_controles || self.agora - self.mexeu < OCIOSO)
     }
+    /// Nos testes, esperar o disco não é ficar parado: quanto faz que ninguém mexe, e como devolver isso depois da espera.
+    #[cfg(test)]
+    pub fn parado(&self) -> f64 { self.agora - self.mexeu }
+    #[cfg(test)]
+    pub fn por_parado(&mut self, s: f64) { self.mexeu = self.agora - s; }
     fn anotar(&mut self) {
         // Só entra nas últimas vistas quem ficou um instante na tela, não tudo por onde se passou correndo.
         let Some(m) = &self.mostra else { return };
@@ -427,7 +493,8 @@ impl App for Visor {
         if !self.comecou { self.comecar(q); }
         let escala = q.punho.escala();
         self.receber(q);
-        if self.fechar_ao_salvar && !self.salvando { self.fechar_ao_salvar = false; q.depois("fechar", |p| p.fechar()); }
+        self.conferir_alvo();
+        if self.fechar_ao_salvar && self.gravando.is_empty() { self.fechar_ao_salvar = false; q.depois("fechar", |p| p.fechar()); }
         self.atividade(q);
         self.preparar(q, escala);
         self.trocar();
@@ -457,7 +524,7 @@ impl App for Visor {
             } else {
                 let parado = self.agora - self.moveu;
                 if parado < OCIOSO { q.acordar_em(OCIOSO - parado); }
-                if v < 0.5 && parado >= OCIOSO && !self.arrastando && q.rato().is_some() { q.cursor(quadro::Cursor::Nenhum); }
+                if v < 0.5 && parado >= OCIOSO && !self.arrastando && q.rato().is_some() && q.janela_ativa() { q.cursor(quadro::Cursor::Nenhum); }
             }
             match self.modo {
                 Modo::Ver => self.controles(q, livre, v),
@@ -479,12 +546,19 @@ impl App for Visor {
         self.avancar_apresentacao(q);
     }
     fn fechar(&mut self, p: Punho) -> bool {
-        // Sair agora cortaria a gravação no meio.
-        if self.salvando { self.fechar_ao_salvar = true; return false; }
-        if self.por_salvar() > 0 && !self.fechar_mesmo { self.janela = Janela::Sair; p.redesenhar(); return false; }
+        if self.falta_para_sair().is_some() { p.redesenhar(); return false; }
         acordado(false);
         troca::recusar(p.h);
         true
+    }
+    /// Desligar ou sair da conta pergunta o mesmo que fechar. Se a pessoa desistir de desligar, a pergunta continua na tela.
+    fn mensagem(&mut self, p: Punho, m: u32, w: usize, _: isize) -> Option<isize> {
+        if m == WM_ENDSESSION && w == 0 { self.fechar_ao_salvar = false; segurar_desligamento(p.h, None); }
+        if m != WM_QUERYENDSESSION { return None; }
+        let motivo = self.falta_para_sair()?;
+        segurar_desligamento(p.h, Some(motivo));
+        p.redesenhar();
+        Some(0)
     }
     fn dispositivo_novo(&mut self) {
         // As imagens da placa somem; as da memória comum continuam e voltam para a placa no próximo quadro.
@@ -502,4 +576,62 @@ fn soltar_aqui(q: &mut Quadro) {
     let (mx, my) = r.meio();
     q.d.icone_em(ic::IMAGEM, ret(mx - 32.0, my - 60.0, 64.0, 64.0), 64.0, q.t.destaque, 1.8, 1.0);
     q.d.texto(ret(r.x, my + 16.0, r.l, 32.0), t!("Drop to open"), &Estilo::novo(22.0).negrito().centro(), BRANCO);
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::provas::{Janela, FOTOS};
+    /// Uma pasta que muda o dia inteiro, como a de capturas de tela, não pode encher a memória com o que já não existe.
+    #[test]
+    fn o_que_ja_nao_existe_sai_da_memoria() {
+        let mut j = Janela::nova("podar");
+        j.ver(FOTOS[3]);
+        let k = j.a.chave().unwrap();
+        for m in 1..50 {
+            j.a.medidas.insert(m, (1, 1));
+            j.a.cores.insert(m, Default::default());
+            j.a.infos.insert(m, Info::default());
+            j.a.falhas.insert(m, Falha::Sumiu);
+        }
+        j.reler();
+        assert!(j.a.medidas.len() <= 5 && j.a.cores.len() <= 5 && j.a.infos.is_empty() && j.a.falhas.len() <= 1);
+        assert!(j.a.chave() == Some(k) && j.a.medidas.contains_key(&k) && j.a.cores.contains_key(&k));
+    }
+    /// Soltar arquivos e pastas misturados mostra cada foto uma vez, na ordem de sempre.
+    #[test]
+    fn soltas_e_pastas_sem_repetir() {
+        let d = crate::ler::testes::Pasta::nova("juntar");
+        let sub = d.0.join("dentro");
+        std::fs::create_dir(&sub).unwrap();
+        for p in [d.0.join("10.png"), d.0.join("9.png"), sub.join("2.png"), sub.join("1.png"), sub.join("nota.txt")] { std::fs::write(p, "x").unwrap(); }
+        let outra_caixa = PathBuf::from(d.0.join("9.png").to_string_lossy().to_uppercase());
+        let pedidos = [d.0.join("10.png"), sub.clone(), d.0.join("9.png"), outra_caixa, sub.join("1.png"), d.0.join("sumiu.png")];
+        let nomes: Vec<String> = juntar(&pedidos, lista::Ordem::Nome).iter().map(|f| f.nome.clone()).collect();
+        assert_eq!(nomes, ["1.png", "2.png", "9.png", "10.png"]);
+        assert!(juntar(&[d.0.join("sumiu.png"), d.0.join("sem isto")], lista::Ordem::Nome).is_empty());
+    }
+    /// Quando as vizinhas não cabem todas na memória, como numa janela 4K, cada uma que chegava tirava outra, que era pedida de novo, sem fim.
+    #[test]
+    fn parado_em_uma_foto_as_vizinhas_acabam() {
+        use crate::ler::testes::{gravar, quadrantes, Pasta};
+        let d = Pasta::nova("vizinhas");
+        for i in 0..7 { gravar(&d.0.join(format!("{i}.bmp")), &windows::Win32::Graphics::Imaging::GUID_ContainerFormatBmp, &[quadrantes(200, 150)], &[]); }
+        let (p, uma) = (d.0.join("3.bmp"), 200 * 150 * 4);
+        let mut j = Janela::sobre(d, vec![p], 1280.0, 800.0);
+        // A tira de miniaturas conta quanto cada uma mede.
+        j.ate("as miniaturas", |a| a.medidas.len() == 7);
+        for cabem in [1, 2, 3, 4, 5] {
+            j.a.telas = Guarda::nova(uma * cabem + uma / 2);
+            let mut parados = 0;
+            j.ate(&format!("parar com {cabem}"), |a| {
+                let pedindo = !a.listando && a.fotos.iter().any(|f| a.of_telas.tem(f.chave()));
+                parados = if a.listando || pedindo || !a.chegou() { 0 } else { parados + 1 };
+                parados > 30
+            });
+            let prontas: Vec<&str> = j.a.fotos.iter().filter(|f| j.a.telas.tem(f.chave())).map(|f| f.nome.as_str()).collect();
+            let esperadas = [&["3.bmp"][..], &["3.bmp", "4.bmp"], &["2.bmp", "3.bmp", "4.bmp"], &["2.bmp", "3.bmp", "4.bmp", "5.bmp"], &["1.bmp", "2.bmp", "3.bmp", "4.bmp", "5.bmp"]];
+            assert_eq!(prontas, esperadas[cabem - 1], "{cabem}");
+        }
+    }
 }

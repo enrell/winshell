@@ -3,7 +3,7 @@
 use std::{env, fs, path::Path};
 
 /// Programa e o nome que o Windows mostra no Gerenciador de Tarefas e em "Abrir com".
-const PROGRAMAS: [(&str, &str); 14] = [
+const PROGRAMAS: [(&str, &str); 15] = [
     ("winshell-player", "winshell Player"),
     ("winshell", "winshell"),
     ("winshell-setup", "winshell Setup"),
@@ -16,6 +16,7 @@ const PROGRAMAS: [(&str, &str); 14] = [
     ("winshell-notas", "winshell Notes"),
     ("winshell-tarefas", "winshell Tasks"),
     ("winshell-inicio", "winshell Startup"),
+    ("winshell-guarda", "winshell Taskbar Guard"),
     ("winshell-janelas", "winshell Window Helper"),
     ("winshell-sensores", "winshell Sensor Helper"),
 ];
@@ -25,7 +26,7 @@ const PROGRAMAS: [(&str, &str); 14] = [
 /// `dxva2`, do brilho dos monitores, fica de fora: aberta depois da placa de vídeo, o driver gasta até 40 MB a mais.
 const TARDIAS: [(&str, &[&str]); 9] = [
     ("winshell-player", &["mfplat", "mfreadwrite"]),
-    ("winshell-captura", &[]),
+    ("winshell-captura", &["mfplat", "mfreadwrite"]),
     ("winshell", &["version", "winhttp"]),
     ("winshell-copias", &["cabinet", "crypt32", "version"]),
     ("winshell-voz", &["version", "winhttp"]),

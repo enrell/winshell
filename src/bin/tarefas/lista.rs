@@ -221,7 +221,8 @@ impl Tarefas {
         let servicos = self.servicos.clone();
         let f = simples(self.busca.texto().trim());
         let v = servicos_a_mostrar(&servicos, &f);
-        let rodando = v.iter().filter(|s| s.situacao == Situacao::Rodando).count();
+        let quantos = |x| v.iter().filter(|s| s.situacao == x).count();
+        let rodando = quantos(Situacao::Rodando);
         let mut c = cab.recuar_xy(16.0, 0.0);
         let com_pid = r.l > 620.0;
         let so = Estilo::novo(13.0).forte();
@@ -231,7 +232,7 @@ impl Tarefas {
         let (li, ls) = (130.0, 110.0);
         q.d.texto(c.dir(li), t!("Starts"), &so, t.fraco);
         q.d.texto(c.dir(ls), t!("Status"), &so, t.fraco);
-        q.d.texto(c, &tf!("{rodando} running, {} stopped", rodando; v.len() - rodando), &Estilo::novo(17.0).negrito(), t.texto);
+        q.d.texto(c, &tf!("{rodando} running, {} stopped", rodando; quantos(Situacao::Parado)), &Estilo::novo(17.0).negrito(), t.texto);
         q.d.ret(ret(cab.x, cab.base() - 1.0, cab.l, 1.0), t.divisa);
         if servicos.is_empty() {
             return vazio(q, r, t!("Reading the services…"), "");

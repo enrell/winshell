@@ -196,7 +196,7 @@ impl Central {
         let teclas = [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN, VK_RETURN, VK_LBUTTON];
         let f = frente();
         if f.0 as isize == self.antes.get() && !nossa(f) && teclas.iter().all(solta) {
-            porteiro::enviar_colar(false);
+            porteiro::colar_na_frente();
         } else if n > 0 {
             self.em(COLAR, 20);
         }
@@ -369,6 +369,9 @@ pub fn correr(args: &[String]) -> Result<()> {
     if tem("--sair") || winshell::tela::reabrir_sem_administrador() {
         return Ok(());
     }
+    // Ao entrar no Windows a barra pode nos pedir outra vez antes de a primeira ter janela, e o histórico guardado só se abre para um.
+    let pedido = if tem("--abrir") { recado::ALTERNAR } else { recado::OI };
+    let Some(_unico) = winshell::tela::unico(w!("Local\\winshell-copias"), || recado::mandar(recado::COPIAS, pedido, 0, 0)) else { return Ok(()) };
     let c = nova(recado::COPIAS, false, false)?;
     // A chave e o que você copiou ficam na memória deste programa.
     porteiro::proteger_processo();

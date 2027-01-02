@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.7.0
+
+**New**
+
+- **Screen recording.** On the `Win` `Shift` `S` screen, switch to **Video**, or press `Win` `Shift` `R`: record a piece of the screen, a window or a whole monitor, with the PC's sound and your microphone if you like. A small bar pauses, stops or discards it, and `Win` `Shift` `R` again stops too. The video is saved in **Videos\Screen Recordings** and copied, ready to paste into a chat. It's an MP4 that WhatsApp, Telegram, Instagram and X accept: H.264 and AAC, 30 frames a second, up to 1920 pixels on the long side.
+
+**Fixed**
+
+The whole program was reviewed, starting from what people who use it reported. The main fixes:
+
+- The battery icon shows a bolt whenever the charger is plugged in, also when the battery is full or holding its charge.
+- The mouse pointer no longer vanishes after you move it over one of winshell's windows, which showed most over a playing video.
+
+Bar, windows and launcher
+
+- Ending winshell in a task manager, or a crash, now always gives the Windows taskbar back.
+- Shortcuts over administrator windows, after the lock screen or when Windows drops the keyboard hook no longer swallow letters, leave the `Win` key stuck or open the Start menu.
+- Administrator windows can be restored, minimized, closed and dragged from the bar.
+- A program or Explorer that stops responding no longer freezes the bar, the tray or the quick panel.
+- With two monitors, columns you scrolled away no longer cover the other one, and windows can be moved there.
+- The scroll wheel works on touchpads, the menus of the bar and Dock work from the keyboard, and on small or narrow screens nothing is left out of reach.
+- Power questions never accept an `Enter` you were already holding.
+- Maximized windows no longer grow each time, dead tray icons go away, and notifications show the program's name and the time in your Windows format.
+
+Files
+
+- Renaming never overwrites another file, and two items with the same name both arrive.
+- What the Recycle Bin can't take stays where it is and you're asked, instead of being deleted. "Replace" only removes the old file after the new one has arrived whole.
+- A question no longer replaces another one or accepts the `Enter` you were already pressing, and "Open in Terminal" never runs a `wt.exe` found in the folder.
+- Closing or shutting down during a copy or zip no longer leaves half files.
+- OneDrive folders are included in zip, search and disk size, big and unusual zip files open, and dragging out of 7-Zip brings everything.
+- A folder open in a tab no longer stops other programs from renaming or deleting the folders above it, and deleting the song that is playing works.
+- The selection no longer jumps by itself, `Esc` or the other mouse button cancels a drag, you can name a new folder right away, and after deleting, the arrows go on from where you were.
+- Searching the Recycle Bin, a network place or a phone filters what's there, and open search results follow what changes.
+- What you chose in Files, like pinned folders and columns, no longer disappears if the Windows language changes.
+- In a folder opened by its short name, as `%TEMP%` often is, new, renamed and copied items are selected again.
+
+Images
+
+- Saving over a photo can no longer leave half a photo or lose it. Photos that can't be saved whole (animated, with several pages, read-only or changed by another program) offer to save a copy.
+- Holding `Del` no longer sends photo after photo to the Recycle Bin.
+- Rotating a motion photo keeps its video, crop after resize no longer distorts, the title no longer covers the editing tools, and shutting down asks about unsaved edits.
+
+Clipboard and voice typing
+
+- Word and Excel keep their formatting after `Ctrl` `Shift` `V`.
+- Without the recovery code, the panel offers to start a new history. The old one is kept, never deleted.
+- A program turned off in the list still receives what you paste into it, and private browser windows stay out of the history.
+- The microphone closes while a warning is on screen, and pulling it out keeps what you said.
+
+Player, Task Manager, Settings and Notes
+
+- Subtitles are picked and read correctly, including anime (.ass) and YouTube ones, and the Player remembers where you stopped even if the power goes.
+- Task Manager can show or close administrator windows, and ending a program and everything it opened no longer ends Task Manager.
+- Shutting down saves what closing would, in every winshell window.
+- In Settings, a display change that goes wrong is always undone, Wi-Fi says why it failed, sound comes back by itself and search always leads to a line that exists.
+- Notes no longer swaps characters in a protected file or loses the text when the disk is full.
+- In a small window, the installer no longer cuts the name of a choice in Portuguese.
+
 ## 0.6.2
 
 - The workspace bar shows new workspaces when you open them with `Win` and a number. An empty workspace at the end disappears when you leave it. A workspace with an open or minimized window stays available.

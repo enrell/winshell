@@ -11,9 +11,8 @@ impl Central {
         // Uma janela nossa na frente não tira a marca do programa que você estava usando.
         let mudou = self.com(|e| {
             let f = if eu { e.frente } else { f };
-            let forma = |e: &Estado| (e.frente, e.janelas.iter().map(|j| (j.h, j.chave.clone())).collect::<Vec<_>>());
-            let antes = forma(e);
-            e.por_janelas(l, f) && (e.previa.aberta || e.painel.is_some() || forma(e) != antes)
+            let antes = decisoes::vista(e);
+            e.por_janelas(l, f) && decisoes::vista(e) != antes
         });
         if mudou == Some(true) {
             self.redesenhar();
@@ -25,18 +24,7 @@ impl Central {
         self.ver_tela_cheia();
         self.faixa_frente();
         self.reler_logo();
-        // Se o painel nem chegou a receber o teclado, ele não sabe que você foi para outro lugar.
-        if !frente_nossa()
-            && self.com(|e| {
-                let velho = e.painel.is_some() && !e.fechando && e.agora - self.abriu.get() > 0.4;
-                if velho {
-                    e.fechar_painel();
-                }
-                velho
-            }) == Some(true)
-        {
-            self.redesenhar();
-        }
+        self.largar_teclado(true);
     }
     pub(super) fn chamar(&self, h: isize) {
         if self.com(|e| e.janelas.iter().all(|j| j.h != h)) == Some(true) {
@@ -56,11 +44,12 @@ impl Central {
         }
     }
     pub(super) fn ler_icones(&self) {
+        // Com a barra ocupada eles esperam na fila, em vez de se perder.
         if self.e.try_borrow_mut().is_err() {
-            self.postar(BANDEJA, 0, 0);
+            self.postar(bandeja::CHEGARAM, 0, 0);
             return;
         }
-        let v = ESPERA.with(|e| std::mem::take(&mut *e.borrow_mut()));
+        let v = bandeja::chegaram();
         if v.is_empty() {
             return;
         }
@@ -78,10 +67,7 @@ impl Central {
         };
         let Some((mudou, painel)) = self.com(|e| {
             let antes = forma(e);
-            let mut m = false;
-            for b in v {
-                m |= e.bandeja.receber(&b);
-            }
+            let m = e.bandeja.receber(v);
             (m && forma(e) != antes, m && e.aberto(&Painel::Bandeja))
         }) else {
             return;
@@ -110,6 +96,7 @@ impl Central {
             self.redesenhar();
         }
         self.em(MINUTO, tempo::ate_o_minuto());
+        self.energia();
         // As imagens que se revezam nem sempre avisam.
         self.seguir_parede();
         if self.manda() {
@@ -226,6 +213,21 @@ impl Central {
             self.em(PEDIR, 250);
         }
     }
+    /// O carregador foi ligado ou solto, ou a carga mudou. O Windows avisa da tomada na hora, mas só conta que está carregando um pouco depois,
+    /// e disso não avisa: olha de novo daqui a pouco.
+    fn avisou_energia(&self) {
+        self.energia();
+        self.olhadas.set(OLHADAS);
+        self.em(ENERGIA, OLHAR_DE_NOVO);
+    }
+    pub(super) fn olhar_energia(&self) {
+        self.energia();
+        let n = self.olhadas.get().saturating_sub(1);
+        self.olhadas.set(n);
+        if n > 0 {
+            self.em(ENERGIA, OLHAR_DE_NOVO);
+        }
+    }
     pub(super) fn energia(&self) {
         let b = sistema::bateria();
         if self.com(|e| {
@@ -327,7 +329,7 @@ impl Central {
             }
             ponteiro::ANDOU => self.faixa_ponteiro(),
             ajudante::LIGOU => self.faixa_reler(),
-            BANDEJA => self.ler_icones(),
+            bandeja::CHEGARAM => self.ler_icones(),
             SAIU => self.em(if w == 1 { RECOLHER_DOCA } else { RECOLHER }, 500),
             CHEGOU => {
                 if self.com(|e| e.receber()) == Some(true) {
@@ -384,6 +386,7 @@ impl Central {
                 self.armados.set(self.armados.get() & !(1u32.checked_shl(w as u32).unwrap_or(0)));
                 match w {
                     MINUTO => self.minuto(),
+                    ENERGIA => self.olhar_energia(),
                     JANELAS => {
                         self.reler();
                         self.ver_tela_cheia();
@@ -429,7 +432,7 @@ impl Central {
             _ if m == winshell::atalhos::aviso() => teclado::reler(),
             _ if m == voz::recado::aviso() => {
                 teclado::reler();
-                self.voz_caiu.set(0);
+                self.voz_aberta.set(Default::default());
                 self.em(VOZ, 300);
             }
             _ if m == winshell::rolagem::aviso() => {
@@ -446,8 +449,9 @@ impl Central {
                 }
             }
             WM_POWERBROADCAST => {
-                self.energia();
+                self.avisou_energia();
                 if w as u32 == PBT_APMRESUMEAUTOMATIC {
+                    teclado::refazer();
                     self.minuto();
                     self.lugar();
                 }
@@ -484,7 +488,7 @@ impl Central {
             }
             let t = self.bandeja.replace(HWND::default());
             if !t.is_invalid() {
-                let _ = DestroyWindow(t);
+                bandeja::fechar(t);
             }
             if self.manda() {
                 nativa::devolver();

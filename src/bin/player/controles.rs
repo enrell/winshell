@@ -25,6 +25,12 @@ pub fn sinal(d: &Desenho, (x, y): (f32, f32), r: f32, c: f32, cor: Cor) {
     d.poligono(&[p(e, m(-0.455, -0.95)), p(w, m(0.0, -0.95)), p(w, m(0.0, 0.95)), p(e, m(0.455, 0.95))], cor);
 }
 
+/// Dois botões do mesmo tamanho, lado a lado nesta largura, mostram os nomes inteiros?
+fn cabem_dois(q: &Quadro, l: f32, a: &str, b: &str) -> bool {
+    let e = Estilo::novo(14.0).forte();
+    q.d.largura(a, &e).max(q.d.largura(b, &e)) + 28.0 <= (l - 12.0) / 2.0
+}
+
 impl Player {
     /// O vídeo inteiro é um botão: clique toca e pausa, dois cliques enchem a tela, arrastar move a janela. Devolve o quanto os controles estão à mostra.
     pub fn superficie(&mut self, q: &mut Quadro, r: Ret) -> f32 {
@@ -55,7 +61,10 @@ impl Player {
         let fica = !self.video() || self.estado != Estado::Pronto || !self.tocando() || self.arrasta.is_some() || self.menu.is_some() || self.sobre && !fora || self.ver_fila || q.foco_visivel();
         let mostra = fica || parado < if fora { 0.6 } else { FICA };
         if !mostra {
-            if s.sobre {
+            // Escondidos, não há aonde o Tab ir: ele os traz de volta.
+            q.quer_tab();
+            // Com outro programa em uso, o ponteiro é dele: fica à vista mesmo parado sobre o vídeo.
+            if s.sobre && q.janela_ativa() {
                 q.cursor(Cursor::Nenhum);
             }
         } else if !fica {
@@ -112,7 +121,8 @@ impl Player {
         }
         let nome = self.nome();
         let e = Estilo::novo(14.0).forte();
-        let conta = if self.fila.itens.len() > 1 { format!("{}/{}", self.fila.atual + 1, self.fila.itens.len()) } else { String::new() };
+        // Espremido pela fila aberta, o nome vale mais do que a conta, que a própria fila já mostra.
+        let conta = if self.fila.itens.len() > 1 && b.l > 160.0 { format!("{}/{}", self.fila.atual + 1, self.fila.itens.len()) } else { String::new() };
         let lc = if conta.is_empty() { 0.0 } else { q.d.largura(&conta, &Estilo::novo(13.0)) + 12.0 };
         if video {
             let c = b.esq((q.d.largura(&nome, &e) + 34.0 + lc).min(b.l));
@@ -137,26 +147,32 @@ impl Player {
 
     fn tempo(&mut self, q: &mut Quadro, linha: Ret, tela: Ret) {
         let t = q.t;
-        let (dura, pos) = (self.duracao(), self.posicao());
+        let (total, pos, preso) = (self.duracao(), self.posicao(), self.preso());
+        let dura = total.unwrap_or(0.0);
         let e = Estilo::novo(13.0).meio();
-        let largo = if dura >= 3600.0 { 62.0 } else { 46.0 };
+        let largo = if dura.max(pos) >= 3600.0 { 62.0 } else { 46.0 };
         let mut r = linha;
         q.d.texto(r.esq(largo), &horas(pos), &e, t.texto);
         // O lado direito troca entre o total e o que falta.
         let d = r.dir(largo + 6.0);
-        let s = q.tocar(id("total"), d, Papel::Botao, if self.resta { t!("Show total time") } else { t!("Show time left") });
-        self.resta ^= s.clicou;
-        q.d.texto(d, &if self.resta { format!("-{}", horas(dura - pos)) } else { horas(dura) }, &e.direita(), if s.sobre { t.texto } else { t.fraco });
-        q.marca_foco(&s, t.raio(6.0));
+        if total.is_some() {
+            let s = q.tocar(id("total"), d, Papel::Botao, if self.resta { t!("Show total time") } else { t!("Show time left") });
+            self.resta ^= s.clicou;
+            q.d.texto(d, &if self.resta { format!("-{}", horas(dura - pos)) } else { horas(dura) }, &e.direita(), if s.sobre { t.texto } else { t.fraco });
+            q.marca_foco(&s, t.raio(6.0));
+        }
         let r = r.recuar_xy(6.0, 0.0);
         let k = id("linha do tempo");
-        let s = q.tocar(k, r, Papel::Deslizador, t!("Position|in the video"));
         let frac = if dura > 0.0 { (pos / dura).clamp(0.0, 1.0) } else { 0.0 } as f32;
-        q.estado(k, EstadoPeca::Valor(frac));
+        // Sem poder pular, a linha só mostra onde está.
+        let s = if preso { Resposta::default() } else { q.tocar(k, r, Papel::Deslizador, t!("Position|in the video")) };
+        if !preso {
+            q.estado(k, EstadoPeca::Valor(frac));
+        }
         let g = q.liga(id((k, "g")), (s.sobre || s.segura) && dura > 0.0, SALTO);
         let onde = |x: f32| ((x - r.x) / r.l.max(1.0)).clamp(0.0, 1.0) as f64 * dura;
         if dura > 0.0 && matches!(self.estado, Estado::Pronto | Estado::Acabou) {
-            if let (true, Some(p)) = (s.segura, q.rato()) {
+            if let (true, true, Some(p)) = (s.segura, self.soltou, q.rato()) {
                 let x = onde(p.0);
                 if self.arrasta != Some(x) {
                     self.arrasta = Some(x);
@@ -167,7 +183,7 @@ impl Player {
             }
             if s.soltou {
                 if let Some(x) = self.arrasta.take() {
-                    self.pular(x);
+                    self.soltar(x);
                 }
             }
             if let Some(v) = q.valor_pedido(k) {
@@ -175,7 +191,11 @@ impl Player {
             }
         }
         if !s.segura {
-            self.arrasta = None;
+            // O arraste foi interrompido, por outra janela por exemplo: vale o lugar em que estava.
+            if let Some(x) = self.arrasta.take() {
+                self.soltar(x);
+            }
+            self.soltou = true;
         }
         q.marca_foco(&s, t.raio(6.0));
         let a = 4.0 + 5.0 * g;
@@ -183,7 +203,9 @@ impl Player {
         q.d.caixa(trilho, a / 2.0, t.texto.alfa(0.28));
         let x = r.l * frac;
         q.d.caixa(ret(trilho.x, trilho.y, x.max(a.min(r.l)), a), a / 2.0, t.destaque);
-        q.d.circulo((r.x + x, r.meio().1), 5.0 + 4.0 * g, t.destaque);
+        if !preso {
+            q.d.circulo((r.x + x, r.meio().1), 5.0 + 4.0 * g, t.destaque);
+        }
         if s.sobre || s.segura {
             if let Some(p) = q.rato().filter(|_| dura > 0.0) {
                 self.sob_o_ponteiro(q, p.0.clamp(r.x, r.direita()), onde(p.0), linha.y, tela);
@@ -224,6 +246,8 @@ impl Player {
             // Estreita: o meio passa a ser o que sobra entre o som e os botões da direita.
             mx = (r.x + 30.0 + r.direita() - 112.0) / 2.0;
         }
+        // Dos do meio aparecem os que couberem: com a fila aberta em uma janela pequena, sobra lugar só para tocar.
+        let cabe = |meia: f32| mx - meia >= r.x + 30.0 && mx + meia <= r.direita() - 110.0;
         // No meio, o principal: um quadrado que vira círculo quando toca.
         let toca = self.tocando() || self.estado == Estado::Abrindo && self.quer_tocar;
         let p = ret(mx - 23.0, my - 23.0, 46.0, 46.0);
@@ -244,8 +268,16 @@ impl Player {
             self.fazer(q, Acao::Tocar);
             self.eco = None;
         }
+        let preso = self.preso();
         for (x, icone, nome, d) in [(mx - 71.0, ic::VOLTAR_10, t!("Back 10 seconds"), -10.0), (mx + 33.0, ic::AVANCAR_10, t!("Forward 10 seconds"), 10.0)] {
+            if !cabe(71.0) {
+                break;
+            }
             let c = b(x);
+            if preso {
+                q.icone_apagado(c, icone);
+                continue;
+            }
             let k = id(("dez", d < 0.0));
             let s = q.tocar(k, c, Papel::Botao, nome);
             let g = q.liga(id((k, "g")), s.sobre, FIRME);
@@ -263,8 +295,11 @@ impl Player {
                 self.eco = None;
             }
         }
-        let (antes, depois) = (self.fila.vizinho(-1).is_some() || self.posicao() >= 4.0, self.fila.vizinho(1).is_some());
+        let (antes, depois) = (self.fila.vizinho(-1).is_some() || self.posicao() >= 4.0, self.proximo().is_some());
         for (x, icone, nome, a, pode) in [(mx - 113.0, ic::ANTERIOR, t!("Previous"), Acao::Anterior, antes), (mx + 75.0, ic::PROXIMA, t!("Next"), Acao::Proximo, depois)] {
+            if !cabe(113.0) {
+                break;
+            }
             if !pode {
                 q.icone_apagado(b(x), icone);
             } else if q.botao_icone(id(("vizinho", x < mx)), b(x), icone, nome, false).clicou {
@@ -399,9 +434,14 @@ impl Player {
         }
         let mut b = c.topo(44.0);
         if proximo.is_some() {
-            let w = (b.l - 12.0) / 2.0;
+            let dois = cabem_dois(q, b.l, t!("Play again"), t!("Play next"));
+            let w = if dois { (b.l - 12.0) / 2.0 } else { b.l };
             if q.botao(id("fim próximo"), b.dir(w), t!("Play next"), Botao::Principal) {
                 self.fazer(q, Acao::Proximo);
+            }
+            if !dois {
+                // "Tocar de novo" continua nos controles.
+                return;
             }
             b.dir(12.0);
         } else {
@@ -414,32 +454,57 @@ impl Player {
     pub fn falha(&mut self, q: &mut Quadro, r: Ret, m: Motivo) {
         let (titulo, texto) = match m {
             Motivo::Formato => (t!("Windows can't play this file"), t!("It uses a format this PC doesn't have, or the file is damaged. Another player may be able to open it.")),
-            Motivo::Leitura => (t!("Couldn't open this file"), t!("It may have been moved or deleted, or you may not have permission to open it.")),
+            Motivo::Leitura => (t!("Couldn't read this file"), t!("It may have been moved or deleted, its disk may have been removed, or you may not have permission to open it.")),
+            Motivo::Placa | Motivo::Tocador => (t!("Windows couldn't start playing"), t!("Close some programs and try again. If it keeps happening, restart the PC.")),
             Motivo::SemMidia => (t!("This Windows came without media support"), t!("Install the Media Feature Pack in Settings, Optional features, then open the player again.")),
         };
         let branco = BRANCO.fixa();
         let l = 460.0f32.min(r.l - 48.0);
-        let e = Estilo::novo(15.0).linhas().centro();
-        let at = q.d.altura(texto, &e, l);
-        let et = Estilo::novo(24.0).negrito().linhas().centro();
-        let ah = q.d.altura(titulo, &et, l);
-        let mut c = r.centro(l, ah + at + 44.0 + 36.0).mover(0.0, -30.0);
+        // O que há entre o nome e os controles.
+        let mut livre = r;
+        livre.topo(MARGEM + 52.0);
+        livre.baixo(ALTO + 8.0);
+        let medir = |tt: f32, te: f32| {
+            let (et, e) = (Estilo::novo(tt).negrito().linhas().centro(), Estilo::novo(te).linhas().centro());
+            let (ah, at) = (q.d.altura(titulo, &et, l), q.d.altura(texto, &e, l));
+            (et, e, ah, at, ah + at + 36.0 + 44.0)
+        };
+        // Em uma janela pequena, letras menores; e sem lugar nem assim, só o título e o que fazer.
+        let mut medidas = medir(24.0, 15.0);
+        if medidas.4 > livre.a {
+            medidas = medir(18.0, 13.0);
+        }
+        let (et, e, ah, at, alto) = medidas;
+        let explica = alto <= livre.a;
+        let mut c = r.centro(l, if explica { alto } else { ah + 16.0 + 44.0 }).mover(0.0, -30.0).prender(&livre);
         q.d.texto(c.topo(ah), titulo, &et, branco);
-        c.topo(12.0);
-        q.d.texto(c.topo(at), texto, &e, branco.alfa(0.8));
-        c.topo(24.0);
+        if explica {
+            c.topo(12.0);
+            q.d.texto(c.topo(at), texto, &e, branco.alfa(0.8));
+            c.topo(24.0);
+        } else {
+            c.topo(16.0);
+        }
         let mut b = c.topo(44.0);
-        let segundo = self.fila.vizinho(1).is_some();
-        if m == Motivo::Formato {
+        let primeiro = match m {
+            Motivo::Formato => Some((t!("Open with another app"), Acao::AbrirCom)),
+            Motivo::SemMidia => None,
+            // O disco pode voltar, e a placa de vídeo também.
+            Motivo::Leitura | Motivo::Placa | Motivo::Tocador => Some((t!("Try again"), Acao::DeNovo)),
+        };
+        let sozinho = primeiro.is_none();
+        // Sem lugar para os dois, o próximo continua na fila e na tecla N.
+        let segundo = self.fila.vizinho(1).is_some() && primeiro.as_ref().is_none_or(|p| cabem_dois(q, b.l, p.0, t!("Play next")));
+        if let Some((nome, a)) = primeiro {
             let w = if segundo { (b.l - 12.0) / 2.0 } else { b.l.min(240.0) };
             let r = if segundo { b.esq(w) } else { b.centro(w, 44.0) };
-            if q.botao(id("falha outro"), r, t!("Open with another app"), Botao::Principal) {
-                self.fazer(q, Acao::AbrirCom);
+            if q.botao(id("falha outro"), r, nome, Botao::Principal) {
+                self.fazer(q, a);
             }
             b.esq(12.0);
         }
         if segundo {
-            let r = if m == Motivo::Formato { b } else { b.centro(200.0, 44.0) };
+            let r = if sozinho { b.centro(200.0, 44.0) } else { b };
             if q.botao(id("falha próximo"), r, t!("Play next"), Botao::Comum) {
                 self.fazer(q, Acao::Proximo);
             }

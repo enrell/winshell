@@ -70,6 +70,8 @@ fn percorrer(local: &Local, parar: &Parar, f: &mut dyn FnMut(Item) -> bool) -> s
             computador(parar, f);
             Ok(())
         }
+        // A Lixeira e a rede são de quem usa o PC: nos testes, vazias.
+        Local::Lixeira | Local::Rede | Local::Casca { .. } if cfg!(test) => Ok(()),
         Local::Lixeira => casca("shell:RecycleBinFolder", parar, true, f).map_err(|e| Falha::de(&e)),
         Local::Rede => casca("shell:NetworkPlacesFolder", parar, false, f).map_err(|e| Falha::de(&e)),
         Local::Casca { endereco, .. } => casca(endereco, parar, false, f).map_err(|e| Falha::de(&e)),
@@ -87,7 +89,8 @@ fn de_achado(d: &WIN32_FIND_DATAW) -> Option<Item> {
     }
     let pasta = d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
     let tam = if pasta { 0 } else { (d.nFileSizeHigh as u64) << 32 | d.nFileSizeLow as u64 };
-    Some(Item::novo(nome, pasta, tam, tempo(d.ftLastWriteTime), tempo(d.ftCreationTime), d.dwFileAttributes))
+    let i = Item::novo(nome, pasta, tam, tempo(d.ftLastWriteTime), tempo(d.ftCreationTime), d.dwFileAttributes);
+    Some(Item { ponte: ponte(d.dwFileAttributes, d.dwReserved0), ..i })
 }
 /// Um nome da pasta como o disco o guarda, antes de virar `Item`.
 pub struct Cru<'a> {
@@ -98,15 +101,20 @@ pub struct Cru<'a> {
     pub ocupa: u64,
     pub modif: i64,
     pub criado: i64,
-    /// O tipo do desvio, quando o item é um atalho de pasta.
-    pub desvio: u32,
+    /// Ver `Item::ponte`.
+    pub ponte: bool,
 }
 impl Cru<'_> {
     pub fn pasta(&self) -> bool {
         self.atrib & FILE_ATTRIBUTE_DIRECTORY.0 != 0
     }
+    /// Ver `Item::entra`.
+    pub fn entra(&self) -> bool {
+        self.pasta() && !self.ponte && self.atrib & SO_NA_NUVEM == 0
+    }
     pub fn item(&self, nome: String) -> Item {
-        Item::sem_chave(nome, self.pasta(), if self.pasta() { 0 } else { self.tam }, self.modif, self.criado, self.atrib)
+        let i = Item::sem_chave(nome, self.pasta(), if self.pasta() { 0 } else { self.tam }, self.modif, self.criado, self.atrib);
+        Item { ponte: self.ponte, ..i }
     }
 }
 /// Espaço para `cru`: 64 KB, o maior pedaço que todo disco e toda rede aceitam.
@@ -150,7 +158,8 @@ pub fn cru(p: &Path, espaco: &mut [u64], f: &mut dyn FnMut(Cru) -> bool) -> std:
                         ocupa: i.AllocationSize.max(0) as u64,
                         modif: i.LastWriteTime,
                         criado: i.CreationTime,
-                        desvio: if i.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 { i.EaSize } else { 0 },
+                        // Nos desvios, este campo traz o tipo deles.
+                        ponte: ponte(i.FileAttributes, i.EaSize),
                     };
                     if !f(c) {
                         return Ok(());
@@ -422,6 +431,43 @@ mod testes {
         assert!(w.is_empty());
         assert_eq!(Falha::de(&ler(&base.join("nao existe"), &mut w).unwrap_err()), Falha::NaoExiste);
         std::fs::remove_dir_all(longo(&base)).unwrap();
+    }
+    /// A lista em pedaços, a de discos que não sabem responder assim e a de um arquivo só dizem o mesmo de cada nome.
+    #[test]
+    fn os_tres_jeitos_de_ler_concordam() {
+        use crate::operacoes::provas::{juncao, Mesa};
+        let m = Mesa::nova("listar", &[("a.txt", "12345"), ("vazio", ""), ("pasta/dentro.txt", "x"), (" espaço 😀.JPG", "1"), ("só leitura.zip", "zip")]);
+        std::fs::write(longo(&m.join("x.")), "ponto").unwrap();
+        juncao(&m.join("elo"), &m.join("pasta"));
+        let marcar = |a| ["só leitura.zip", "pasta"].map(|n| unsafe { SetFileAttributesW(&largo(&m.join(n)), a) }.unwrap());
+        marcar(FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN);
+        let ver = |ler: &dyn Fn(&mut dyn FnMut(Item) -> bool) -> Result<()>| {
+            let mut v = vec![];
+            ler(&mut |i| {
+                v.push((i.nome, i.pasta, i.tam, i.modif, i.criado, i.atrib, i.ponte, i.tipo));
+                true
+            })
+            .unwrap();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v
+        };
+        let p = Parar::default();
+        let v = ver(&|f| pasta(&m, &p, f));
+        assert_eq!(v.iter().filter(|i| i.6).map(|i| i.0.as_str()).collect::<Vec<_>>(), ["elo"]);
+        assert_eq!(v.len(), 7);
+        assert_eq!(v, ver(&|f| pasta_devagar(&m, &p, f)));
+        assert_eq!(v, ver(&|f| Ok(v.iter().for_each(|i| assert!(f(um(&m.join(&i.0)).unwrap()))))));
+        // Parar no meio para mesmo, nos dois.
+        for ler in [pasta, pasta_devagar] {
+            let mut n = 0;
+            ler(&m, &p, &mut |_| {
+                n += 1;
+                false
+            })
+            .unwrap();
+            assert_eq!(n, 1);
+        }
+        marcar(FILE_ATTRIBUTE_NORMAL);
     }
 }
 

@@ -138,18 +138,36 @@ impl Corte {
 /// Gira um ponto em sentido horário (o eixo y desce).
 fn girar((x, y): (f64, f64), graus: f64) -> (f64, f64) { let (s, c) = graus.to_radians().sin_cos(); (x * c - y * s, x * s + y * c) }
 
+/// O maior lado que uma foto pode ganhar.
+pub const LADO_MAXIMO: u32 = 30_000;
+
+/// Um tamanho pedido: a medida que a foto tinha nessa hora e a que a pessoa quis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tamanho { pub de: (u32, u32), pub para: (u32, u32) }
+
+impl Tamanho {
+    /// A medida final de uma foto que agora tem `m`. O que foi cortado depois do pedido fica na mesma escala, sem deformar.
+    fn sobre(&self, m: (u32, u32)) -> (u32, u32) {
+        if m == self.de { return self.para; }
+        let (l, a) = (m.0 as f64 * self.para.0 as f64 / self.de.0.max(1) as f64, m.1 as f64 * self.para.1 as f64 / self.de.1.max(1) as f64);
+        let k = (LADO_MAXIMO as f64 / l.max(a)).min(1.0);
+        (((l * k).round() as u32).max(1), ((a * k).round() as u32).max(1))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Edicao {
     pub giro: Giro,
     /// Inclinação em graus, para nivelar o horizonte.
     pub nivel: f32,
+    /// Como a pessoa o deixou. O nível pode pedir um menor: o que vale é `corte_real`.
     pub corte: Option<Corte>,
     /// De -1 a 1.
     pub luz: f32,
     pub contraste: f32,
     pub saturacao: f32,
     pub calor: f32,
-    pub tamanho: Option<(u32, u32)>,
+    pub tamanho: Option<Tamanho>,
 }
 
 impl Edicao {
@@ -163,11 +181,22 @@ impl Edicao {
         self.corte.unwrap_or(Corte::inteiro(m)).encaixar(self.nivel as f64, m)
     }
     /// Medida final, como ficará no arquivo.
-    pub fn medida(&self, orig: (u32, u32)) -> (u32, u32) { self.tamanho.unwrap_or_else(|| self.sem_tamanho(orig)) }
+    pub fn medida(&self, orig: (u32, u32)) -> (u32, u32) { let m = self.sem_tamanho(orig); self.tamanho.map_or(m, |t| t.sobre(m)) }
     pub fn sem_tamanho(&self, orig: (u32, u32)) -> (u32, u32) {
         if self.corte.is_none() && self.nivel == 0.0 { return self.girada(orig); }
         let c = self.corte_real(orig);
         ((c.l.round() as u32).max(1), (c.a.round() as u32).max(1))
+    }
+    /// Inclina a foto. O corte fica guardado como a pessoa o fez, e por isso voltar a zero o devolve inteiro. Sem nenhum, começa pelo maior da
+    /// proporção escolhida.
+    pub fn nivelar(&mut self, graus: f32, razao: Option<f64>, orig: (u32, u32)) {
+        self.nivel = graus;
+        if let (None, Some(r)) = (self.corte, razao) { self.corte = Some(Corte::maior(r, 0.0, self.girada(orig))); }
+    }
+    /// Pede um tamanho. O que a foto já tem não é pedido nenhum.
+    pub fn por_tamanho(&mut self, para: (u32, u32), orig: (u32, u32)) {
+        let de = self.sem_tamanho(orig);
+        self.tamanho = (para != de).then_some(Tamanho { de, para });
     }
     /// Gira ou espelha o que se vê, levando o corte e o nível junto.
     pub fn girar(&mut self, g: Giro) {
@@ -177,7 +206,7 @@ impl Edicao {
             for _ in 0..g.quartos % 4 { *c = Corte { cx: -c.cy, cy: c.cx, l: c.a, a: c.l }; }
         }
         if g.espelho { self.nivel = -self.nivel; }
-        if g.deitado() { self.tamanho = self.tamanho.map(|(l, a)| (a, l)); }
+        if g.deitado() { self.tamanho = self.tamanho.map(|t| Tamanho { de: (t.de.1, t.de.0), para: (t.para.1, t.para.0) }); }
     }
 }
 
@@ -349,6 +378,75 @@ mod testes {
         let m = aplicar(&marcada(5, 4), &Edicao { corte: Some(Corte::de_lados(-2.0, -2.0, 2.0, 2.0)), ..Default::default() }, (10, 8), true);
         assert_eq!((m.l, m.a), (2, 2));
         assert_eq!(em(&m, 0, 0), [2, 1]);
+    }
+    #[test]
+    fn corte_depois_do_tamanho_nao_deforma() {
+        let m = (6000, 4000);
+        let mut e = Edicao::default();
+        e.por_tamanho((1500, 1000), m);
+        assert_eq!(e.medida(m), (1500, 1000));
+        // Um quadrado de 2000 continua quadrado, na escala que a pessoa pediu.
+        e.corte = Some(Corte::de_lados(-1000.0, -1000.0, 1000.0, 1000.0));
+        assert_eq!(e.medida(m), (500, 500));
+        e.corte = Some(Corte::de_lados(-1000.0, -500.0, 1000.0, 1500.0 / 2.0));
+        assert_eq!(e.medida(m), (500, 313));
+        e.girar(Giro { quartos: 1, espelho: false });
+        assert_eq!(e.medida(m), (313, 500));
+        // Pedido de novo, vale o número exato; sem o corte, a mesma escala.
+        e.por_tamanho((626, 1000), m);
+        assert_eq!(e.medida(m), (626, 1000));
+        e.corte = None;
+        assert_eq!(e.medida(m), (2003, 3000));
+        // Ampliar um pedacinho e depois tirar o corte não pede uma imagem que não cabe na memória.
+        let mut e = Edicao { corte: Some(Corte::de_lados(-5.0, -5.0, 5.0, 5.0)), ..Default::default() };
+        e.por_tamanho((20_000, 20_000), m);
+        e.corte = None;
+        assert_eq!(e.medida(m), (LADO_MAXIMO, LADO_MAXIMO * 2 / 3));
+        // O que a foto já tem não é mudança.
+        let mut e = Edicao::default();
+        e.por_tamanho(m, m);
+        assert!(e.nenhuma());
+    }
+    /// Edições ao acaso, em qualquer ordem: a escala dos dois lados é sempre a do último pedido, e nada some.
+    #[test]
+    fn tamanho_e_corte_em_qualquer_ordem() {
+        let mut s = 5u32; let mut sorte = |n: u32| { s ^= s << 13; s ^= s >> 17; s ^= s << 5; (s >> 3) % n };
+        for _ in 0..400 {
+            let m = (200 + sorte(6000), 200 + sorte(6000));
+            let (mut e, mut escala) = (Edicao::default(), 1.0);
+            for _ in 0..8 {
+                match sorte(5) {
+                    0 => { let (l, a) = (100.0 + sorte(m.0) as f64, 100.0 + sorte(m.1) as f64); e.corte = Some(Corte { cx: sorte(90) as f64, cy: -(sorte(90) as f64), l, a }); }
+                    1 => e.nivelar(sorte(300) as f32 / 10.0 - 15.0, None, m),
+                    2 => e.girar(Giro { quartos: sorte(4) as u8, espelho: sorte(2) == 1 }),
+                    3 => e.corte = None,
+                    _ => { escala = [0.25, 0.5, 1.0, 2.0][sorte(4) as usize]; let c = e.sem_tamanho(m); e.por_tamanho(((c.0 as f64 * escala).round() as u32, (c.1 as f64 * escala).round() as u32), m); }
+                }
+                let (c, f) = (e.sem_tamanho(m), e.medida(m));
+                for (c, f) in [(c.0, f.0), (c.1, f.1)] { assert!((f as f64 - c as f64 * escala).abs() <= 1.0 + c as f64 * 0.01, "{e:?} de {m:?}: {c} virou {f}, e a escala é {escala}"); }
+            }
+        }
+    }
+    #[test]
+    fn voltar_o_nivel_devolve_o_corte() {
+        let m = (1000, 800);
+        for (corte, razao) in [(Corte::inteiro(m), None), (Corte::de_lados(-450.0, -380.0, 300.0, 390.0), None), (Corte::de_lados(50.0, -300.0, 450.0, 0.0), Some(4.0 / 3.0))] {
+            let mut e = Edicao { corte: Some(corte), ..Default::default() };
+            let antes = e.medida(m);
+            e.nivelar(10.0, razao, m);
+            assert!(e.corte_real(m).cabe(10.0, m));
+            e.nivelar(0.0, razao, m);
+            assert_eq!((e.corte_real(m), e.medida(m)), (corte, antes));
+        }
+        // Sem corte nenhum, zero é como estava; com uma proporção, o maior dela, sem canto vazio.
+        let mut e = Edicao::default();
+        e.nivelar(7.0, None, m);
+        assert!(e.medida(m).0 < 1000);
+        e.nivelar(0.0, None, m);
+        assert!(e.nenhuma());
+        e.nivelar(7.0, Some(1.0), m);
+        assert_eq!(e.corte_real(m), Corte::maior(1.0, 0.0, m).encaixar(7.0, m));
+        assert!((e.corte_real(m).l - Corte::maior(1.0, 7.0, m).l).abs() < 1e-6);
     }
     #[test]
     fn corte_acompanha_o_giro() {

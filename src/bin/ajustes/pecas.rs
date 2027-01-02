@@ -107,8 +107,16 @@ impl Linhas {
         let e = Estilo::novo(20.0).negrito();
         q.d.texto(r, nome, &e, q.t.texto);
         if !conta.is_empty() {
-            let l = q.d.largura(nome, &e) + 12.0;
-            q.d.texto(ret(r.x + l, r.y + 2.0, r.l - l, r.a), conta, &Estilo::novo(14.0), q.t.fraco);
+            let (l, ec) = (q.d.largura(nome, &e) + 12.0, Estilo::novo(14.0));
+            if q.d.largura(conta, &ec) + 1.0 <= r.l - l {
+                q.d.texto(ret(r.x + l, r.y + 2.0, r.l - l, r.a), conta, &ec, q.t.fraco);
+            } else {
+                // Não cabe ao lado do título: vai embaixo, inteiro.
+                let ec = ec.linhas();
+                let a = q.d.altura(conta, &ec, r.l);
+                q.d.texto(ret(r.x, r.base() + 2.0, r.l, a), conta, &ec, q.t.fraco);
+                self.y += a + 6.0;
+            }
         }
         self.y += 36.0;
     }

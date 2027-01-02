@@ -90,6 +90,33 @@ fn troca(atual: &str, principal: &str, nova: &str, certeza: f32, segundos: f32) 
     };
     nova != atual && certeza >= pede
 }
+/// Um modelo aberto e os ditados dele, como o servidor os vê. Nos testes, um de mentira.
+trait Modelo {
+    type Fala<'m>: Fala
+    where
+        Self: 'm;
+    fn ditado(&self) -> Self::Fala<'_>;
+    /// A placa deixou de responder: o que saiu depois disso não vale.
+    fn placa_parou(&self) -> bool;
+}
+trait Fala {
+    fn por(&mut self, som: &[f32]);
+    /// O texto até agora, enquanto você ainda fala.
+    fn previa(&mut self) -> String;
+    fn terminar(&mut self) -> String;
+    fn lingua(&self) -> &'static str;
+    /// Tudo o que chegou, para recomeçar em outro lugar.
+    fn devolver(&mut self) -> Vec<f32>;
+}
+impl Modelo for Motor {
+    type Fala<'m> = Ditado<'m>;
+    fn ditado(&self) -> Ditado<'_> {
+        Ditado::novo(self)
+    }
+    fn placa_parou(&self) -> bool {
+        self.m.falha_da_placa().is_some()
+    }
+}
 pub struct Ditado<'m> {
     mo: &'m Motor,
     /// Tudo o que chegou: trocar de língua recomeça daqui.
@@ -103,13 +130,9 @@ pub struct Ditado<'m> {
     prontas: String,
 }
 impl<'m> Ditado<'m> {
-    pub fn novo(mo: &'m Motor) -> Ditado<'m> {
+    fn novo(mo: &'m Motor) -> Ditado<'m> {
         let lingua = mo.linguas[0];
         Ditado { mo, som: vec![], lingua, conferencias: 0, conferido: 0.0, t: transcrever(mo, lingua), prontas: String::new() }
-    }
-    pub fn por(&mut self, som: &[f32]) {
-        self.som.extend_from_slice(som);
-        self.t.push(som);
     }
     fn segundos(&self) -> f32 {
         self.som.len() as f32 / HZ as f32
@@ -141,8 +164,19 @@ impl<'m> Ditado<'m> {
             juntar(&mut self.prontas, &w);
         }
     }
-    /// O texto até agora, enquanto você ainda fala.
-    pub fn previa(&mut self) -> String {
+}
+impl Fala for Ditado<'_> {
+    fn lingua(&self) -> &'static str {
+        self.lingua
+    }
+    fn devolver(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.som)
+    }
+    fn por(&mut self, som: &[f32]) {
+        self.som.extend_from_slice(som);
+        self.t.push(som);
+    }
+    fn previa(&mut self) -> String {
         if self.mo.lid.is_some() && self.conferencias < CONFERE.len() {
             let fala = self.fala();
             let n = CONFERE.iter().filter(|s| fala >= **s).count();
@@ -156,7 +190,7 @@ impl<'m> Ditado<'m> {
         juntar(&mut t, &self.t.previa());
         limpar(&t)
     }
-    pub fn terminar(&mut self) -> String {
+    fn terminar(&mut self) -> String {
         // Com mais fala desde a última conferência a resposta pode ser outra; depois de seis segundos, não muda mais.
         if self.mo.lid.is_some() && self.conferido < CONFERE[CONFERE.len() - 1] {
             let fala = self.fala();
@@ -190,16 +224,17 @@ fn limpar(t: &str) -> String {
 }
 
 // O servidor ------------------------------------------------------------------------------------------------------------------
+#[derive(Debug, PartialEq)]
 enum Fim {
     Sair,
     /// A placa parou no meio: o som de cada ditado sem resposta, e se o último ainda está sendo falado.
     Trocar(Vec<f32>, bool),
 }
-fn atender(mo: &Motor, rx: &Receiver<Pedido>, w: &mut impl Write, espera: Option<Duration>, resto: Option<(Vec<f32>, bool)>) -> io::Result<Fim> {
-    let mut d: Option<Ditado> = None;
+fn atender<M: Modelo>(mo: &M, rx: &Receiver<Pedido>, w: &mut impl Write, espera: Option<Duration>, resto: Option<(Vec<f32>, bool)>) -> io::Result<Fim> {
+    let mut d: Option<M::Fala<'_>> = None;
     let mut terminar = false;
     if let Some((som, falando)) = resto {
-        let mut x = Ditado::novo(mo);
+        let mut x = mo.ditado();
         x.por(&som);
         d = Some(x);
         terminar = !falando;
@@ -209,10 +244,10 @@ fn atender(mo: &Motor, rx: &Receiver<Pedido>, w: &mut impl Write, espera: Option
         if std::mem::take(&mut terminar) {
             if let Some(mut x) = d.take() {
                 let t = x.terminar();
-                if mo.m.falha_da_placa().is_some() {
-                    return Ok(Fim::Trocar(x.som, false));
+                if mo.placa_parou() {
+                    return Ok(Fim::Trocar(x.devolver(), false));
                 }
-                Resposta::Texto(x.lingua.into(), t).escrever(w)?;
+                Resposta::Texto(x.lingua().into(), t).escrever(w)?;
             }
             continue;
         }
@@ -224,7 +259,7 @@ fn atender(mo: &Motor, rx: &Receiver<Pedido>, w: &mut impl Write, espera: Option
         };
         match p {
             Ok(Pedido::Comecar) => {
-                d = Some(Ditado::novo(mo));
+                d = Some(mo.ditado());
                 proxima = Instant::now() + PREVIA;
             }
             Ok(Pedido::Audio(a)) => {
@@ -239,11 +274,11 @@ fn atender(mo: &Motor, rx: &Receiver<Pedido>, w: &mut impl Write, espera: Option
                 let Some(x) = &mut d else { return Ok(Fim::Sair) };
                 let t0 = Instant::now();
                 let t = x.previa();
-                if mo.m.falha_da_placa().is_some() {
-                    return Ok(Fim::Trocar(std::mem::take(&mut x.som), true));
+                if mo.placa_parou() {
+                    return Ok(Fim::Trocar(x.devolver(), true));
                 }
                 if !t.is_empty() {
-                    Resposta::Previa(x.lingua.into(), t).escrever(w)?;
+                    Resposta::Previa(x.lingua().into(), t).escrever(w)?;
                 }
                 // Num PC lento, no máximo um quinto do tempo vai para as prévias.
                 proxima = Instant::now() + PREVIA.max(t0.elapsed() * 4);
@@ -282,7 +317,11 @@ pub fn servir(so_processador: bool) {
                 Situacao::marcar_falha();
                 (onde, resto) = (Onde::Processador, Some((som, falando)));
             }
-            _ => return,
+            Ok(Fim::Sair) => {
+                let _ = Resposta::Saindo.escrever(&mut w);
+                return;
+            }
+            Err(_) => return,
         }
     }
 }
@@ -337,6 +376,128 @@ fn de_wav(b: &[u8]) -> Option<Vec<f32>> {
 #[cfg(test)]
 mod testes {
     use super::*;
+    use std::{cell::Cell, sync::mpsc::Sender};
+
+    /// Escreve cada número que ouve. Depois de tantas contas, a placa dele para.
+    struct Falso {
+        contas: Cell<u32>,
+        /// Na primeira prévia, estes pedidos chegam.
+        depois: Cell<Vec<Pedido>>,
+        tx: Cell<Option<Sender<Pedido>>>,
+    }
+    struct Dito<'m>(&'m Falso, Vec<f32>);
+    impl Dito<'_> {
+        fn texto(&self) -> String {
+            self.0.contas.set(self.0.contas.get().saturating_sub(1));
+            if self.0.placa_parou() { String::new() } else { self.1.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ") }
+        }
+    }
+    impl Modelo for Falso {
+        type Fala<'m> = Dito<'m>;
+        fn ditado(&self) -> Dito<'_> {
+            Dito(self, vec![])
+        }
+        fn placa_parou(&self) -> bool {
+            self.contas.get() == 0
+        }
+    }
+    impl Fala for Dito<'_> {
+        fn por(&mut self, som: &[f32]) {
+            self.1.extend_from_slice(som);
+        }
+        fn previa(&mut self) -> String {
+            // Os pedidos da vez, e quem pedia se foi.
+            if let Some(tx) = self.0.tx.take() {
+                for p in self.0.depois.take() {
+                    tx.send(p).unwrap();
+                }
+            }
+            self.texto()
+        }
+        fn terminar(&mut self) -> String {
+            self.texto()
+        }
+        fn lingua(&self) -> &'static str {
+            "pt"
+        }
+        fn devolver(&mut self) -> Vec<f32> {
+            std::mem::take(&mut self.1)
+        }
+    }
+    fn som(n: u32) -> Pedido {
+        Pedido::Audio(vec![n as f32])
+    }
+    /// Atende `antes`, e `depois` a partir da primeira prévia, até quem pedia ir embora. O que respondeu e como acabou.
+    fn responde(contas: u32, antes: Vec<Pedido>, depois: Vec<Pedido>, resto: Option<(Vec<f32>, bool)>) -> (Vec<Resposta>, Fim, Receiver<Pedido>) {
+        let (tx, rx) = channel();
+        for p in antes {
+            tx.send(p).unwrap();
+        }
+        let espera_previa = !depois.is_empty();
+        let m = Falso { contas: Cell::new(contas), depois: Cell::new(depois), tx: Cell::new(espera_previa.then_some(tx)) };
+        let mut saiu = vec![];
+        let fim = atender(&m, &rx, &mut saiu, None, resto).unwrap();
+        let (mut r, mut v) = (&saiu[..], vec![]);
+        while let Some(x) = Resposta::ler(&mut r).unwrap() {
+            v.push(x);
+        }
+        (v, fim, rx)
+    }
+    fn texto(t: &str) -> Resposta {
+        Resposta::Texto("pt".into(), t.into())
+    }
+    #[test]
+    fn atende_na_ordem() {
+        use Pedido::*;
+        // Um jogado fora não deixa nada para o seguinte; terminar sem nada aberto, e som fora de um ditado, não são nada.
+        let v = vec![Terminar, som(9), Comecar, som(1), som(2), Terminar, Terminar, Comecar, som(3), Desistir, som(4), Terminar, Comecar, som(5), Comecar, som(6), Terminar];
+        let (r, fim, _) = responde(99, v, vec![], None);
+        assert_eq!((r, fim), (vec![texto("1 2"), texto("6")], Fim::Sair));
+    }
+    #[test]
+    fn a_previa_vem_sozinha() {
+        let (r, fim, _) = responde(99, vec![Pedido::Comecar, som(1)], vec![som(2), Pedido::Terminar], None);
+        assert_eq!((r, fim), (vec![Resposta::Previa("pt".into(), "1".into()), texto("1 2")], Fim::Sair));
+    }
+    /// A placa para no meio da fala ou no fim: nenhum texto vazio sai, o som volta inteiro, e quem assume continua de onde parou.
+    #[test]
+    fn a_placa_para() {
+        let (r, fim, rx) = responde(1, vec![Pedido::Comecar, som(1)], vec![som(2), Pedido::Terminar, Pedido::Comecar, som(3), Pedido::Terminar], None);
+        assert_eq!((&r[..], &fim), (&[][..], &Fim::Trocar(vec![1.0], true)));
+        let (m, mut saiu) = (Falso { contas: Cell::new(99), depois: Default::default(), tx: Default::default() }, vec![]);
+        assert_eq!(atender(&m, &rx, &mut saiu, None, Some((vec![1.0], true))).unwrap(), Fim::Sair);
+        let mut r = &saiu[..];
+        assert_eq!([(); 3].map(|_| Resposta::ler(&mut r).unwrap()), [Some(texto("1 2")), Some(texto("3")), None]);
+        // No fim: o texto sai logo, sem ninguém pedir de novo.
+        let (r, fim, _) = responde(1, vec![Pedido::Comecar, som(7), Pedido::Terminar], vec![], None);
+        assert_eq!((&r[..], &fim), (&[][..], &Fim::Trocar(vec![7.0], false)));
+        let (r, _, _) = responde(99, vec![], vec![], Some((vec![7.0], false)));
+        assert_eq!(r, [texto("7")]);
+    }
+    #[test]
+    fn sai_depois_de_um_tempo_parado() {
+        let (tx, rx) = channel();
+        tx.send(Pedido::Comecar).unwrap();
+        tx.send(som(1)).unwrap();
+        tx.send(Pedido::Terminar).unwrap();
+        let (m, mut saiu) = (Falso { contas: Cell::new(99), depois: Default::default(), tx: Default::default() }, vec![]);
+        assert_eq!(atender(&m, &rx, &mut saiu, Some(Duration::from_millis(5)), None).unwrap(), Fim::Sair);
+        assert_eq!(Resposta::ler(&mut &saiu[..]).unwrap(), Some(texto("1")));
+    }
+    #[test]
+    fn juntar_as_palavras() {
+        let w = |t: &str, join| Word { text: t.into(), start: 0.0, end: 0.0, join };
+        let mut t = String::new();
+        juntar(&mut t, &[]);
+        assert_eq!(t, "");
+        // Línguas sem espaço grudam uma na outra; o que vem de outro trecho continua a frase.
+        juntar(&mut t, &[w("Olá,", false), w("mundo", false), w(".", true)]);
+        juntar(&mut t, &[w("Tudo", false), w("bem?", false)]);
+        assert_eq!(t, "Olá, mundo. Tudo bem?");
+        let mut t = String::new();
+        juntar(&mut t, &[w("你", true), w("好", true)]);
+        assert_eq!(t, "你好");
+    }
     #[test]
     fn quando_trocar_de_lingua() {
         // "Testando", solto, já foi ouvido como inglês: com pouca fala, só com muita certeza.

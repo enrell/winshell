@@ -37,14 +37,7 @@ impl Disco {
     }
 }
 pub use winshell::ui::gpu::Placa;
-#[derive(Clone, Debug, PartialEq, Default)]
-pub struct Bateria {
-    pub carga: u32,
-    pub na_tomada: bool,
-    pub carregando: bool,
-    /// Minutos, quando o Windows estima.
-    pub resta: Option<u32>,
-}
+pub use winshell::energia::Bateria;
 /// Minutos até apagar a tela e suspender; 0 é nunca.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Espera {
@@ -95,21 +88,35 @@ fn de_fabrica(t: &str) -> bool {
             .iter()
             .any(|r| t.contains(r))
 }
+/// Núcleos e linhas do PC inteiro. A função antiga do Windows só conta até 64 processadores.
 fn nucleos() -> (usize, usize) {
     unsafe {
         let mut n = 0;
-        let _ = GetLogicalProcessorInformation(None, &mut n);
-        let u = size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION>();
-        if n == 0 {
+        let _ = GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut n);
+        // Palavras de 8 bytes, para o endereço servir às estruturas do Windows.
+        let mut v = vec![0u64; n as usize / 8 + 1];
+        if n == 0 || GetLogicalProcessorInformationEx(RelationProcessorCore, Some(v.as_mut_ptr() as _), &mut n).is_err() {
             return (0, 0);
         }
-        let mut v = vec![SYSTEM_LOGICAL_PROCESSOR_INFORMATION::default(); n as usize / u + 1];
-        if GetLogicalProcessorInformation(Some(v.as_mut_ptr()), &mut n).is_err() {
-            return (0, 0);
+        contar_nucleos(std::slice::from_raw_parts(v.as_ptr() as *const u8, (n as usize).min(v.len() * 8)))
+    }
+}
+/// Cada núcleo é um registro de tamanho próprio: o tipo, o tamanho e, adiante, uma máscara por grupo de até 64 processadores.
+fn contar_nucleos(mut b: &[u8]) -> (usize, usize) {
+    let u32_em = |b: &[u8], i: usize| b.get(i..i + 4).map_or(0, |x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize);
+    let (mut c, mut l) = (0, 0);
+    loop {
+        let tam = u32_em(b, 4);
+        if tam < 32 || tam > b.len() {
+            return (c, l);
         }
-        v.truncate(n as usize / u);
-        let c: Vec<_> = v.iter().filter(|p| p.Relationship == RelationProcessorCore).collect();
-        (c.len(), c.iter().map(|p| p.ProcessorMask.count_ones() as usize).sum())
+        let (este, resto) = b.split_at(tam);
+        if u32_em(este, 0) == RelationProcessorCore.0 as usize {
+            let grupos = u16::from_le_bytes([este[30], este[31]]) as usize;
+            c += 1;
+            l += este[32..].chunks_exact(16).take(grupos).map(|g| g[..8].iter().map(|x| x.count_ones() as usize).sum::<usize>()).sum::<usize>();
+        }
+        b = resto;
     }
 }
 pub fn memoria() -> (u64, u64) {
@@ -193,19 +200,6 @@ fn discos() -> Vec<Disco> {
     v.sort_by_key(|d| (!d.sistema, d.letra.clone()));
     v
 }
-fn bateria() -> Option<Bateria> {
-    let mut s = SYSTEM_POWER_STATUS::default();
-    unsafe { GetSystemPowerStatus(&mut s) }.ok()?;
-    if s.BatteryFlag & 128 != 0 || s.BatteryLifePercent > 100 {
-        return None;
-    }
-    Some(Bateria {
-        carga: s.BatteryLifePercent as u32,
-        na_tomada: s.ACLineStatus == 1,
-        carregando: s.BatteryFlag & 8 != 0,
-        resta: (s.BatteryLifeTime != u32::MAX && s.ACLineStatus == 0).then_some(s.BatteryLifeTime / 60),
-    })
-}
 
 const SUB_VIDEO: GUID = GUID::from_u128(0x7516b95f_f776_4464_8c53_06167f40cc99);
 const APAGAR: GUID = GUID::from_u128(0x3c0bc021_c8a8_4e07_a973_6b14cbcb2b7e);
@@ -284,7 +278,7 @@ pub fn ler() -> Estado {
         versao: t("DisplayVersion"),
         compilacao: ubr.map_or(compilacao.clone(), |u| format!("{compilacao}.{u}")),
         instalado: nt.as_ref().and_then(|k| k.numero("InstallDate")),
-        bateria: bateria(),
+        bateria: winshell::energia::bateria(),
         tomada,
         na_bateria,
         plano,
@@ -351,6 +345,32 @@ pub fn iniciar(canal: &Canal, rx: Receiver<Pedido>) {
 #[cfg(test)]
 mod testes {
     use super::*;
+    #[test]
+    fn nucleos_de_um_pc_grande() {
+        // Um registro por núcleo: tipo, tamanho, marcas, classe, 20 reservados, quantos grupos e as máscaras.
+        let r = |tipo: u32, mascaras: &[u64]| {
+            let mut b = vec![];
+            b.extend(tipo.to_le_bytes());
+            b.extend((32 + 16 * mascaras.len() as u32).to_le_bytes());
+            b.extend([0; 22]);
+            b.extend((mascaras.len() as u16).to_le_bytes());
+            for (g, m) in mascaras.iter().enumerate() {
+                b.extend(m.to_le_bytes());
+                b.extend((g as u64).to_le_bytes());
+            }
+            b
+        };
+        // 128 núcleos de duas linhas, em mais de um grupo: a função antiga parava em 64 linhas.
+        let muitos: Vec<u8> = (0..128).flat_map(|i| r(0, &[3 << (i * 2 % 64)])).collect();
+        assert_eq!(contar_nucleos(&muitos), (128, 256));
+        assert_eq!(contar_nucleos(&[r(0, &[1]), r(3, &[u64::MAX]), r(0, &[1, 1])].concat()), (2, 3), "só os núcleos contam");
+        // Um registro cortado ou de tamanho zero encerra a conta, sem ler fora.
+        assert_eq!(contar_nucleos(&muitos[..70]), (1, 2));
+        assert_eq!(contar_nucleos(&[0; 40]), (0, 0));
+        assert_eq!(contar_nucleos(&[]), (0, 0));
+        let (c, l) = nucleos();
+        assert!(c >= 1 && l >= c && l >= std::thread::available_parallelism().unwrap().get());
+    }
     #[test]
     fn nomes_limpos() {
         assert_eq!(limpo("13th Gen Intel(R) Core(TM) i5-13400F CPU @ 2.50GHz"), "13th Gen Intel Core i5-13400F");

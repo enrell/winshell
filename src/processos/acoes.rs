@@ -250,11 +250,19 @@ mod testes {
         let (mut f, id) = cobaia();
         let visto = |m: &mut Medidor| m.medir().processos.into_iter().find(|p| p.id == id).unwrap().pausado;
         let mut m = Medidor::default();
-        assert!(!visto(&mut m));
+        // Cada thread só se suspende quando for escalonada: com a máquina cheia, isso leva um instante.
+        let chega = |m: &mut Medidor, sim: bool| {
+            let fim = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while visto(m) != sim {
+                assert!(std::time::Instant::now() < fim, "pausado não chegou a {sim}");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        chega(&mut m, false);
         pausar(id, true).unwrap();
-        assert!(visto(&mut m));
+        chega(&mut m, true);
         pausar(id, false).unwrap();
-        assert!(!visto(&mut m));
+        chega(&mut m, false);
         por_prioridade(id, Prioridade::Abaixo).unwrap();
         let h = conferir(id).unwrap();
         assert_eq!(Prioridade::de(h.0), Some(Prioridade::Abaixo));

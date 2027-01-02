@@ -8,15 +8,55 @@ use super::{
 };
 use winshell::ui::*;
 
+/// A menor largura que o texto de uma pergunta tem.
+const LARGURA: f32 = 372.0;
+
+/// Um nome de 250 letras empurraria os botões para fora da janela.
+fn curto(n: &str) -> String {
+    if n.chars().count() > 80 {
+        n.chars().take(78).collect::<String>() + "…"
+    } else {
+        n.into()
+    }
+}
 fn quem(v: &[Alvo]) -> String {
     match v {
-        [i] => format!("“{}”", if i.nome.chars().count() > 80 { i.nome.chars().take(78).collect::<String>() + "…" } else { i.nome.clone() }),
+        [i] => format!("“{}”", curto(&i.nome)),
         _ => itens(v.len() as u64),
     }
 }
 
 impl Arquivos {
+    /// Uma pergunta que surge sozinha espera a que está na tela: tomar o lugar dela a deixaria sem resposta.
+    pub fn perguntar(&mut self, d: Dialogo) {
+        match self.dialogo {
+            // Antes de fechar há o que responder.
+            None | Some(Dialogo::Fechar) => (self.dialogo, self.surgiu) = (Some(d), Some(-1.0)),
+            _ => self.espera.push_back(d),
+        }
+    }
     pub fn dialogos(&mut self, q: &mut Quadro) {
+        // A tecla ou o clique que iam para outro lugar não respondem ao que acabou de surgir debaixo deles.
+        if let Some(desde) = &mut self.surgiu {
+            if *desde < 0.0 || matches!(q.evento(), Some(Evento::Aperta { .. })) {
+                *desde = q.agora;
+            }
+            if q.agora - *desde < 0.5 {
+                q.consumir();
+            } else {
+                self.surgiu = None;
+            }
+        }
+        self.dialogo_da_vez(q);
+        if self.dialogo.is_none() {
+            self.surgiu = None;
+            if let Some(d) = self.espera.pop_front() {
+                self.perguntar(d);
+                q.animar();
+            }
+        }
+    }
+    fn dialogo_da_vez(&mut self, q: &mut Quadro) {
         let Some(d) = self.dialogo.take() else { return };
         match d {
             Dialogo::Excluir(v) => {
@@ -33,8 +73,8 @@ impl Arquivos {
                 }
             }
             Dialogo::SemLixeira(v) => {
-                let t = t!("This place has no Recycle Bin");
-                let x = tf!("Deleting {} here is forever: it can't be undone."; quem(&v));
+                let t = t!("The Recycle Bin can't take this");
+                let x = tf!("There isn't one in this place, or there's no room in it. Deleting {} is forever: it can't be undone."; quem(&v));
                 match q.dialogo(id("sem lixeira"), t, &x, &[(t!("Delete for good"), Botao::Perigo), (t!("Keep"), Botao::Comum)]) {
                     Some(0) => self.operar(Pedido::Excluir { itens: v, de_vez: true }, Feito::Apagou),
                     Some(_) => {}
@@ -61,21 +101,27 @@ impl Arquivos {
             }
             Dialogo::Conflito(c, feito) => {
                 let t = match (&c.nomes[..], c.quantos) {
-                    ([n, ..], 1) => tf!("There's already a “{n}” here", n),
+                    ([n, ..], 1) => tf!("There's already a “{n}” here", n = curto(n)),
                     (_, k) => tf!("{k} items already exist here", k),
                 };
                 let mut x = String::new();
                 if c.quantos > 1 {
-                    x = c.nomes.iter().take(4).cloned().collect::<Vec<_>>().join("\n");
+                    x = c.nomes.iter().take(4).map(|n| encurtar(q.d, n, &E14, LARGURA)).collect::<Vec<_>>().join("\n");
                     if c.quantos > 4 {
                         x += &tf!("\nand {} more"; c.quantos - 4);
                     }
                     x += "\n\n";
                 }
-                x += t!("Replace sends what's here to the Recycle Bin. Keep both renames what's arriving.");
-                let b = [(t!("Keep both"), Botao::Principal), (t!("Replace"), Botao::Comum), (t!("Skip"), Botao::Comum), (t!("Cancel"), Botao::Leve)];
+                let (sem, troca) = if c.sem_lixeira {
+                    (t!("There's no Recycle Bin in this place: Replace deletes what's here for good. Keep both renames what's arriving."), Botao::Perigo)
+                } else {
+                    (t!("Replace sends what's here to the Recycle Bin. Keep both renames what's arriving."), Botao::Comum)
+                };
+                x += sem;
+                let b = [(t!("Keep both"), Botao::Principal), (t!("Replace"), troca), (t!("Skip"), Botao::Comum), (t!("Cancel"), Botao::Leve)];
                 let escolha = match dialogo_largo(q, id("conflito"), &t, &x, &b) {
                     Some(0) => Some(Conflito::Manter),
+                    Some(1) if c.sem_lixeira => Some(Conflito::SubstituirDeVez),
                     Some(1) => Some(Conflito::Substituir),
                     Some(2) => Some(Conflito::Pular),
                     Some(_) => return,
@@ -88,10 +134,29 @@ impl Arquivos {
                     self.operar(Pedido::Levar { itens, para, mover, conflito: escolha }, feito);
                 }
             }
+            Dialogo::Trocar(v) => {
+                let antigos: Vec<Alvo> = v.iter().map(|t| Alvo::so(&t.antigo)).collect();
+                let t = if v.len() == 1 { t!("Delete the old one for good?") } else { t!("Delete the old ones for good?") };
+                let x = tf!("The Recycle Bin can't take {}. What just arrived is next to it, with a number in the name."; quem(&antigos));
+                match q.dialogo(id("trocar"), t, &x, &[(t!("Delete for good"), Botao::Perigo), (t!("Keep both"), Botao::Comum)]) {
+                    Some(0) => self.operar(Pedido::Trocar(v), Feito::Trocou),
+                    Some(_) => {}
+                    None => self.dialogo = Some(Dialogo::Trocar(v)),
+                }
+            }
             Dialogo::Erros(v) => {
-                let mut x = v.iter().take(8).map(|(n, m)| if n.is_empty() { m.clone() } else { format!("{n}: {m}") }).collect::<Vec<_>>().join("\n");
-                if v.len() > 8 {
-                    x += &tf!("\nand {} more"; v.len() - 8);
+                let (mut x, mut ditos) = (String::new(), 0);
+                for (n, m) in v.iter().take(8) {
+                    let n = encurtar(q.d, n, &E14, (LARGURA - q.d.largura(m, &E14) - 12.0).max(LARGURA / 2.0));
+                    let mais = format!("{x}{}{}{m}", if x.is_empty() { "" } else { "\n" }, if n.is_empty() { n } else { n + ": " });
+                    // Em janela baixa entram menos.
+                    if ditos > 0 && q.d.altura(&mais, &E14.linhas(), LARGURA) > q.area.a - 200.0 {
+                        break;
+                    }
+                    (x, ditos) = (mais, ditos + 1);
+                }
+                if v.len() > ditos {
+                    x += &tf!("\nand {} more"; v.len() - ditos);
                 }
                 if q.dialogo(id("erros"), t!("What was left out"), &x, &[(t!("Got it"), Botao::Principal)]).is_none() {
                     self.dialogo = Some(Dialogo::Erros(v));
@@ -103,13 +168,7 @@ impl Arquivos {
                 t!("Closing now stops it halfway. What's already finished stays as it is."),
                 &[(t!("Stay here"), Botao::Principal), (t!("Close anyway"), Botao::Perigo), (t!("Go back"), Botao::Leve)],
             ) {
-                Some(1) => {
-                    self.pode_fechar = true;
-                    for t in &self.trabalhos {
-                        t.a.parar.parar();
-                    }
-                    q.punho.fechar();
-                }
+                Some(1) => self.sair_ja(),
                 Some(_) => {}
                 None => {
                     // Terminou enquanto a pergunta estava na tela.
@@ -187,8 +246,7 @@ impl Arquivos {
             });
             let v: Vec<_> = v.filter(|(i, n)| i.nome != *n).collect();
             if !v.is_empty() {
-                self.am().vm().escolher = v.iter().map(|x| x.1.clone()).collect();
-                self.operar(Pedido::Renomear(v), Feito::Renomeou);
+                self.dar_nomes(self.a().v().carga, v);
             }
         } else if !nao {
             self.dialogo = Some(Dialogo::Renomear { itens: itens_, campo, focou: true });

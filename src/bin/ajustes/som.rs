@@ -119,9 +119,14 @@ fn enxugar(v: Vec<Pedido>) -> Vec<Pedido> {
     s
 }
 
-/// Atende até a janela fechar.
-pub fn laco(mesa: &mut dyn Mesa, rx: &Receiver<Pedido>, canal: &Canal) {
+/// Atende até a janela fechar. `ja` são os pedidos que chegaram antes de a mesa abrir.
+pub fn laco(mesa: &mut dyn Mesa, ja: &mut dyn Iterator<Item = Pedido>, rx: &Receiver<Pedido>, canal: &Canal) {
     let (mut ver, mut testando) = (false, false);
+    for p in ja {
+        if let Pedido::Ver(v) = p {
+            ver = v;
+        }
+    }
     let mut ultimo = Estado::default();
     let mut antes: Vec<(Alvo, f32)> = vec![];
     let mut quietos = 0;
@@ -140,6 +145,9 @@ pub fn laco(mesa: &mut dyn Mesa, rx: &Receiver<Pedido>, canal: &Canal) {
             true
         }
     };
+    // O microfone que está aberto no teste. Vazio: ainda não se sabe qual é.
+    let mut aberto: Option<Option<String>> = None;
+    let entrada = |e: &Estado| e.entradas.iter().find(|a| a.padrao).map(|a| a.id.clone());
     if !publicar(mesa, true, true, false, &mut ultimo) {
         return;
     }
@@ -210,6 +218,7 @@ pub fn laco(mesa: &mut dyn Mesa, rx: &Receiver<Pedido>, canal: &Canal) {
                     forcar = true;
                     let r = mesa.testar(t);
                     testando = t && r.is_ok();
+                    aberto = None;
                     r
                 }
                 Pedido::Volume(a, v) => {
@@ -237,6 +246,43 @@ pub fn laco(mesa: &mut dyn Mesa, rx: &Receiver<Pedido>, canal: &Canal) {
         }
         if reler && !publicar(mesa, refazer, forcar, testando, &mut ultimo) {
             return;
+        }
+        // O microfone padrão mudou no meio do teste: o medidor já é o do novo, que só anda depois de aberto.
+        if testando {
+            let agora = entrada(&ultimo);
+            if aberto.get_or_insert_with(|| agora.clone()) != &agora {
+                aberto = Some(agora);
+                if let Err(t) = mesa.testar(true) {
+                    testando = false;
+                    canal.falhou(t);
+                    if !publicar(mesa, false, true, false, &mut ultimo) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+/// Abre a mesa e atende. Se o som do Windows não responde, a página fica sabendo, e cada pedido de releitura tenta de novo.
+fn servir(abrir: &mut dyn FnMut() -> Res<Box<dyn Mesa>>, rx: &Receiver<Pedido>, canal: &Canal) {
+    let mut ver = None;
+    loop {
+        match abrir() {
+            Ok(mut m) => return laco(m.as_mut(), &mut std::iter::empty().chain(ver).map(Pedido::Ver), rx, canal),
+            Err(e) => {
+                if !canal.mandar(Novidade::Som(Estado::default())) {
+                    return;
+                }
+                canal.falhou(e);
+            }
+        }
+        loop {
+            match rx.recv() {
+                Err(_) => return,
+                Ok(Pedido::Reler | Pedido::MudouLista) => break,
+                Ok(Pedido::Ver(v)) => ver = Some(v),
+                Ok(_) => {}
+            }
         }
     }
 }
@@ -696,15 +742,137 @@ impl Mesa for MesaReal {
 }
 /// Liga a mesa de verdade em outra linha de execução.
 pub fn iniciar(canal: &Canal, tx: Sender<Pedido>, rx: Receiver<Pedido>) {
-    canal.rodar(move |c| match MesaReal::nova(tx) {
-        Ok(mut m) => laco(&mut m, &rx, c),
-        Err(e) => c.falhou(explicar(t!("Windows sound didn't respond"), &e)),
+    canal.rodar(move |c| {
+        let mut abrir = || -> Res<Box<dyn Mesa>> {
+            MesaReal::nova(tx.clone()).map(|m| Box::new(m) as _).map_err(|e| explicar(t!("Windows sound didn't respond"), &e))
+        };
+        servir(&mut abrir, &rx, c)
     });
 }
 
 #[cfg(test)]
 mod testes {
     use super::*;
+    use std::{cell::RefCell, rc::Rc, sync::mpsc};
+    /// Uma mesa na memória, que anota o que lhe pedem.
+    #[derive(Default)]
+    struct Falsa {
+        e: Estado,
+        anotado: Rc<RefCell<Vec<String>>>,
+        /// A cada releitura da lista, o próximo microfone padrão.
+        proximos: Vec<&'static str>,
+        recusa_microfone: Option<&'static str>,
+        volumes: Vec<f32>,
+    }
+    fn microfone(id: &str) -> Estado {
+        Estado { entradas: vec![Aparelho { id: id.into(), padrao: true, ..Default::default() }], geral: Some((0.5, false)), ..Default::default() }
+    }
+    impl Mesa for Falsa {
+        fn ler(&mut self, refazer: bool) -> Res<Estado> {
+            if refazer && !self.proximos.is_empty() {
+                let geral = self.e.geral;
+                self.e = Estado { geral, ..microfone(self.proximos.remove(0)) };
+            }
+            Ok(self.e.clone())
+        }
+        fn volume(&mut self, _: &Alvo, v: f32) -> Res<()> {
+            self.volumes.push(v);
+            self.anotado.borrow_mut().push(format!("volume {v}"));
+            self.e.geral = Some((v, false));
+            Ok(())
+        }
+        fn mudo(&mut self, _: &Alvo, _: bool) -> Res<()> {
+            Err("recusado".into())
+        }
+        fn padrao(&mut self, id: &str) -> Res<()> {
+            self.e = microfone(id);
+            Ok(())
+        }
+        fn niveis(&mut self) -> Vec<(Alvo, f32)> {
+            vec![]
+        }
+        fn testar(&mut self, liga: bool) -> Res<()> {
+            let qual = self.e.entradas.first().map_or("nenhum".into(), |a| a.id.clone());
+            self.anotado.borrow_mut().push(format!("{} {qual}", if liga { "abriu" } else { "fechou" }));
+            if liga && self.recusa_microfone.is_some_and(|r| r == qual) { Err("recusado".into()) } else { Ok(()) }
+        }
+    }
+    /// Roda o laço com estes pedidos, um por volta, e devolve o que a janela recebeu e o que a mesa ouviu.
+    fn correr(mut m: Falsa, pedidos: Vec<Pedido>) -> (Vec<Novidade>, Vec<String>) {
+        let (canal, r) = crate::nucleo::canal_de_teste();
+        let (tx, rx) = mpsc::channel();
+        let ouvido = m.anotado.clone();
+        // Os da fila são juntados: para cada um ter a sua volta, vão um a um, cada qual depois da resposta do anterior.
+        let h = std::thread::spawn(move || {
+            for p in pedidos {
+                let _ = tx.send(p);
+                std::thread::sleep(Duration::from_millis(60));
+            }
+        });
+        laco(&mut m, &mut std::iter::empty(), &rx, &canal);
+        h.join().unwrap();
+        drop(canal);
+        let v = ouvido.borrow().clone();
+        (r.iter().collect(), v)
+    }
+    fn testando(n: &[Novidade]) -> Vec<bool> {
+        n.iter().filter_map(|x| if let Novidade::Som(e) = x { Some(e.testando) } else { None }).collect()
+    }
+    #[test]
+    fn o_teste_segue_o_microfone_padrao() {
+        // Ligaram outro microfone no meio do teste: o medidor passa a ser o dele.
+        let m = Falsa { proximos: vec!["a", "b"], ..Default::default() };
+        let (n, ouvido) = correr(m, vec![Pedido::Testar(true), Pedido::MudouLista, Pedido::MudouValor, Pedido::Testar(false)]);
+        assert_eq!(ouvido, ["abriu a", "abriu b", "fechou b", "fechou b"]);
+        assert_eq!(testando(&n), [false, true, true, false]);
+        // O novo não abre: o teste acaba, e a janela fica sabendo.
+        let m = Falsa { proximos: vec!["a", "b"], recusa_microfone: Some("b"), ..Default::default() };
+        let (n, _) = correr(m, vec![Pedido::Testar(true), Pedido::MudouLista]);
+        assert_eq!(testando(&n).last(), Some(&false));
+        assert!(n.iter().any(|x| matches!(x, Novidade::Falhou(_))));
+        // Sem teste em curso, trocar de microfone não abre nenhum.
+        let m = Falsa { proximos: vec!["a", "b"], ..Default::default() };
+        assert_eq!(correr(m, vec![Pedido::MudouLista]).1, ["fechou b"]);
+    }
+    #[test]
+    fn volume_recusa_e_saida_da_pagina() {
+        let m = || Falsa { proximos: vec!["a"], ..Default::default() };
+        let (n, ouvido) = correr(m(), vec![Pedido::Volume(Alvo::Geral, 3.0), Pedido::Volume(Alvo::Geral, -1.0)]);
+        assert_eq!(ouvido[..2], ["volume 1", "volume 0"], "fora da escala, vale a ponta");
+        assert!(matches!(n.last(), Some(Novidade::Som(e)) if e.geral == Some((0.0, false))));
+        // Uma recusa devolve o estado de verdade, mesmo que ele não tenha mudado.
+        let (n, _) = correr(m(), vec![Pedido::Mudo(Alvo::Geral, true)]);
+        assert_eq!(n.iter().filter(|x| matches!(x, Novidade::Som(_))).count(), 2);
+        assert!(n.iter().any(|x| matches!(x, Novidade::Falhou(_))));
+        // Sair da página larga o microfone.
+        let (n, ouvido) = correr(m(), vec![Pedido::Ver(true), Pedido::Testar(true), Pedido::Ver(false)]);
+        assert_eq!(ouvido[..2], ["abriu a", "fechou a"]);
+        assert_eq!(testando(&n).last(), Some(&false));
+    }
+    /// O serviço de som do Windows pode estar reiniciando quando os Ajustes abrem.
+    #[test]
+    fn som_que_nao_responde_e_tentado_de_novo() {
+        let (canal, r) = crate::nucleo::canal_de_teste();
+        let (tx, rx) = mpsc::channel();
+        for p in [Pedido::Ver(true), Pedido::Mudo(Alvo::Geral, true), Pedido::Reler, Pedido::Reler] {
+            tx.send(p).unwrap();
+        }
+        drop(tx);
+        let mut vez = 0;
+        servir(
+            &mut || {
+                vez += 1;
+                if vez < 3 { Err("sem som".into()) } else { Ok(Box::new(Falsa { proximos: vec!["a"], ..Default::default() })) }
+            },
+            &rx,
+            &canal,
+        );
+        drop(canal);
+        let n: Vec<_> = r.iter().collect();
+        assert_eq!(vez, 3);
+        assert!(matches!(&n[..4], [Novidade::Som(a), Novidade::Falhou(_), Novidade::Som(b), Novidade::Falhou(_)] if *a == Estado::default() && a == b));
+        assert!(matches!(n.last(), Some(Novidade::Som(e)) if e.entradas.len() == 1));
+    }
     #[test]
     fn so_o_ultimo_volume_importa() {
         let v = |a: f32| Pedido::Volume(Alvo::Geral, a);

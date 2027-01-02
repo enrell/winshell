@@ -315,7 +315,7 @@ fn ler_canais() {
         for (_, c, e) in m.sessoes.drain(..) {
             let _ = c.UnregisterAudioSessionNotification(&e);
         }
-        let mut v: Vec<Canal> = vec![];
+        let mut v = vec![];
         for i in 0..l.GetCount().unwrap_or(0) {
             let Ok(c) = l.GetSession(i) else { continue };
             if c.GetState().is_ok_and(|e| e == AudioSessionStateExpired) {
@@ -335,13 +335,21 @@ fn ler_canais() {
             if c.RegisterAudioSessionNotification(&e).is_ok() {
                 m.sessoes.push((chave.clone(), c, e));
             }
-            if v.iter().all(|x| x.chave != chave) {
-                v.push(Canal { chave, nome, nivel: vol.GetMasterVolume().unwrap_or(1.0), mudo: vol.GetMute().is_ok_and(|m| m.as_bool()) });
-            }
+            v.push(Canal { chave, nome, nivel: vol.GetMasterVolume().unwrap_or(1.0), mudo: vol.GetMute().is_ok_and(|m| m.as_bool()) });
         }
-        v.sort_by_key(|c| (c.chave == SONS_DO_SISTEMA, apps::simples(&c.nome)));
-        s.correio.mandar(Novidade::Canais(v));
+        s.correio.mandar(Novidade::Canais(juntar(v)));
     });
+}
+/// As várias sessões de um programa viram um canal só, com o volume da primeira. Os sons do Windows ficam no fim.
+fn juntar(sessoes: Vec<Canal>) -> Vec<Canal> {
+    let mut v: Vec<Canal> = vec![];
+    for s in sessoes {
+        if v.iter().all(|c| c.chave != s.chave) {
+            v.push(s);
+        }
+    }
+    v.sort_by_key(|c| (c.chave == SONS_DO_SISTEMA, apps::simples(&c.nome)));
+    v
 }
 /// `nivel` ou `mudo` do programa inteiro.
 pub fn por_canal(chave: &str, nivel: Option<f32>, mudo: Option<bool>) {
@@ -375,6 +383,20 @@ pub fn trocar_saida(id: &str) {
 #[cfg(test)]
 mod testes {
     use super::*;
+    #[test]
+    fn um_canal_por_programa() {
+        let c = |chave: &str, nome: &str, nivel| Canal { chave: chave.into(), nome: nome.into(), nivel, mudo: false };
+        let v = juntar(vec![
+            c(SONS_DO_SISTEMA, "Sons do Windows", 1.0),
+            c("z.exe", "Zebra", 0.5),
+            c("a.exe", "água", 0.2),
+            c("z.exe", "Zebra", 0.9),
+            c("m.exe", "Mapa", 0.3),
+            c("a.exe", "água", 0.7),
+        ]);
+        assert_eq!(v.iter().map(|c| (c.nome.as_str(), c.nivel)).collect::<Vec<_>>(), [("água", 0.2), ("Mapa", 0.3), ("Zebra", 0.5), ("Sons do Windows", 1.0)]);
+        assert!(juntar(vec![]).is_empty());
+    }
     /// Só leituras: nada do som do PC muda.
     #[test]
     fn le_sem_quebrar() {

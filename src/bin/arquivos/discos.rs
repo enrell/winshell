@@ -5,7 +5,6 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 use winshell::{
     tela::Preferencias,
     ui::{Cor, AMARELO, AZUL, CORAL, LARANJA, VERDE, VIOLETA},
@@ -53,7 +52,7 @@ impl Uso {
     }
 }
 fn chave(raiz: &str) -> String {
-    tf!("Usage {}"; raiz.trim_end_matches('\\'))
+    format!("Uso {}", raiz.trim_end_matches('\\'))
 }
 pub fn guardado(p: &Option<Preferencias>, raiz: &str) -> Option<Uso> {
     if let Some(a) = amostra() {
@@ -123,12 +122,9 @@ pub fn medir(raiz: String, canal: Canal, parar: Parar) {
         let mut desde = Instant::now();
         while let Some((d, parte, nivel)) = fila.pop() {
             let _ = listar::pasta(&d, &parar, &mut |i| {
-                let ponte = i.atrib & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0;
-                if i.pasta {
-                    if !ponte {
-                        fila.push((d.join(&i.nome), da_pasta(parte, nivel, &i.nome), nivel + 1));
-                    }
-                } else if !i.na_nuvem() {
+                if i.entra() {
+                    fila.push((d.join(&i.nome), da_pasta(parte, nivel, &i.nome), nivel + 1));
+                } else if !i.pasta && !i.na_nuvem() {
                     u.partes[do_arquivo(parte, nivel, &i)] += i.tam;
                 }
                 true
@@ -155,6 +151,20 @@ pub fn velho(u: &Uso) -> bool {
 #[cfg(test)]
 mod testes {
     use super::*;
+    #[test]
+    fn a_conta_do_disco_entra_no_onedrive() {
+        let m = crate::operacoes::provas::com_onedrive("disco onedrive");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let raiz = m.join("raiz").to_string_lossy().into_owned();
+        medir(raiz, Canal { tx, av: winshell::ui::Punho { h: Default::default() }.avisador() }, Parar::default());
+        let u = loop {
+            match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+                Novidade::Uso(_, u) if u.quando > 0 => break u,
+                _ => {}
+            }
+        };
+        assert_eq!(u.partes.iter().sum::<u64>(), 2 + 3 + 4);
+    }
     #[test]
     fn cada_coisa_em_sua_parte() {
         assert_eq!(da_pasta(None, 0, "Windows"), Some(WINDOWS));

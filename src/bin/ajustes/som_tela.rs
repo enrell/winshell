@@ -12,6 +12,8 @@ const ECO: f64 = 0.5;
 #[derive(Default)]
 pub struct Mesa {
     mexidas: HashMap<Alvo, (f64, f32)>,
+    /// O último estado que o Windows contou enquanto a mão estava em alguma coluna: vale quando ela for solta.
+    cru: Option<Som>,
     primeira: usize,
     /// A busca trouxe até aqui: a coluna geral pisca.
     pub piscar: bool,
@@ -57,10 +59,22 @@ impl Mesa {
     }
     pub fn conciliar(&mut self, mut e: Som, agora: f64) -> Som {
         self.mexidas.retain(|_, m| agora - m.0 < ECO);
+        self.cru = (!self.mexidas.is_empty()).then(|| e.clone());
         for (a, (_, v)) in &self.mexidas {
             por_volume(&mut e, a, *v);
         }
         e
+    }
+    /// Soltaram a coluna: o que o Windows contou nesse meio-tempo aparece. Devolve quanto falta esperar, se falta.
+    pub fn assentar(&mut self, d: &mut Dados, agora: f64) -> Option<f64> {
+        self.cru.as_ref()?;
+        let falta = self.mexidas.values().map(|m| m.0 + ECO - agora).fold(0.0, f64::max);
+        if falta > 0.0 {
+            return Some(falta);
+        }
+        self.mexidas.clear();
+        d.som = self.cru.take();
+        None
     }
 }
 fn por_volume(e: &mut Som, a: &Alvo, v: f32) {
@@ -299,7 +313,10 @@ impl Ajustes {
             }
             let f = Linha { ctl: li.ctl.dir_de(li.ctl.l - 52.0), ..li };
             if let Some(n) = l.faixa(q, &f, t!("Microphone volume"), &format!("{}%", por_cento(v)), v) {
-                self.pedir(Acao::Som(Pedido::Volume(Alvo::Entrada, (n * 100.0).round() / 100.0)));
+                // Segurar a faixa parada não repete o pedido.
+                if por_cento(n) != por_cento(v) {
+                    self.pedir(Acao::Som(Pedido::Volume(Alvo::Entrada, por_cento(n) as f32 / 100.0)));
+                }
             }
             let t = if e.testando { t!("Stop") } else { t!("Test") };
             let lb = q.largura_botao(t);
@@ -385,6 +402,25 @@ mod testes {
     use super::*;
     fn ap(n: &str) -> Aparelho {
         Aparelho { id: n.into(), nome: n.into(), ..Default::default() }
+    }
+    /// As teclas do teclado mudaram o volume enquanto a mão ainda estava na coluna: ao soltar, aparece o de verdade.
+    #[test]
+    fn o_que_mudou_durante_o_arraste_aparece_depois() {
+        let som = |v: f32, m| Som { geral: Some((v, m)), ..Default::default() };
+        let (mut mesa, mut d) = (Mesa::default(), Dados { som: Some(som(0.5, false)), ..Default::default() });
+        assert!(mesa.assentar(&mut d, 1.0).is_none());
+        mesa.adiantar(&mut d, &Pedido::Volume(Alvo::Geral, 0.2), 10.0);
+        let e = mesa.conciliar(som(0.9, true), 10.2);
+        assert_eq!(e.geral, Some((0.2, true)), "com a mão na coluna, vale a mão");
+        d.som = Some(e);
+        assert!((mesa.assentar(&mut d, 10.2).unwrap() - 0.3).abs() < 1e-9);
+        assert_eq!(d.som.as_ref().unwrap().geral, Some((0.2, true)));
+        // Passado o eco, vale o que o Windows contou.
+        assert!(mesa.assentar(&mut d, 10.6).is_none());
+        assert_eq!(d.som.as_ref().unwrap().geral, Some((0.9, true)));
+        // Sem a mão, tudo entra direto.
+        assert_eq!(mesa.conciliar(som(0.7, false), 12.0).geral, Some((0.7, false)));
+        assert!(mesa.assentar(&mut d, 12.0).is_none());
     }
     #[test]
     fn nomes_curtos_sem_confundir() {

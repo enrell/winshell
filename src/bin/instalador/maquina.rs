@@ -95,6 +95,9 @@ fn conta_de(pid: u32) -> Option<String> {
     }
 }
 
+fn e_ele(casa: &Path, exe: &str, p: &Path) -> bool {
+    p.parent().is_some_and(|x| x.as_os_str().eq_ignore_ascii_case(casa)) && p.file_name().is_some_and(|f| f.to_string_lossy().to_lowercase().starts_with(exe))
+}
 /// Há um processo deste programa? Conta também o que mudou de nome por estar aberto na troca.
 pub fn aberto(casa: &Path, exe: &str) -> bool {
     let mut v = vec![0u32; 8192];
@@ -109,10 +112,13 @@ pub fn aberto(casa: &Path, exe: &str) -> bool {
             let (mut b, mut n) = ([0u16; 1024], 1024);
             let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
             let _ = CloseHandle(h);
-            let p = PathBuf::from(String::from_utf16_lossy(&b[..if r.is_ok() { n as usize } else { 0 }]));
-            p.parent().is_some_and(|x| x.as_os_str().eq_ignore_ascii_case(casa)) && p.file_name().is_some_and(|f| f.to_string_lossy().to_lowercase().starts_with(exe))
+            e_ele(casa, exe, Path::new(&String::from_utf16_lossy(&b[..if r.is_ok() { n as usize } else { 0 }])))
         })
     }
+}
+/// Quem sai sozinho logo depois deste programa. O guarda da barra de antes não pode encontrar a nova, nem estar em uso quando for apagado.
+fn sai_junto(exe: &str) -> Option<&'static str> {
+    (exe == "winshell.exe").then_some("winshell-guarda.exe")
 }
 /// Pede para sair, como uma atualização faz, e espera. A barra do Windows volta quando a nossa sai.
 pub fn fechar(casa: &Path, exe: &str) -> bool {
@@ -123,13 +129,36 @@ pub fn fechar(casa: &Path, exe: &str) -> bool {
     let fim = Instant::now() + Duration::from_secs(8);
     while Instant::now() < fim {
         std::thread::sleep(Duration::from_millis(100));
-        if !aberto(casa, exe) {
+        if !aberto(casa, exe) && !sai_junto(exe).is_some_and(|g| aberto(casa, g)) {
             return true;
         }
     }
-    false
+    !aberto(casa, exe)
 }
 /// Pelo Explorer: o programa abre na sua conta comum, sem herdar o administrador daqui.
 pub fn abrir(exe: &Path) {
     let _ = Command::new(winshell::arquivo::expandir(r"%SystemRoot%\explorer.exe")).arg(exe).spawn();
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    #[test]
+    fn sabe_quem_e_de_quem() {
+        let casa = Path::new(r"C:\Program Files\winshell");
+        let e = |exe: &str, p: &str| e_ele(casa, exe, Path::new(p));
+        assert!(e("winshell.exe", r"c:\program files\WINSHELL\Winshell.exe") && e("winshell.exe", r"C:\Program Files\winshell\winshell.exe.17.velho"));
+        // O guarda não é a barra: com ele ainda aberto a nova já pode entrar, e `fechar` espera por ele à parte.
+        for p in [r"C:\Program Files\winshell\winshell-guarda.exe", r"C:\Program Files\winshell\anterior\winshell.exe", r"C:\winshell.exe", ""] {
+            assert!(!e("winshell.exe", p), "{p}");
+        }
+        assert!(e(sai_junto("winshell.exe").unwrap(), r"C:\Program Files\winshell\winshell-guarda.exe.17.velho"));
+        assert_eq!(sai_junto("winshell-copias.exe"), None);
+    }
+    /// Nada aberto: não abre nada para pedir que feche.
+    #[test]
+    fn o_que_nao_esta_aberto_ja_esta_fechado() {
+        let casa = std::env::temp_dir().join("winshell-nao-existe");
+        assert!(!aberto(&casa, "winshell.exe") && fechar(&casa, "winshell.exe"));
+    }
 }

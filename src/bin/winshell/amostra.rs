@@ -11,6 +11,7 @@ use crate::{
         janelas::Janela,
         midia::Musica,
         recentes::Recente,
+        sistema::Bateria,
         som::{Canal, Saida, Volume},
         tempo::{Data, Momento},
         Entrada,
@@ -174,10 +175,11 @@ pub fn por(s: &mut Estado) {
     let a = |id, app: &str, q, titulo: &str, texto: &str| Aviso {
         id,
         programa: app.into(),
-        app: app.into(),
+        app: format!("{}!App", app.to_lowercase()),
         titulo: titulo.into(),
         texto: texto.into(),
         quando: q,
+        hora: q.map(|m| format!("{:02}:{:02}", m.hora, m.min)).unwrap_or_default(),
     };
     s.avisos = vec![
         a(1, "Browser", m(23, 30), "", "geometric-font.zip finished downloading"),
@@ -222,7 +224,7 @@ pub fn caso(s: &mut Estado, nome: &str) {
             if let Some(v) = &mut s.som {
                 v.mudo = true;
             }
-            s.bateria = Some((14, false));
+            s.bateria = Some(Bateria { carga: 14, ..Default::default() });
             s.acesso = Acesso::Nao;
             s.avisos.clear();
             s.radios = vec![Radio { bluetooth: true, ligado: true }];
@@ -232,7 +234,7 @@ pub fn caso(s: &mut Estado, nome: &str) {
             let n = s.catalogo.clone();
             s.fixos = n;
             s.a_vista = Some(s.bandeja.icones.iter().take(3).map(|i| i.chave.clone()).collect());
-            s.bateria = Some((76, true));
+            s.bateria = Some(Bateria { carga: 76, tomada: true, carregando: true, resta: None });
             let mut l = s.janelas.clone();
             for i in 0..9 {
                 l.push(j(20 + i, "ter", &format!("Session {i}")));
@@ -243,7 +245,7 @@ pub fn caso(s: &mut Estado, nome: &str) {
             for i in 4..15 {
                 s.avisos.push(Aviso {
                     id: i,
-                    app: "Chat".into(),
+                    programa: "Chat".into(),
                     titulo: format!("Message {i}"),
                     texto: "Alert text".into(),
                     ..Default::default()
@@ -258,7 +260,7 @@ pub fn caso(s: &mut Estado, nome: &str) {
             let l = s.janelas.iter().map(|x| Janela { titulo: format!("{} {g}", x.titulo), ..x.clone() }).collect();
             s.por_janelas(l, 1);
             for a in &mut s.avisos {
-                a.app = g.into();
+                a.programa = g.into();
                 a.titulo = g.into();
                 a.texto = [g, g, g].join(" ");
             }

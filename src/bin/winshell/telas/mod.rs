@@ -13,8 +13,9 @@ pub mod uso;
 pub mod visao;
 use crate::{
     estado::{Estado, Icone, Painel},
-    motor::{apps, correio::Novidade, Entrada},
+    motor::{apps, correio::Novidade, sistema::Bateria, Entrada},
 };
+use std::collections::HashMap;
 use winshell::ui::*;
 
 pub use winshell::ui::painel::{CRESCE, VAO};
@@ -35,6 +36,31 @@ impl Tam {
             Tam::Doca => 84.0,
             Tam::Grade => iniciar::ICONE,
         }
+    }
+}
+
+/// O que dizer da bateria depois da porcentagem.
+pub fn energia(b: Bateria) -> &'static str {
+    match b {
+        Bateria { carregando: true, .. } => t!(", charging"),
+        Bateria { tomada: true, .. } => t!(", plugged in"),
+        _ => "",
+    }
+}
+/// A bateria em um quadrado `r`. Solta, ela mostra quanto tem; na tomada, um raio a atravessa, e a linha abre espaço para ele aparecer bem
+/// em qualquer tema. O raio salta na hora em que o carregador é ligado.
+pub fn pilha(q: &mut Quadro, r: Ret, b: Bateria, cor: Cor) {
+    let v = q.liga(id("raio da bateria"), b.tomada, SALTO);
+    let e = r.l / 24.0;
+    if b.tomada {
+        q.d.icone(ic::BATERIA_ABERTA, r, r.l, cor);
+    } else {
+        q.d.icone(ic::BATERIA, r, r.l, cor);
+        // Vazia ou quase, ainda sobra um fio: uma bateria sem nada dentro parece um erro.
+        q.d.ret(ret(r.x + 5.0 * e, r.y + 9.8 * e, (11.0 * b.carga as f32 / 100.0).max(1.2) * e, 4.4 * e), cor);
+    }
+    if v > 0.02 {
+        q.d.forma(ic::RAIO, (24.0, 24.0), r.escalar(v), VERDE);
     }
 }
 
@@ -84,6 +110,9 @@ pub fn icone_bandeja(q: &mut Quadro, e: &mut Estado, i: usize, r: Ret) {
     }
     if let Ok(im) = px.para_tela() {
         q.d.imagem(&im, r, Ajuste::Caber, 0.0, 1.0);
+        // As de quem já saiu da bandeja vão embora quando chega outra.
+        let icones = &e.bandeja.icones;
+        e.imagens_bandeja.retain(|k, _| icones.iter().any(|i| (i.dono, i.id) == *k));
         e.imagens_bandeja.insert(k, (px, im));
     }
 }
@@ -91,6 +120,17 @@ pub fn icone_bandeja(q: &mut Quadro, e: &mut Estado, i: usize, r: Ret) {
 /// Contorno do foco. A base só o mostra depois de um Tab; aqui as setas também andam.
 pub fn anel(q: &mut Quadro, r: Ret, raio: f32) {
     q.d.contorno(r, raio, q.t.texto, 2.0);
+}
+/// O Tab só chega ao que está à vista. Quem recebe o foco na rolagem `k` traz junto o que vem logo antes e logo depois. Chame com tudo já
+/// desenhado; `y0` é o que `rolar` devolveu.
+pub fn seguir_foco(q: &mut Quadro, e: &mut Estado, k: Id, r: Ret, y0: f32) {
+    if e.foco_visto == q.foco() {
+        return;
+    }
+    e.foco_visto = q.foco();
+    if let Some(f) = q.lugar_do_foco().filter(|f| r.cruza(f).is_some()) {
+        q.mostrar_na_rolagem(k, f.y - r.y + y0 - 80.0, f.a + 160.0);
+    }
 }
 /// Linha de lista com realce suave.
 pub fn realce(q: &mut Quadro, s: &Resposta, raio: f32) {
@@ -108,6 +148,27 @@ pub fn seta(d: &Desenho, r: Ret, tam: f32, c: Cor, vira: f32) {
     d.pontos(&[(x - 7.0 * e, y + a), (x, y - a), (x + 7.0 * e, y + a)], c, 2.2 * e);
 }
 
+// A roda -----------------------------------------------------------------------------------------------------------------
+/// Quantos passos inteiros a roda completou. O touchpad manda frações, que se juntam em `resto`; virar o sentido recomeça a conta.
+fn degraus(resto: &mut f32, v: f32) -> i32 {
+    if *resto * v < 0.0 {
+        *resto = 0.0;
+    }
+    *resto += v;
+    // Doze vezes um décimo dão um fio menos que o esperado.
+    let n = (*resto + 1e-3 * resto.signum()).trunc();
+    *resto -= n;
+    n as i32
+}
+/// Passos da roda sobre `r`, para o que anda de um em um. Positivo é para cima. `k` diz de quem é a fração que sobra.
+pub fn passos(q: &mut Quadro, e: &mut Estado, k: Id, r: Ret) -> i32 {
+    let Some(v) = q.roda(r) else { return 0 };
+    if e.roda.0 != k {
+        e.roda = (k, 0.0);
+    }
+    degraus(&mut e.roda.1, v)
+}
+
 // Lugares ----------------------------------------------------------------------------------------------------------------
 /// Tamanho pedido por um painel, já cabendo no monitor.
 pub fn tamanho(q: &mut Quadro, e: &mut Estado, p: &Painel) -> (f32, f32) {
@@ -122,26 +183,43 @@ pub fn tamanho(q: &mut Quadro, e: &mut Estado, p: &Painel) -> (f32, f32) {
         Painel::Barra => listas::tamanho_barra(e),
         Painel::Sistema => listas::tamanho_sistema(e),
     };
-    (l.min(e.monitor.0 - 16.0), a.min(e.monitor.1 - e.dock.a - 2.0 * VAO - 12.0))
+    // O que nasce do Dock acaba em cima dele, não no pé da tela.
+    let pe = if matches!(p, Painel::Programa(_)) && e.de_baixo { doca::acima(e, false) } else { e.monitor.1 - VAO - 12.0 };
+    (l.min(e.monitor.0 - 16.0), a.min(pe - e.dock.a - VAO))
+}
+/// A peça de onde o painel sai.
+pub fn ancora(p: &Painel) -> &str {
+    match p {
+        Painel::Iniciar | Painel::Sistema => "#iniciar",
+        Painel::Rapido => "#estado",
+        Painel::Relogio => "#relogio",
+        Painel::Uso => "#uso",
+        Painel::Bandeja => "#bandeja",
+        Painel::Excesso => "#mais",
+        Painel::Programa(c) => c,
+        Painel::Barra => "#direito",
+    }
+}
+/// As âncoras deste quadro no lugar das de antes. As de `ficam` continuam mesmo sem a peça: um painel aberto não sai do lugar porque o
+/// programa dele fechou ou porque outra janela foi para a frente.
+pub fn trocar_ancoras(antes: &mut HashMap<String, Ret>, mut novas: HashMap<String, Ret>, ficam: &[&str]) {
+    for k in ficam {
+        if let (Some(r), false) = (antes.get(*k), novas.contains_key(*k)) {
+            novas.insert(k.to_string(), *r);
+        }
+    }
+    *antes = novas;
 }
 /// Onde o painel fica no monitor: logo abaixo da barra, na direção de quem o abriu. O lançador fica no meio da tela.
 pub fn lugar(e: &Estado, p: &Painel, (l, a): (f32, f32)) -> Ret {
     let y = e.dock.a + VAO;
-    let sob = |n: &str| ret(e.ancoras.get(n).map_or(e.monitor.0 - l / 2.0, |r| r.meio().0) - l / 2.0, y, l, a);
     let r = match p {
         Painel::Iniciar => ret((e.monitor.0 - l) / 2.0, (e.monitor.1 * 0.2).max(y).min(e.monitor.1 - iniciar::MAIOR - 12.0).max(y), l, a),
-        Painel::Rapido => sob("#estado"),
-        Painel::Relogio => sob("#relogio"),
-        Painel::Uso => sob("#uso"),
-        Painel::Bandeja => sob("#bandeja"),
-        Painel::Excesso => sob("#mais"),
         Painel::Programa(c) if e.de_baixo => {
             let x = e.ancoras_doca.get(c).map_or(e.monitor.0 / 2.0, |r| r.meio().0);
             ret(x - l / 2.0, doca::acima(e, false) - a, l, a)
         }
-        Painel::Programa(c) => sob(c),
-        Painel::Sistema => sob("#iniciar"),
-        Painel::Barra => sob("#direito"),
+        _ => ret(e.ancoras.get(ancora(p)).map_or(e.monitor.0 - l / 2.0, |r| r.meio().0) - l / 2.0, y, l, a),
     };
     r.prender(&ret(VAO, 0.0, e.monitor.0 - 2.0 * VAO, e.monitor.1))
 }
@@ -162,6 +240,10 @@ pub fn janela(e: &Estado, p: &Painel, r: Ret) -> Ret {
 /// Desenha o painel aberto em `r`, crescendo a partir da barra. Devolve a área que ele ocupa, ou `None` quando acabou de sumir.
 pub fn painel_aberto(q: &mut Quadro, e: &mut Estado, r: Ret) -> Option<Ret> {
     let p = e.painel.clone()?;
+    // Indo embora ele ainda está à vista, mas já não responde: o segundo clique de um clique duplo abriria o programa de novo.
+    if e.fechando {
+        q.consumir();
+    }
     match q.evento() {
         Some(Evento::Tecla { .. }) => e.por_teclas = true,
         Some(Evento::Aperta { .. }) => e.por_teclas = false,
@@ -189,4 +271,23 @@ pub fn painel_aberto(q: &mut Quadro, e: &mut Estado, r: Ret) -> Option<Ret> {
         e.agir(crate::acao::Acao::Devolver);
     }
     area
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    fn anda(v: &[f32]) -> Vec<i32> {
+        let mut resto = 0.0;
+        v.iter().map(|v| degraus(&mut resto, *v)).collect()
+    }
+    #[test]
+    fn a_roda_junta_as_fracoes() {
+        assert_eq!(anda(&[0.1; 12]).iter().sum::<i32>(), 1);
+        assert_eq!(anda(&[0.1; 40]).iter().sum::<i32>(), 4, "a conta não escorrega");
+        // O mouse comum: um passo por aviso, e mais quando a roda voa.
+        assert_eq!(anda(&[-1.0, -1.0, 1.0, 3.0, 2.5, 0.5]), [-1, -1, 1, 3, 2, 1]);
+        // Virar o sentido não gasta o que sobrou do outro.
+        assert_eq!(anda(&[0.9, -0.2, -0.7, -0.1]), [0, 0, 0, -1]);
+        assert_eq!(anda(&[0.0, 0.4, 0.0, 0.6]), [0, 0, 0, 1]);
+    }
 }

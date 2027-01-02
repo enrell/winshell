@@ -58,10 +58,36 @@ impl Drop for Ligado {
         let _ = self.gerente.RemoveCurrentSessionChanged(self.trocou);
     }
 }
-thread_local!(static MIDIA: RefCell<Option<Ligado>> = const { RefCell::new(None) });
+thread_local! {
+    /// Na linha dos aparelhos: a que só cuida da mídia.
+    static LINHA: RefCell<Option<Linha>> = const { RefCell::new(None) };
+    static MIDIA: RefCell<Option<Ligado>> = const { RefCell::new(None) };
+}
 
-/// Estas funções rodam na linha dos aparelhos.
-pub fn ligar(correio: Correio, linha: Linha) {
+/// Quem pergunta algo a um programa de mídia travado fica esperando, sem prazo. Por isso a mídia tem uma linha só dela: as três funções que o painel
+/// chama, na linha dos aparelhos, apenas passam o pedido adiante, e o resto do painel não espera.
+pub fn ligar(correio: Correio) {
+    abrir(move |l| comecar(correio, l));
+}
+fn abrir(comecar: impl FnOnce(Linha) + Send + 'static) {
+    let l = Linha::nova("midia", false);
+    let dela = l.clone();
+    l.fazer(move || comecar(dela));
+    LINHA.set(Some(l));
+}
+pub fn desligar() {
+    if let Some(l) = LINHA.take() {
+        l.fazer(|| drop(MIDIA.take()));
+    }
+}
+pub fn mandar(c: Comando) {
+    LINHA.with_borrow(|l| {
+        if let Some(l) = l {
+            l.fazer(move || comandar(c));
+        }
+    });
+}
+fn comecar(correio: Correio, linha: Linha) {
     let r = (|| {
         let gerente = Gerente::RequestAsync()?.join()?;
         let l = linha.clone();
@@ -80,10 +106,6 @@ pub fn ligar(correio: Correio, linha: Linha) {
             correio.mandar(Novidade::Musica(None));
         }
     }
-}
-pub fn desligar() {
-    let m = MIDIA.with(|m| m.borrow_mut().take());
-    drop(m);
 }
 /// Passa a acompanhar o programa que o Windows considera o atual.
 fn seguir() {
@@ -139,7 +161,7 @@ fn capa(t: &IRandomAccessStreamReference) -> Result<Pixels> {
         imagem::ler_fonte(&d.GetFrame(0)?.cast()?, Some(224))
     }
 }
-pub fn mandar(c: Comando) {
+fn comandar(c: Comando) {
     MIDIA.with(|m| {
         if let Some((s, ..)) = m.borrow().as_ref().and_then(|g| g.atual.as_ref()) {
             let _ = match c {
@@ -149,4 +171,32 @@ pub fn mandar(c: Comando) {
             };
         }
     });
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use std::{sync::mpsc::*, time::Duration};
+    thread_local!(static ATE_O_FIM: RefCell<Option<Sender<&'static str>>> = const { RefCell::new(None) });
+    /// Com o programa travado, abrir o painel, apertar os botões dele e fechá-lo voltam na hora. Quando ele responde, nada fica para trás.
+    #[test]
+    fn programa_travado_nao_segura_o_painel() {
+        let prazo = Duration::from_secs(10);
+        let (solta, travado) = channel::<()>();
+        let (diz, disse) = channel();
+        abrir(move |_| {
+            let _ = travado.recv_timeout(prazo);
+            let _ = diz.send("respondeu");
+            ATE_O_FIM.set(Some(diz));
+        });
+        mandar(Comando::Alternar);
+        desligar();
+        // Depois de fechado, um clique atrasado não faz nada.
+        mandar(Comando::Proxima);
+        assert_eq!(disse.try_recv(), Err(TryRecvError::Empty));
+        solta.send(()).unwrap();
+        assert_eq!(disse.recv_timeout(prazo), Ok("respondeu"));
+        // A linha acabou: ninguém mais a segura.
+        assert_eq!(disse.recv_timeout(prazo), Err(RecvTimeoutError::Disconnected));
+    }
 }

@@ -1,10 +1,14 @@
 //! Relógio, energia, conta e área de transferência de estados simples do Windows.
-use super::correio::{Correio, Novidade};
+use super::{
+    correio::{Correio, Novidade},
+    tempo::Momento,
+};
 use windows::{
     core::*,
     Storage::Streams::IRandomAccessStreamReference,
     System::{KnownUserProperties, User, UserPictureSize},
     Win32::{
+        Foundation::SYSTEMTIME,
         Globalization::*,
         Graphics::Imaging::WICDecodeMetadataCacheOnDemand,
         System::{Com::*, Power::*, Shutdown::*, WinRT::CreateStreamOverRandomAccessStream},
@@ -14,19 +18,19 @@ use windows::{
 use winshell::ui::{imagem, Pixels};
 
 pub const CLASSE: PCWSTR = w!("WinshellBarra");
-/// Porcentagem e se está na tomada. `None` em PC sem bateria.
-pub fn bateria() -> Option<(u8, bool)> {
-    let mut s = SYSTEM_POWER_STATUS::default();
-    unsafe {
-        GetSystemPowerStatus(&mut s).ok()?;
-    }
-    (s.BatteryFlag & 128 == 0 && s.BatteryLifePercent <= 100).then_some((s.BatteryLifePercent, s.ACLineStatus == 1))
-}
+pub use winshell::energia::{bateria, Bateria};
 /// No formato que você escolheu no Windows: 23:42 ou 11:42 PM.
 pub fn relogio() -> String {
+    formatar(None)
+}
+/// A hora de outro momento, no mesmo formato.
+pub fn hora_de(m: Momento) -> String {
+    formatar(Some(SYSTEMTIME { wYear: m.data.ano as u16, wMonth: m.data.mes as u16, wDay: m.data.dia as u16, wHour: m.hora as u16, wMinute: m.min as u16, ..Default::default() }))
+}
+fn formatar(h: Option<SYSTEMTIME>) -> String {
     unsafe {
         let mut b = [0u16; 80];
-        let n = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, None, None, Some(&mut b));
+        let n = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, h.as_ref().map(|h| h as *const _), None, Some(&mut b));
         String::from_utf16_lossy(&b[..(n - 1).max(0) as usize])
     }
 }
@@ -113,8 +117,20 @@ mod testes {
     use super::*;
     #[test]
     fn le_sem_quebrar() {
-        bateria();
         assert!(relogio().len() >= 4);
         assert!(Energia::Sair.fecha_programas() && !Energia::Bloquear.fecha_programas());
+    }
+    /// A hora de um aviso de agora é a mesma do relógio, seja qual for o formato escolhido no Windows.
+    #[test]
+    fn a_hora_dos_avisos_e_a_do_relogio() {
+        let igual = || {
+            let (antes, r) = (super::super::tempo::agora(), relogio());
+            (antes == super::super::tempo::agora()).then(|| hora_de(antes) == r)
+        };
+        // O minuto pode virar no meio.
+        assert_eq!(igual().or_else(igual), Some(true));
+        let de = |hora, min| hora_de(Momento { data: super::super::tempo::agora().data, hora, min });
+        assert_ne!(de(1, 5), de(13, 5));
+        assert!(de(13, 47).contains("47"));
     }
 }

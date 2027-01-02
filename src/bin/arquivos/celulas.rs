@@ -6,6 +6,7 @@ use super::{
     arraste::*,
     discos::PARTES,
     enderecos::*,
+    gestos::Quem,
     itens::{Tipo, *},
     lista::*,
     miniaturas,
@@ -117,7 +118,9 @@ impl Arquivos {
         if s.apertou {
             c.toques.push(Toque::Aperta { pos, vazio: q.rato().is_some_and(|p| p.0 > nome_ate), duplo: s.duplo });
         } else if s.soltou {
-            c.toques.push(Toque::Solta(pos));
+            if s.clicou {
+                c.toques.push(Toque::Solta(pos));
+            }
         } else if s.arrasta.is_some() {
             c.toques.push(Toque::Arrasta(pos));
         }
@@ -147,7 +150,7 @@ impl Arquivos {
         }
     }
     fn renomeando_este(&self, i: &Item) -> bool {
-        self.renomeando.as_ref().is_some_and(|r| r.id == i.id)
+        self.renomeando.as_ref().is_some_and(|r| r.quem == Quem { carga: self.a().v().carga, id: i.id })
     }
     /// O nome vira campo no próprio lugar.
     fn campo_nome(&mut self, q: &mut Quadro, c: &mut Cena, r: Ret, centro: bool) {
@@ -169,10 +172,10 @@ impl Arquivos {
             q.d.caixa(b, q.t.raio(6.0), q.t.erro);
             q.d.texto(b, t, &E13.meio().centro(), TINTA);
         }
-        if s.esc {
-            c.toques.push(Toque::NomeCancelado);
-        } else if s.enter || (n.focou && !s.foco) {
+        if s.enter {
             c.toques.push(Toque::NomePronto);
+        } else if n.focou && !s.foco {
+            c.toques.push(Toque::NomeLargado);
         }
         n.focou |= s.foco;
         self.renomeando = Some(n);
@@ -183,6 +186,8 @@ impl Arquivos {
         let it = c.medidas.icone_linha();
         let ini = 12.0 + it + 11.0;
         let baixando = i.baixando();
+        // Um download abandonado fica na pasta por meses: só se mexe o que mudou há pouco.
+        let vivo = baixando && agora() - i.modif < 10 * 60 * SEGUNDO;
         let cols = std::mem::take(&mut c.colunas);
         let nome_l = (cols.first().map_or(r.l - 12.0, |k| k.x - 12.0) - ini).max(20.0);
         let nome = i.visivel(self.gosto.extensoes);
@@ -207,7 +212,7 @@ impl Arquivos {
         let mut nr = ret(r.x + ini, r.y, nome_l, r.a);
         if baixando {
             nr = ret(nr.x, r.y + 2.0, nr.l, r.a - 13.0);
-            q.progresso(ret(nr.x, r.base() - 11.0, nr.l, 5.0), -1.0);
+            q.progresso(ret(nr.x, r.base() - 11.0, nr.l, 5.0), if vivo { -1.0 } else { 0.0 });
         }
         if self.renomeando_este(i) {
             self.campo_nome(q, c, ret(nr.x - 8.0, r.y + 3.0, nome_l + 14.0, r.a - 6.0), false);
@@ -228,7 +233,7 @@ impl Arquivos {
                 Ordem::Tamanho if i.pasta => peso_da_pasta(i),
                 Ordem::Tamanho => tamanho(i.tam),
                 Ordem::Tipo => i.descricao(),
-                Ordem::Origem if baixando => t!("Downloading").into(),
+                Ordem::Origem if vivo => t!("Downloading").into(),
                 Ordem::Origem if c.buscando || c.lixo => pasta_curta(&i.ex().de),
                 Ordem::Origem => i.ex().origem.clone(),
                 Ordem::Nome => String::new(),
@@ -560,9 +565,6 @@ impl Arquivos {
         let (cor, escura) = conhecida(&i.onde(&c.base)).map_or((AMARELO, Cor::hex(0xd6ac00)), |k| (k.cor, k.escura));
         pasta_grande(q.d, ret(r.meio().0 - 36.0, r.y + 12.0, 72.0, 56.0).escalar(e), cor, escura, abre);
         q.d.texto(ret(r.x + 6.0, r.base() - 30.0, r.l - 12.0, 22.0), &encurtar(q.d, &i.nome, &E14, r.l - 12.0), &E14.centro(), q.t.texto);
-        if s.clicou && s.soltou && s.arrasta.is_none() && q.mods() == Mods::NADA {
-            c.toques.push(Toque::Vai(pos));
-        }
     }
 
     // Disco ----------------------------------------------------------------------------------------------------------

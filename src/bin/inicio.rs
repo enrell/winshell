@@ -2,11 +2,11 @@
 #![windows_subsystem = "windows"]
 #[macro_use]
 extern crate winshell;
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, sync::{Arc, atomic::{AtomicU32, Ordering::Relaxed}}};
 use windows::{core::*, Win32::{Foundation::*, Graphics::Gdi::*, Storage::FileSystem::*, UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}}};
 use winshell::{arquivo::{self, *}, inventario::*, tela::*};
 
-const PRONTO: u32 = WM_APP + 1;
+const PRONTO: u32 = WM_APP + 1; const SOMADO: u32 = WM_APP + 2;
 const LISTA: usize = 100; const TUDO: usize = 101; const ADMIN: usize = 102; const DETALHE: usize = 103; const RESUMO: usize = 104;
 const COLUNAS: [(&str, i32); 6] = [(marca!("Name"), 250), (marca!("Publisher"), 210), (marca!("Status"), 90), (marca!("Administrator"), 100), (marca!("When"), 170), (marca!("Source"), 190)];
 
@@ -14,7 +14,11 @@ const COLUNAS: [(&str, i32); 6] = [(marca!("Name"), 250), (marca!("Publisher"), 
 struct App {
     h: HWND, lista: HWND, detalhe: HWND, resumo: HWND, tudo: HWND, admin: HWND, fonte: HFONT, pincel: HBRUSH, pincel_lista: HBRUSH, cores: Cores,
     inv: Inventario, visiveis: Vec<usize>, completo: bool, lendo: bool, icones: HashMap<String, i32>, texto: Vec<u16>,
+    /// SHA-256 de cada arquivo já somado; `None` se não deu para ler. Um arquivo grande leva segundos: a soma corre à parte.
+    somas: Somas, linha: Option<usize>, /// Qual seleção ainda espera pela soma: as de antes param no meio.
+    vez: Arc<AtomicU32>,
 }
+type Somas = HashMap<String, Option<String>>;
 thread_local!(static A: RefCell<Option<App>> = const { RefCell::new(None) });
 /// O estado nunca fica emprestado durante uma chamada que devolve mensagens para esta janela.
 fn com<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> { A.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f))) }
@@ -36,7 +40,7 @@ fn main() -> Result<()> { unsafe {
     let mut fi = SHFILEINFOW::default(); let il = SHGetFileInfoW(w!("a.exe"), FILE_ATTRIBUTE_NORMAL, Some(&mut fi), size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES);
     enviar(lista, LVM_SETIMAGELIST, LVSIL_SMALL as usize, il as isize);
     if elevado() { let _ = ShowWindow(admin, SW_HIDE); } else { enviar(admin, BCM_SETSHIELD, 0, 1); }
-    A.with(|a| *a.borrow_mut() = Some(App { h, lista, detalhe, resumo, tudo, admin, fonte: HFONT::default(), pincel: HBRUSH::default(), pincel_lista: HBRUSH::default(), cores: CLARO, inv: Inventario::default(), visiveis: vec![], completo: false, lendo: false, icones: HashMap::new(), texto: vec![] }));
+    A.with(|a| *a.borrow_mut() = Some(App { h, lista, detalhe, resumo, tudo, admin, fonte: HFONT::default(), pincel: HBRUSH::default(), pincel_lista: HBRUSH::default(), cores: CLARO, inv: Inventario::default(), visiveis: vec![], completo: false, lendo: false, icones: HashMap::new(), texto: vec![], somas: Somas::new(), linha: None, vez: Default::default() }));
     pintar_tema(); fonte(); arrumar(); ler_de_novo(); let _ = ShowWindow(h, SW_SHOWDEFAULT); let _ = SetFocus(Some(lista));
     let mut m = MSG::default();
     while GetMessageW(&mut m, None, 0, 0).as_bool() {
@@ -92,13 +96,23 @@ fn mostrar() {
 }
 
 fn detalhar(linha: Option<usize>) {
-    let Some((h, t)) = com(|a| (a.detalhe, linha.and_then(|l| a.visiveis.get(l)).map(|i| detalhes(&a.inv.itens[*i])).unwrap_or_else(|| {
-        if a.inv.lacunas.is_empty() { t!("Select an item to see its details.").into() } else { tf!("Select an item to see its details.\r\n\r\nCouldn't read:\r\n{}"; a.inv.lacunas.iter().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\r\n")) }
-    }))) else { return };
-    escrever(h, &t);
+    let Some((janela, vez)) = com(|a| { a.linha = linha; (a.h.0 as isize, a.vez.clone()) }) else { return }; let minha = vez.fetch_add(1, Relaxed) + 1; let faltam = escrever_detalhes(false); if faltam.is_empty() { return; }
+    std::thread::spawn(move || for c in faltam {
+        let ainda = || vez.load(Relaxed) == minha; let soma = arquivo::sha256_enquanto(&c, &ainda); if !ainda() { return; }
+        // Se a janela já fechou, o resultado é liberado aqui mesmo.
+        let p = Box::into_raw(Box::new((c, soma))); unsafe { if PostMessageW(Some(HWND(janela as _)), SOMADO, WPARAM(0), LPARAM(p as isize)).is_err() { drop(Box::from_raw(p)); return; } }
+    });
+}
+/// Devolve os arquivos que ainda não foram somados. `mesmo`: é o item que já estava escrito, e quem rolou o texto continua no mesmo ponto.
+fn escrever_detalhes(mesmo: bool) -> Vec<String> {
+    let Some((h, (t, faltam))) = com(|a| (a.detalhe, a.linha.and_then(|l| a.visiveis.get(l)).map(|i| detalhes(&a.inv.itens[*i], &a.somas)).unwrap_or_else(|| {
+        (if a.inv.lacunas.is_empty() { t!("Select an item to see its details.").into() } else { tf!("Select an item to see its details.\r\n\r\nCouldn't read:\r\n{}"; a.inv.lacunas.iter().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\r\n")) }, vec![])
+    }))) else { return vec![] };
+    let topo = enviar(h, EM_GETFIRSTVISIBLELINE, 0, 0); escrever(h, &t); if mesmo { enviar(h, EM_LINESCROLL, 0, topo); } faltam
 }
 
-fn detalhes(i: &Item) -> String {
+fn detalhes(i: &Item, somas: &Somas) -> (String, Vec<String>) {
+    let mut faltam = vec![];
     let mut l: Vec<String> = i.atencao.iter().map(|a| format!("⚠ {a}")).collect(); if !l.is_empty() { l.push(String::new()); }
     l.push(tf!("Command: {}"; i.comando)); l.push(tf!("Place: {}"; i.local));
     for a in &i.arquivos {
@@ -106,9 +120,9 @@ fn detalhes(i: &Item) -> String {
         match a.situacao { Situacao::NaoExiste => { l.push(t!("  Not found").into()); continue } Situacao::SemAcesso => { l.push(t!("  Only an administrator can see this file").into()); continue } Situacao::Rede => { l.push(t!("  It's on another computer; it wasn't opened").into()); continue } Situacao::Existe => {} }
         l.push(match &a.assinatura { Assinatura::Valida { nome, .. } => tf!("  Signed by {nome}", nome), Assinatura::Ausente => t!("  Not signed").into(), Assinatura::Invalida(c) => tf!("  Invalid signature ({c})", c = format_args!("{c:#010x}")), Assinatura::SemAcesso => t!("  Couldn't read the signature").into() });
         l.push(match a.trocavel { Some(true) => t!("  Any program in your account can change this file"), Some(false) => t!("  Only an administrator can change this file"), None => t!("  Couldn't read who can change this file") }.into());
-        l.push(format!("  SHA-256: {}", arquivo::sha256(&a.caminho).unwrap_or_else(|| t!("couldn't read").into())));
+        l.push(format!("  SHA-256: {}", match somas.get(&a.caminho) { Some(Some(s)) => s, Some(None) => t!("couldn't read"), None => { faltam.push(a.caminho.clone()); t!("calculating…") } }));
     }
-    l.join("\r\n")
+    (l.join("\r\n"), faltam)
 }
 
 fn coluna(i: &Item, c: i32) -> String {
@@ -127,7 +141,9 @@ fn icone(a: &mut App, linha: usize) -> i32 {
 
 unsafe extern "system" fn janela(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
-        PRONTO => { let inv = *Box::from_raw(l.0 as *mut Inventario); com(|a| { a.inv = inv; a.lendo = false; }); mostrar(); }
+        // Uma leitura nova também esquece as somas: o arquivo pode ter mudado.
+        PRONTO => { let inv = *Box::from_raw(l.0 as *mut Inventario); com(|a| { a.inv = inv; a.lendo = false; a.somas.clear(); }); mostrar(); }
+        SOMADO => { let (c, s) = *Box::from_raw(l.0 as *mut (String, Option<String>)); com(|a| a.somas.insert(c, s)); escrever_detalhes(true); }
         WM_SIZE => arrumar(),
         WM_GETMINMAXINFO => { let e = GetDpiForWindow(h) as i32; (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 720 * e / 96, y: 420 * e / 96 }; }
         WM_DPICHANGED => { let r = &*(l.0 as *const RECT); let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE); fonte(); arrumar(); }
@@ -173,4 +189,24 @@ unsafe extern "system" fn janela(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
         _ => return DefWindowProcW(h, m, w, l),
     }
     LRESULT(0)
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    fn item(arquivos: &[(&str, Situacao)]) -> Item {
+        let a = |(c, s): &(&str, Situacao)| Arquivo { caminho: c.to_string(), situacao: *s, assinatura: Assinatura::Ausente, trocavel: Some(true) };
+        Item { nome: "Um".into(), origem: Origem::Run, local: "HKCU".into(), comando: "a.exe -x".into(), quando: String::new(), ativo: true, privilegiado: false, comum: false, caminhos: vec![], arquivos: arquivos.iter().map(a).collect(), atencao: vec!["cuidado".into()] }
+    }
+    /// A soma de um arquivo grande não segura a janela: o texto sai na hora e diz o que falta.
+    #[test] fn a_soma_chega_depois() {
+        let i = item(&[("C:\\a.exe", Situacao::Existe), ("C:\\b.exe", Situacao::NaoExiste), ("\\\\s\\c.exe", Situacao::Rede), ("C:\\d.exe", Situacao::Existe)]);
+        let (t, faltam) = detalhes(&i, &Somas::new()); assert_eq!(faltam, ["C:\\a.exe", "C:\\d.exe"], "só quem existe é somado"); assert_eq!(t.matches(t!("calculating…")).count(), 2); assert!(t.starts_with("⚠ cuidado\r\n\r\n"));
+        let somas = Somas::from([("C:\\a.exe".to_string(), Some("abc123".to_string())), ("C:\\d.exe".to_string(), None)]);
+        let (t, faltam) = detalhes(&i, &somas); assert!(faltam.is_empty() && t.contains("SHA-256: abc123") && t.contains(t!("couldn't read")) && !t.contains(t!("calculating…")), "{t}");
+    }
+    #[test] fn colunas() {
+        let mut i = item(&[]); assert_eq!(coluna(&i, 0), "⚠ Um"); i.atencao.clear(); assert_eq!(coluna(&i, 0), "Um"); assert_eq!(coluna(&i, 2), t!("Enabled")); i.ativo = false; assert_eq!(coluna(&i, 2), t!("Disabled")); assert_eq!(coluna(&i, 3), ""); i.privilegiado = true; assert_eq!(coluna(&i, 3), t!("Yes"));
+        for c in 0..COLUNAS.len() as i32 { coluna(&i, c); }
+    }
 }

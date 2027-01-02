@@ -14,6 +14,7 @@ pub mod habito;
 pub mod janelas;
 pub mod ladrilho;
 pub mod midia;
+pub mod monitores;
 pub mod mover;
 pub mod nativa;
 pub use winshell::oficina;

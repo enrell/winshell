@@ -15,7 +15,7 @@ pub const FRENTE: usize = 0;
 pub const JANELAS: usize = 1;
 pub const TAMANHO: usize = 2;
 pub const NATIVA: usize = 3;
-/// Um programa da bandeja terminou: `l` é o processo.
+/// Um programa da bandeja terminou.
 pub const TERMINOU: usize = 4;
 
 /// O que uma janela qualquer começou ou terminou: `l` é ela.
@@ -193,5 +193,45 @@ mod testes {
         assert!(v.donos.len() <= 1);
         v.seguir_donos(&[]);
         assert!(v.donos.is_empty());
+    }
+    /// Quem é encerrado à força avisa a janela central, uma vez só; quem já tinha saído da bandeja não interessa mais.
+    #[test]
+    fn avisa_quem_acabou() {
+        use std::{os::windows::process::CommandExt, process::*, time::*};
+        let espera = || {
+            let mut c = Command::new(r"C:\Windows\System32\cmd.exe");
+            c.args(["/c", "pause"]).stdin(Stdio::piped()).stdout(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().unwrap()
+        };
+        let acabar = |mut f: Child| {
+            f.kill().unwrap();
+            f.wait().unwrap();
+        };
+        unsafe {
+            let h = CreateWindowExW(WINDOW_EX_STYLE(0), windows::core::w!("STATIC"), None, WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None).unwrap();
+            let avisos = |ate: u64| {
+                let (ate, mut n, mut m) = (Instant::now() + Duration::from_millis(ate), 0, MSG::default());
+                while n == 0 && Instant::now() < ate {
+                    std::thread::sleep(Duration::from_millis(2));
+                    while PeekMessageW(&mut m, Some(h), AVISO, AVISO, PM_REMOVE).as_bool() {
+                        assert_eq!(m.wParam.0, TERMINOU);
+                        n += 1;
+                    }
+                }
+                n
+            };
+            CENTRAL.set(h.0 as isize);
+            let mut v = Vigia::default();
+            let (a, b) = (espera(), espera());
+            v.seguir_donos(&[a.id(), b.id()]);
+            v.seguir_donos(&[a.id(), b.id()]);
+            let um = a.id();
+            acabar(a);
+            assert_eq!((avisos(10_000), avisos(30)), (1, 0));
+            v.seguir_donos(&[um]);
+            acabar(b);
+            assert_eq!(avisos(50), 0);
+            drop(v);
+            let _ = DestroyWindow(h);
+        }
     }
 }

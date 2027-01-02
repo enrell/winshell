@@ -42,8 +42,8 @@ const NOSSOS: &[(Pagina, &str, &str, &str)] = &[
     (Som, "teste", marca!("Test the microphone"), "medidor nivel funciona me ouvem voz meter level works hear me voice"),
     (Som, "mono", marca!("Mono sound"), "audio um lado so acessibilidade ouvido juntar one side only accessibility hearing merge"),
     (Tela, "resolucao", marca!("Resolution"), "tamanho da tela pixels 1080p 4k full hd monitor screen size"),
-    (Tela, "hz", marca!("Screen refresh rate"), "hz hertz taxa de atualizacao fps frequencia 60 120 144 monitor frequency"),
-    (Tela, "escala", marca!("Scale"), "tamanho do texto letras zoom dpi aumentar tudo maior menor text size letters bigger smaller enlarge everything"),
+    (Tela, "hz", marca!("Screen refresh rate"), "hz hertz taxa de atualizacao fps frequencia 60 120 144 monitor refresh rate frequency"),
+    (Tela, "escala", marca!("Scale"), "tamanho do texto zoom letras fonte dpi aumentar tudo maior menor text size letters font bigger smaller enlarge everything"),
     (Tela, "brilho", marca!("Brightness"), "luz da tela claridade escurecer clarear monitor screen light dim brighten"),
     (Tela, "noite", marca!("Night light"), "luz azul filtro noite tons quentes amarelada night light dormir blue light filter warm colors yellowish sleep"),
     (Tela, "hdr", "HDR", "cores alcance dinamico video hdr colors dynamic range"),
@@ -70,7 +70,7 @@ const NOSSOS: &[(Pagina, &str, &str, &str)] = &[
     (Pc, "discos", marca!("Disks"), "armazenamento espaco livre hd ssd cheio limpeza limpar arquivos temporarios liberar lixeira storage free space full clean temporary files free up recycle bin"),
     (Pc, "versao", marca!("Windows version"), "build edicao sobre winver sistema operacional edition about operating system"),
     (Pc, "ligado", marca!("Uptime"), "uptime ha quanto tempo reiniciado how long restarted"),
-    (Pc, "energia", marca!("Power and sleep"), "bateria suspender hibernar dormir apagar tela economia tampa plano de energia carga battery sleep hibernate turn off screen saver lid power plan charge"),
+    (Pc, "energia", marca!("Power and sleep"), "bateria suspender hibernar dormir apagar desligar tela economia tampa plano de energia carga battery sleep hibernate turn off screen saver lid power plan charge"),
     (Pc, "copiar", marca!("Copy PC information"), "especificacoes configuracao suporte resumo specs specifications configuration support summary"),
     (Pc, "versao-winshell", marca!("winshell version"), "atualizar winshell nova versao instalada procurar update winshell new installed check release"),
     (Pc, "novidades", marca!("New winshell versions"), "avisar atualizacao winshell aviso versao nova automatico notify update winshell automatic github"),
@@ -89,6 +89,7 @@ const NOSSOS: &[(Pagina, &str, &str, &str)] = &[
     (Atalhos, "atalho-arquivos", marca!("Shortcut for files"), "win e explorador explorer teclas keys file manager"),
     (Atalhos, "atalho-capturar", marca!("Capture part of the screen"), "print screen captura de tela printscreen foto recorte win shift s screenshot snip snipping"),
     (Atalhos, "atalho-capturartela", marca!("Capture the whole screen"), "foto monitor tudo screenshot full"),
+    (Atalhos, "atalho-gravar", marca!("Record the screen"), "gravar gravacao de tela video filmar win shift r record recording screencast capture"),
     (Atalhos, "novo", marca!("New shortcut"), "criar adicionar teclas para abrir programa pasta create add keys to open program folder"),
     (Aplicativos, "codigo", marca!("What opens code"), "editor programacao vscode rs py programming"),
     (Aplicativos, "texto", marca!("What opens text"), "txt md json bloco de notas editor notepad"),
@@ -140,7 +141,7 @@ pub const DO_WINDOWS: &[(&str, &str, &str)] = &[
     ("ms-settings:gaming-gamebar", marca!("Game bar"), "xbox game bar gravar tela record screen"),
     ("ms-settings:gaming-gamedvr", marca!("Captures"), "gravar tela video print jogo record screen game"),
     ("ms-settings:display-advancedgraphics", marca!("Graphics settings"), "gpu por aplicativo aceleracao hardware per app acceleration"),
-    ("ms-settings:easeofaccess-display", marca!("Text size"), "letra maior acessibilidade bigger letters accessibility"),
+    ("ms-settings:easeofaccess-display", marca!("Text size"), "fonte font letra maior acessibilidade bigger letters accessibility"),
     ("ms-settings:easeofaccess-magnifier", marca!("Magnifier"), "zoom ampliar acessibilidade enlarge accessibility"),
     ("ms-settings:easeofaccess-colorfilter", marca!("Color filters"), "daltonismo preto e branco cinza color blindness black and white gray"),
     ("ms-settings:easeofaccess-highcontrast", marca!("Contrast themes"), "alto contraste acessibilidade high contrast accessibility"),
@@ -214,139 +215,169 @@ fn quase(a: &str, b: &str) -> bool {
     ra[1..] == rb[1..] || ra[1..] == *rb || *ra == rb[1..] || ra.len() == rb.len() && ra.len() >= 2 && ra[0] == rb[1] && ra[1] == rb[0] && ra[2..] == rb[2..]
 }
 /// Palavras que não ajudam a escolher.
+#[rustfmt::skip]
 const VAZIAS: &[&str] = &[
-    "o",
-    "a",
-    "os",
-    "as",
-    "de",
-    "do",
-    "da",
-    "dos",
-    "das",
-    "que",
-    "em",
-    "no",
-    "na",
-    "meu",
-    "minha",
-    "com",
-    "para",
-    "por",
-    "um",
-    "uma",
-    "e",
-    "se",
-    "mudar",
-    "trocar",
-    "como",
-    "configurar",
-    "ajustar",
-    "the",
-    "of",
-    "my",
-    "to",
-    "in",
-    "on",
-    "for",
-    "with",
-    "and",
-    "how",
-    "change",
-    "set",
-    "configure",
+    "o", "a", "os", "as", "ao", "aos", "de", "do", "da", "dos", "das", "que", "em", "no", "na", "nos", "nas", "pelo", "pela", "meu", "minha", "com", "para", "por", "um", "uma", "e", "se", "eu", "quero", "onde",
+    "qual", "quando", "mudar", "trocar", "como", "configurar", "ajustar",
+    "the", "of", "my", "to", "in", "on", "at", "for", "with", "and", "how", "where", "when", "what", "which", "is", "i", "want", "change", "set", "configure",
 ];
-
-/// Pontos de um item para a busca, tudo já simplificado; `inteiro` são as palavras juntas. `None` se alguma palavra não aparece em lugar nenhum.
-fn pontos(busca: &[&str], inteiro: &str, n: &str, o: &str) -> Option<i32> {
-    let mut total = if n == inteiro {
-        1000
-    } else if n.starts_with(inteiro) {
-        400
-    } else if n.match_indices(inteiro).any(|(i, _)| i > 0 && n.as_bytes()[i - 1] == b' ') {
-        200
-    } else if busca.len() > 1 && o.contains(inteiro) {
-        150
-    } else {
-        0
+/// A palavra sem o que só diz plural: "atualizacoes" e "atualizacao", "jogos" e "jogo", "cores" e "cor".
+fn raiz(w: &str) -> String {
+    for (de, para) in [("coes", "cao"), ("soes", "sao"), ("oes", "ao"), ("ais", "al"), ("ns", "m"), ("res", "r"), ("zes", "z"), ("ies", "y")] {
+        if let Some(r) = w.strip_suffix(de).filter(|r| r.len() >= 2) {
+            return format!("{r}{para}");
+        }
+    }
+    w.strip_suffix('s').filter(|r| r.len() >= 3 && !r.ends_with('s')).unwrap_or(w).to_string()
+}
+/// As palavras que ajudam ou, se nenhuma ajuda, todas.
+fn uteis(t: &str) -> Vec<&str> {
+    let todas: Vec<&str> = t.split_whitespace().collect();
+    let v: Vec<&str> = todas.iter().copied().filter(|p| !VAZIAS.contains(p)).collect();
+    if v.is_empty() { todas } else { v }
+}
+/// Uma palavra e a raiz dela.
+type Palavra = (String, String);
+/// Um item pronto para comparar, já sem acento: a busca roda a cada letra.
+struct Pronto {
+    nome: String,
+    /// O nome sem as palavras vazias, só com as raízes.
+    raizes: String,
+    no_nome: Vec<Palavra>,
+    termos: String,
+    nos_termos: Vec<Palavra>,
+}
+impl Pronto {
+    fn novo(nome: &str, termos: &str) -> Pronto {
+        let (nome, termos) = (simples(nome), simples(termos));
+        let partir = |t: &str| t.split_whitespace().map(|w| (w.to_string(), raiz(w))).collect::<Vec<_>>();
+        Pronto { raizes: uteis(&nome).into_iter().map(raiz).collect::<Vec<_>>().join(" "), no_nome: partir(&nome), nos_termos: partir(&termos), nome, termos }
+    }
+}
+/// O que a pessoa escreveu, pronto para comparar.
+struct Pedido {
+    palavras: Vec<Palavra>,
+    inteiro: String,
+    raizes: String,
+}
+impl Pedido {
+    fn novo(texto: &str) -> Option<Pedido> {
+        let t = simples(texto);
+        let palavras: Vec<Palavra> = uteis(&t).into_iter().map(|w| (w.to_string(), raiz(w))).collect();
+        let juntar = |f: fn(&Palavra) -> &str| palavras.iter().map(f).collect::<Vec<_>>().join(" ");
+        let (inteiro, raizes) = (juntar(|p| &p.0), juntar(|p| &p.1));
+        (!palavras.is_empty()).then_some(Pedido { palavras, inteiro, raizes })
+    }
+}
+/// Como as palavras foram achadas; vale a pior delas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Acerto {
+    /// Com uma letra diferente.
+    Parecido,
+    /// No meio de outra palavra.
+    Meio,
+    Certo,
+}
+/// Quanto um item tem a ver com o pedido. `None` se alguma palavra não aparece em lugar nenhum.
+fn pontos(b: &Pedido, x: &Pronto) -> Option<(Acerto, i32)> {
+    let frase = |n: &str, t: &str| {
+        if n == t {
+            1000
+        } else if n.starts_with(t) {
+            400
+        } else if n.match_indices(t).any(|(i, _)| i > 0 && n.as_bytes()[i - 1] == b' ') {
+            200
+        } else {
+            0
+        }
     };
-    for p in busca {
-        let em = |t: &str, inicio: i32, meio: i32| {
-            t.split_whitespace()
-                .map(|w| {
-                    if w == *p {
-                        inicio + 20
-                    } else if w.starts_with(p) {
-                        inicio
-                    } else if p.len() >= 3 && w.contains(p) {
-                        meio
+    let mut total = frase(&x.nome, &b.inteiro).max(frase(&x.raizes, &b.raizes));
+    if total == 0 && b.palavras.len() > 1 && x.termos.contains(&b.inteiro) {
+        total = 150;
+    }
+    let mut pior = Acerto::Certo;
+    for (p, r) in &b.palavras {
+        // O que um item tem de mais seu vem primeiro nos termos dele: a posição desempata.
+        let em = |v: &[Palavra], inicio: i32, meio: i32, ordem: bool| {
+            v.iter()
+                .enumerate()
+                .filter_map(|(i, (w, wr))| {
+                    let lugar = if ordem { i.min(30) as i32 / 5 } else { 0 };
+                    if w == p {
+                        Some((Acerto::Certo, inicio + 20 - lugar))
+                    } else if wr == r {
+                        Some((Acerto::Certo, inicio + 15 - lugar))
+                    } else if w.starts_with(p.as_str()) {
+                        Some((Acerto::Certo, inicio - lugar))
+                    } else if p.len() >= 3 && w.contains(p.as_str()) {
+                        Some((Acerto::Meio, meio))
                     } else {
-                        0
+                        None
                     }
                 })
                 .max()
-                .unwrap_or(0)
         };
-        let mut m = em(n, 100, 40).max(em(o, 60, 15));
-        if m == 0 && p.chars().count() >= 4 && n.split_whitespace().chain(o.split_whitespace()).any(|w| quase(p, w)) {
-            m = 8;
-        }
-        if m == 0 {
-            return None;
-        }
-        total += m;
+        let m = em(&x.no_nome, 100, 40, false).max(em(&x.nos_termos, 60, 15, true));
+        let (a, v) = m.or_else(|| (p.len() >= 4 && x.no_nome.iter().chain(&x.nos_termos).any(|(w, _)| quase(p, w))).then_some((Acerto::Parecido, 8)))?;
+        pior = pior.min(a);
+        total += v;
     }
-    Some(total)
+    Some((pior, total))
 }
 
-/// Nome e termos de cada ajuste, já simplificados uma vez só: a busca roda a cada letra.
-type Prontos = Vec<(String, String)>;
-fn prontos() -> &'static (Prontos, Prontos) {
+/// Páginas, ajustes e telas do Windows, já simplificados uma vez só.
+struct Prontos {
+    paginas: Vec<Pronto>,
+    nossos: Vec<Pronto>,
+    do_windows: Vec<Pronto>,
+}
+fn prontos() -> &'static Prontos {
     // Um lugar por idioma: ele pode ser trocado com a janela aberta.
-    static FEITOS: [std::sync::OnceLock<(Prontos, Prontos)>; Idioma::TODOS.len()] = [const { std::sync::OnceLock::new() }; Idioma::TODOS.len()];
-    FEITOS[winshell::idioma::atual() as usize].get_or_init(|| (
-        NOSSOS.iter().map(|(p, _, n, o)| (simples(t!(*n)), simples(&format!("{o} {}", p.nome())))).collect(),
-        DO_WINDOWS.iter().map(|(_, n, o)| (simples(t!(*n)), simples(o))).collect(),
-    ))
+    static FEITOS: [std::sync::OnceLock<Prontos>; Idioma::TODOS.len()] = [const { std::sync::OnceLock::new() }; Idioma::TODOS.len()];
+    FEITOS[winshell::idioma::atual() as usize].get_or_init(|| Prontos {
+        paginas: Pagina::TODAS.iter().map(|p| Pronto::novo(p.nome(), p.chave())).collect(),
+        nossos: NOSSOS.iter().map(|(p, _, n, o)| Pronto::novo(t!(*n), &format!("{o} {}", p.nome()))).collect(),
+        do_windows: DO_WINDOWS.iter().map(|(_, n, o)| Pronto::novo(t!(*n), o)).collect(),
+    })
 }
+/// Mais que isso ninguém lê.
+const MAXIMO: usize = 12;
 
-/// Procura nos ajustes do winshell, no que as páginas mostram agora (`extras`) e nas telas do Windows, nesta ordem.
+/// Procura nas páginas, nos ajustes do winshell, no que as páginas mostram agora (`extras`) e nas telas do Windows. O que mais combina vem
+/// primeiro, seja de quem for.
 pub fn procurar(texto: &str, extras: &[Achado]) -> Vec<Achado> {
-    let t = simples(texto);
-    let todas: Vec<&str> = t.split_whitespace().collect();
-    if todas.is_empty() {
-        return vec![];
+    let Some(b) = Pedido::novo(texto) else { return vec![] };
+    let p = prontos();
+    let mut v: Vec<((Acerto, i32), Achado)> = vec![];
+    let mut por = |r: Option<(Acerto, i32)>, a: &dyn Fn() -> Achado| v.extend(r.map(|r| (r, a())));
+    for (x, i) in Pagina::TODAS.iter().zip(&p.paginas) {
+        por(pontos(&b, i), &|| Achado { nome: x.nome().into(), onde: t!("Page").into(), destino: Destino::Linha(*x, String::new()) });
     }
-    let uteis: Vec<&str> = todas.iter().copied().filter(|p| !VAZIAS.contains(p)).collect();
-    let b = if uteis.is_empty() { &todas } else { &uteis };
-    let inteiro = b.join(" ");
-    let extra = |a: &Achado| pontos(b, &inteiro, &simples(&a.nome), &simples(&a.onde));
-    let (nossos, do_windows) = prontos();
-    let ordenar = |mut v: Vec<(i32, Achado)>, max: usize| {
-        v.sort_by_key(|x| -x.0);
-        v.truncate(max);
-        v
-    };
-    let mut aqui: Vec<(i32, Achado)> = NOSSOS
-        .iter()
-        .zip(nossos)
-        .filter_map(|((p, l, n, _), (sn, so))| {
-            Some((pontos(b, &inteiro, sn, so)?, Achado { nome: t!(*n).to_string(), onde: p.nome().into(), destino: Destino::Linha(*p, l.to_string()) }))
-        })
-        .collect();
-    aqui.extend(extras.iter().filter_map(|a| Some((extra(a)? - 5, a.clone()))));
-    let melhor = aqui.iter().map(|a| a.0).max().unwrap_or(0);
-    let mut aqui = ordenar(aqui, 9);
-    // Um nome exato vale mais que dez parecidos.
-    aqui.retain(|a| a.0 * 6 >= melhor);
-    let fora = DO_WINDOWS
-        .iter()
-        .zip(do_windows)
-        .filter_map(|((u, n, _), (sn, so))| Some((pontos(b, &inteiro, sn, so)?, Achado { nome: t!(*n).to_string(), onde: t!("Windows Settings").into(), destino: Destino::Windows(u) })))
-        .collect();
-    let fora = ordenar(fora, if aqui.is_empty() { 8 } else { 4 });
-    let minimo = if aqui.is_empty() { 0 } else { 50 };
-    aqui.into_iter().chain(fora.into_iter().filter(|f| f.0 >= minimo)).map(|a| a.1).collect()
+    for ((g, l, n, _), i) in NOSSOS.iter().zip(&p.nossos) {
+        por(pontos(&b, i), &|| Achado { nome: t!(*n).into(), onde: g.nome().into(), destino: Destino::Linha(*g, l.to_string()) });
+    }
+    for a in extras {
+        por(pontos(&b, &Pronto::novo(&a.nome, &a.onde)), &|| a.clone());
+    }
+    for ((u, n, _), i) in DO_WINDOWS.iter().zip(&p.do_windows) {
+        por(pontos(&b, i), &|| Achado { nome: t!(*n).into(), onde: t!("Windows Settings").into(), destino: Destino::Windows(u) });
+    }
+    // Com um acerto de verdade na lista, o parecido é só ruído.
+    let melhor = v.iter().map(|x| x.0 .0).max();
+    v.retain(|x| Some(x.0 .0) == melhor);
+    v.sort_by_key(|x| -x.0 .1);
+    // A página pode vir pelo nome dela e pelo do assunto: uma vez basta.
+    let mut abertas: Vec<Pagina> = vec![];
+    v.retain(|(_, a)| match &a.destino {
+        Destino::Linha(p, l) if l.is_empty() => {
+            let nova = !abertas.contains(p);
+            abertas.extend(nova.then_some(*p));
+            nova
+        }
+        _ => true,
+    });
+    v.truncate(MAXIMO);
+    v.into_iter().map(|x| x.1).collect()
 }
 /// Página pedida na linha de comando ou pela barra: nome da página ou qualquer coisa que a busca ache.
 pub fn destino(texto: &str) -> Option<Destino> {
@@ -355,6 +386,11 @@ pub fn destino(texto: &str) -> Option<Destino> {
         return Some(Destino::Linha(p, String::new()));
     }
     procurar(t, &[]).into_iter().next().map(|a| a.destino)
+}
+/// Todo par de página e linha a que a busca pode levar.
+#[cfg(test)]
+pub fn lugares() -> impl Iterator<Item = (Pagina, &'static str)> {
+    NOSSOS.iter().map(|x| (x.0, x.1))
 }
 
 #[cfg(test)]
@@ -365,6 +401,16 @@ mod testes {
             Some(Achado { destino: Destino::Linha(p, l), .. }) => (p, l),
             o => panic!("{t}: {o:?}"),
         }
+    }
+    /// Os destinos na ordem em que aparecem: "pagina/linha" ou o endereço do Windows sem o começo.
+    fn ordem(t: &str) -> Vec<String> {
+        procurar(t, &[])
+            .into_iter()
+            .map(|a| match a.destino {
+                Destino::Linha(p, l) => format!("{}/{l}", p.chave()),
+                Destino::Windows(u) => u.trim_start_matches("ms-settings:").to_string(),
+            })
+            .collect()
     }
     #[test]
     fn jeitos_comuns() {
@@ -399,14 +445,50 @@ mod testes {
             ("alt direito", Voz, "atalho-ditartoque"),
             ("atalhos", Atalhos, ""),
             ("shortcuts", Atalhos, ""),
+            ("som", Som, ""),
+            ("rede", Rede, ""),
+            ("tela", Tela, ""),
+            ("sistema", Pc, ""),
+            ("desligar tela", Pc, "energia"),
+            ("programas ao ligar", Partida, ""),
+            ("brilhos", Tela, "brilho"),
         ] {
-            assert_eq!(primeiro(t), (p, l.to_string()), "{t}");
+            assert_eq!(primeiro(t), (p, l.to_string()), "{t}: {:?}", ordem(t));
+        }
+    }
+    /// O nome exato ganha, mesmo sendo uma tela do Windows, e os parecidos continuam à vista.
+    #[test]
+    fn o_mais_certo_vem_primeiro() {
+        for (t, primeiro, tambem) in [
+            ("som", "som/", &["som/geral", "som/saida", "som/mono"][..]),
+            ("rede", "rede/", &["rede/wifi", "rede/conexao", "network-advancedsettings"]),
+            ("atualização", "tela/hz", &["windows/atualizacoes", "windowsupdate-history"]),
+            ("atualizações", "windows/atualizacoes", &["tela/hz"]),
+            ("atualização do windows", "windows/atualizacoes", &[]),
+            ("mouse", "mousetouchpad", &["easeofaccess-mousepointer", "janelas/foco-mouse"]),
+            ("fonte", "fonts", &["easeofaccess-display", "tela/escala"]),
+            ("tamanho da fonte", "easeofaccess-display", &["tela/escala"]),
+            ("lupa", "easeofaccess-magnifier", &[]),
+            ("zoom", "tela/escala", &["easeofaccess-magnifier"]),
+            ("snap", "multitasking", &[]),
+            ("jogos", "gaming-gamebar", &["gaming-gamemode"]),
+            ("impressora", "printers", &[]),
+            ("vpn", "network-vpn", &[]),
+            ("desinstalar", "appsfeatures", &[]),
+        ] {
+            let v = ordem(t);
+            assert_eq!(v[0], primeiro, "{t}: {v:?}");
+            for x in tambem {
+                assert!(v.iter().any(|y| y == x), "{t}: falta {x} em {v:?}");
+            }
         }
     }
     #[test]
-    fn o_que_nao_e_nosso_vai_para_o_windows() {
-        for (t, u) in [("impressora", "ms-settings:printers"), ("vpn", "ms-settings:network-vpn"), ("desinstalar", "ms-settings:appsfeatures")] {
-            assert!(procurar(t, &[]).iter().any(|a| a.destino == Destino::Windows(u)), "{t}");
+    fn em_ingles_tambem() {
+        // Os termos dos dois idiomas valem sempre; os nomes, só no idioma em uso.
+        for (t, l) in [("sleep", "sistema/energia"), ("headphones", "som/saida"), ("battery", "sistema/energia"), ("refresh fps", "tela/hz"), ("uninstall", "appsfeatures"), ("startup", "inicializacao/"), ("games", "gaming-gamemode"), ("font", "fonts"), ("dark mode", "aparencia/tema")] {
+            let v = ordem(t);
+            assert!(v.iter().take(2).any(|x| x == l), "{t}: {v:?}");
         }
     }
     #[test]
@@ -422,11 +504,48 @@ mod testes {
         assert!(procurar("disc", &e).iter().any(|a| a.nome == "Discord"));
     }
     #[test]
+    fn a_lista_cabe_e_nao_repete() {
+        for t in ["a", "e", "s", "win", "tela", "windows", "de", "so"] {
+            let v = procurar(t, &[]);
+            assert!(v.len() <= MAXIMO, "{t}: {}", v.len());
+            for (i, a) in v.iter().enumerate() {
+                assert!(!v[..i].contains(a), "{t}: {a:?} duas vezes");
+            }
+            let paginas: Vec<_> = v.iter().filter(|a| matches!(&a.destino, Destino::Linha(_, l) if l.is_empty())).map(|a| &a.destino).collect();
+            assert!(paginas.iter().enumerate().all(|(i, p)| !paginas[..i].contains(p)), "{t}: página repetida");
+        }
+    }
+    /// A cada letra o pedido tem de continuar achando: digitar mais não pode esconder o que já estava certo.
+    #[test]
+    fn cada_letra_continua_achando() {
+        for (t, l) in [("bluetooth", "rede/bluetooth"), ("atualizações do windows", "windows/atualizacoes"), ("papel de parede", "aparencia/papel"), ("resolução", "tela/resolucao")] {
+            let c: Vec<char> = t.chars().collect();
+            for n in 4..=c.len() {
+                let p: String = c[..n].iter().collect();
+                assert!(ordem(&p).iter().any(|x| x == l), "{p}: {:?}", ordem(&p));
+            }
+        }
+    }
+    #[test]
+    fn raizes() {
+        for (a, b) in [("atualizacoes", "atualizacao"), ("jogos", "jogo"), ("cores", "cor"), ("imagens", "imagem"), ("luzes", "luz"), ("virtuais", "virtual"), ("monitores", "monitor"), ("fonts", "font")] {
+            assert_eq!(raiz(a), raiz(b), "{a}");
+        }
+        // Palavras que só terminam em s, e as curtas, ficam como estão.
+        for t in ["gps", "dns", "access", "sons", "mais", "is", "s", ""] {
+            assert!(t.starts_with(&raiz(t)) || raiz(t).len() <= t.len(), "{t}");
+        }
+        assert_eq!((raiz("gps").as_str(), raiz("access").as_str()), ("gps", "access"));
+    }
+    #[test]
     fn argumentos() {
         assert_eq!(destino("som"), Some(Destino::Linha(Som, "".into())));
         assert_eq!(destino("--Inicialização"), Some(Destino::Linha(Partida, "".into())));
         assert_eq!(destino("bluetooth"), Some(Destino::Linha(Rede, "bluetooth".into())));
         assert_eq!(destino("zzzzzzz"), None);
+        for p in Pagina::TODAS {
+            assert_eq!(destino(p.chave()), Some(Destino::Linha(p, "".into())));
+        }
     }
     #[test]
     fn erro_de_digitacao() {
@@ -437,8 +556,9 @@ mod testes {
     }
     #[test]
     fn enderecos_do_windows_bem_formados() {
-        for (u, n, _) in DO_WINDOWS {
+        for (i, (u, n, _)) in DO_WINDOWS.iter().enumerate() {
             assert!(u.starts_with("ms-settings:") && !u.contains(' ') && !n.is_empty());
+            assert!(DO_WINDOWS[..i].iter().all(|x| x.0 != *u), "{u} duas vezes");
         }
     }
 }

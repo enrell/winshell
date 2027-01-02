@@ -1,6 +1,6 @@
 //! O painel rápido: rede, Bluetooth, silêncio, luz noturna, vidro, som, brilho e música. O que o Windows não deixa mudar por aqui
 //! abre a tela dele, com uma seta que avisa.
-use super::{chapados, realce};
+use super::{chapados, energia, pilha, realce};
 use crate::{
     acao::Acao,
     estado::Estado,
@@ -129,7 +129,7 @@ fn pecas(e: &Estado) -> Vec<Peca> {
     });
     v.push(Peca {
         nome: t!("Glass"),
-        estado: if e.ap.vidro { t!("On") } else { "Flat" }.into(),
+        estado: if e.ap.vidro { t!("On") } else { t!("Flat") }.into(),
         icone: ic::GOTA,
         cor: AZUL,
         ligada: e.ap.vidro,
@@ -180,16 +180,23 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, r: Ret) {
             Bloco::Pe => pe(q, e, c),
         }
     }
+    super::seguir_foco(q, e, k, r, y0);
     if cheio > r.a + 1.0 {
         q.barra_rolagem(k, r);
     }
 }
+/// Por quanto tempo vale a mão antes do que o Windows conta.
+pub const DA_MAO: f64 = 0.5;
 /// Enquanto a faixa é arrastada, vale a mão; depois, o que o Windows conta.
 fn recente(m: Option<(f32, f64)>, agora: f64, real: f32) -> f32 {
     match m {
-        Some((v, t)) if agora - t < 0.5 => v,
+        Some((v, t)) if agora - t < DA_MAO => v,
         _ => real,
     }
+}
+/// O volume à vista, na barra e no painel. Um passo da roda parte dele: o Windows ainda pode estar contando o passo de antes.
+pub fn nivel(e: &Estado) -> f32 {
+    recente(e.rapido.som, e.agora, e.som.as_ref().map_or(0.0, |s| s.nivel))
 }
 
 fn peca(q: &mut Quadro, e: &mut Estado, r: Ret, p: Peca) {
@@ -275,7 +282,7 @@ fn faixa(q: &mut Quadro, teclas: bool, k: Id, r: Ret, nome: &str, v: f32, cor: C
 }
 fn volume(q: &mut Quadro, e: &mut Estado, r: Ret) {
     let Some(s) = e.som.clone() else { return };
-    let v = recente(e.rapido.som, e.agora, s.nivel);
+    let v = nivel(e);
     let nome = if s.mudo { t!("Sound off") } else { t!("Sound") };
     if let Some(n) = faixa(q, e.por_teclas, id("som"), r, nome, v, if s.mudo { q.t.apagado } else { CORAL }) {
         e.rapido.som = Some((n, e.agora));
@@ -444,9 +451,10 @@ fn pe(q: &mut Quadro, e: &mut Estado, r: Ret) {
         e.agir(Acao::Ajustes("aparencia"));
         e.fechar_painel();
     }
-    if let Some((n, ligada)) = e.bateria {
-        q.d.icone(ic::BATERIA, ret(d.x + 4.0, d.y, 20.0, d.a), 20.0, t.texto);
-        q.d.texto(ret(d.x + 32.0, d.y, d.l - 40.0, d.a), &format!("{n}%{}", if ligada { t!(", plugged in") } else { "" }), &Estilo::novo(13.0), t.fraco);
+    if let Some(b) = e.bateria {
+        let cor = if b.baixa() { t.erro } else { t.texto };
+        pilha(q, ret(d.x + 4.0, d.y, 20.0, d.a).centro(20.0, 20.0), b, cor);
+        q.d.texto(ret(d.x + 32.0, d.y, d.l - 40.0, d.a), &format!("{}%{}", b.carga, energia(b)), &Estilo::novo(13.0), t.fraco);
     }
 }
 
@@ -482,5 +490,27 @@ mod testes {
         assert_eq!(recente(Some((0.8, 1.0)), 1.2, 0.3), 0.8);
         assert_eq!(recente(Some((0.8, 1.0)), 2.0, 0.3), 0.3);
         assert_eq!(recente(None, 2.0, 0.3), 0.3);
+    }
+    /// Cada saída e cada programa aparece uma vez, sem som não sobra lista aberta, e o pé é sempre o último.
+    #[test]
+    fn os_blocos_do_painel() {
+        let mut e = Estado::novo(false, true);
+        crate::amostra::por(&mut e);
+        (e.rapido.saidas, e.rapido.programas) = (true, true);
+        let conta = |e: &Estado| {
+            let l = blocos(e);
+            assert!(matches!(l.last(), Some((Bloco::Pe, ..))) && l.iter().all(|b| b.1 > 0.0 && b.2 >= 0.0));
+            let s: Vec<usize> = l.iter().filter_map(|b| if let Bloco::Saida(i) = b.0 { Some(i) } else { None }).collect();
+            let c: Vec<usize> = l.iter().filter_map(|b| if let Bloco::Canal(i) = b.0 { Some(i) } else { None }).collect();
+            let p: Vec<usize> = l.iter().filter_map(|b| if let Bloco::Pecas(i) = b.0 { Some(i) } else { None }).collect();
+            assert_eq!(p, (0..pecas(e).len()).step_by(2).collect::<Vec<_>>());
+            (s, c)
+        };
+        assert_eq!(conta(&e), ((0..e.saidas.len()).collect(), (0..e.canais.len()).collect()));
+        e.canais.clear();
+        assert!(blocos(&e).iter().any(|b| matches!(b.0, Bloco::SemCanais)));
+        e.som = None;
+        assert_eq!(conta(&e), (vec![], vec![]));
+        assert!(!blocos(&e).iter().any(|b| matches!(b.0, Bloco::SemCanais | Bloco::Som | Bloco::Aparelho)));
     }
 }

@@ -9,6 +9,13 @@ use crate::ler::{abrir_memoria, Aberta, Falha};
 
 /// Memória para quadros já montados de uma animação.
 const LIMITE: usize = 64 << 20;
+/// Maior quadro que vale montar, em bytes: uns 6400 × 6400. Um arquivo de 66 bytes pode dizer que mede 65535 × 65535.
+const MAIOR: usize = 160 << 20;
+
+type Res<T> = std::result::Result<T, Falha>;
+fn bytes(l: u32, a: u32) -> Res<usize> { let n = (l as usize * a as usize).saturating_mul(4); if n > MAIOR { Err(Falha::Grande) } else { Ok(n) } }
+/// Uma cópia que avisa quando falta memória, em vez de derrubar o programa.
+fn copia(v: &[u8]) -> Res<Vec<u8>> { let mut c = vec![]; c.try_reserve_exact(v.len()).map_err(|_| Falha::Memoria)?; c.extend_from_slice(v); Ok(c) }
 
 /// Um pedaço do GIF, como está no arquivo.
 #[derive(Clone, Debug)]
@@ -18,7 +25,14 @@ pub struct Pedaco { pub x: u32, pub y: u32, pub px: Pixels, pub atraso: u32, pub
 pub struct Montagem { l: u32, a: u32, tela: Vec<u8>, guardada: Option<Vec<u8>>, ultimo: Option<(u32, u32, u32, u32, u8)> }
 
 impl Montagem {
-    pub fn nova(l: u32, a: u32) -> Montagem { Montagem { l, a, tela: vec![0; l as usize * a as usize * 4], guardada: None, ultimo: None } }
+    pub fn nova(l: u32, a: u32) -> Res<Montagem> {
+        let (n, mut tela) = (bytes(l, a)?, vec![]);
+        tela.try_reserve_exact(n).map_err(|_| Falha::Memoria)?;
+        tela.resize(n, 0);
+        Ok(Montagem { l, a, tela, guardada: None, ultimo: None })
+    }
+    /// Vazia de novo, como antes do primeiro quadro.
+    fn recomecar(&mut self) { self.tela.fill(0); (self.guardada, self.ultimo) = (None, None); }
     fn linhas(&self, x: u32, y: u32, l: u32, a: u32) -> impl Iterator<Item = (usize, std::ops::Range<usize>)> {
         let (tl, ta) = (self.l as usize, self.a as usize);
         let (x, y) = ((x as usize).min(tl), (y as usize).min(ta));
@@ -26,7 +40,7 @@ impl Montagem {
         (0..(a as usize).min(ta - y)).map(move |i| { let de = ((y + i) * tl + x) * 4; (i, de..de + l * 4) })
     }
     /// Põe o próximo quadro e devolve como a tela ficou.
-    pub fn por(&mut self, p: &Pedaco) -> Pixels {
+    pub fn por(&mut self, p: &Pedaco) -> Res<Pixels> {
         // O descarte vale para o quadro anterior, no momento em que o próximo chega.
         if let Some((x, y, l, a, d)) = self.ultimo.take() {
             match d {
@@ -35,7 +49,7 @@ impl Montagem {
                 _ => {}
             }
         }
-        if p.descarte == 3 { self.guardada = Some(self.tela.clone()); }
+        if p.descarte == 3 { self.guardada = Some(copia(&self.tela)?); }
         for (i, r) in self.linhas(p.x, p.y, p.px.l, p.px.a).collect::<Vec<_>>() {
             let de = i * p.px.l as usize * 4;
             let n = r.len();
@@ -45,7 +59,7 @@ impl Montagem {
             }
         }
         self.ultimo = Some((p.x, p.y, p.px.l, p.px.a, p.descarte));
-        Pixels { l: self.l, a: self.a, dados: self.tela.clone() }
+        Ok(Pixels { l: self.l, a: self.a, dados: copia(&self.tela)? })
     }
 }
 
@@ -74,6 +88,7 @@ impl Filme {
     }
     fn pedaco(&self, i: u32) -> std::result::Result<Pedaco, Falha> {
         let f = self.aberta.outra(i)?;
+        bytes(f.crua.0, f.crua.1)?;
         let px = f.quadro.cast().and_then(|q| ler_fonte(&q, None)).map_err(|_| Falha::Corrompido)?;
         let m = unsafe { f.quadro.GetMetadataQueryReader() }.ok();
         let v = |n| m.as_ref().and_then(|m| numero(m, n)).unwrap_or(0);
@@ -109,21 +124,19 @@ impl Animador {
 }
 fn trabalhar(p: &Path, chave: u64, recebe: Receiver<u32>, sai: Sender<(u64, Aviso)>, avisa: impl Fn()) {
     let diz = |a| { let _ = sai.send((chave, a)); avisa(); };
-    let f = match Filme::abrir(p) { Ok(f) => f, Err(e) => return diz(Aviso::Falhou(e)) };
+    let (f, mut m) = match Filme::abrir(p).and_then(|f| { let m = Montagem::nova(f.tam.0, f.tam.1)?; Ok((f, m)) }) { Ok(v) => v, Err(e) => return diz(Aviso::Falhou(e)) };
     diz(Aviso::Comeca { quadros: f.n, vezes: f.vezes });
     let mut prontos: HashMap<u32, (Arc<Pixels>, u32)> = HashMap::new();
-    let bytes = f.tam.0 as usize * f.tam.1 as usize * 4;
-    let mut m = Montagem::nova(f.tam.0, f.tam.1);
+    let bytes = m.tela.len();
     // Próximo quadro que a montagem espera.
     let mut em = 0;
     while let Ok(n) = recebe.recv() {
         let n = n.min(f.n - 1);
         if let Some((px, atraso)) = prontos.get(&n) { diz(Aviso::Quadro { n, px: px.clone(), atraso: *atraso }); continue; }
         // Cada quadro depende dos anteriores: voltar é recomeçar do primeiro.
-        if n < em { m = Montagem::nova(f.tam.0, f.tam.1); em = 0; }
+        if n < em { m.recomecar(); em = 0; }
         while em <= n {
-            let q = match f.pedaco(em) { Ok(q) => q, Err(e) => return diz(Aviso::Falhou(e)) };
-            let px = Arc::new(m.por(&q));
+            let (q, px) = match f.pedaco(em).and_then(|q| { let px = m.por(&q)?; Ok((q, Arc::new(px))) }) { Ok(v) => v, Err(e) => return diz(Aviso::Falhou(e)) };
             if (prontos.len() + 1) * bytes > LIMITE { if let Some(k) = longe(&prontos, em, f.n) { prontos.remove(&k); } }
             if (prontos.len() + 1) * bytes <= LIMITE { prontos.insert(em, (px.clone(), q.atraso)); }
             if em == n { diz(Aviso::Quadro { n, px, atraso: q.atraso }); }
@@ -147,21 +160,21 @@ pub mod testes {
     #[test]
     fn descartes() {
         // Tela de 3 × 1: fundo vermelho, depois um pixel em cada posição.
-        let mut m = Montagem::nova(3, 1);
-        assert_eq!(tela(&m.por(&chapado(0, 0, 3, 1, R, 1))), [R, R, R]);
-        assert_eq!(tela(&m.por(&chapado(0, 0, 1, 1, G, 3))), [G, R, R]);
+        let mut m = Montagem::nova(3, 1).unwrap();
+        assert_eq!(tela(&m.por(&chapado(0, 0, 3, 1, R, 1)).unwrap()), [R, R, R]);
+        assert_eq!(tela(&m.por(&chapado(0, 0, 1, 1, G, 3)).unwrap()), [G, R, R]);
         // O verde tinha descarte 3: volta o que havia antes dele.
-        assert_eq!(tela(&m.por(&chapado(1, 0, 1, 1, B, 2))), [R, B, R]);
+        assert_eq!(tela(&m.por(&chapado(1, 0, 1, 1, B, 2)).unwrap()), [R, B, R]);
         // O azul tinha descarte 2: o lugar dele fica vazio.
-        assert_eq!(tela(&m.por(&chapado(2, 0, 1, 1, G, 0))), [R, N, G]);
+        assert_eq!(tela(&m.por(&chapado(2, 0, 1, 1, G, 0)).unwrap()), [R, N, G]);
         // Descarte 0: fica. Pixel invisível não apaga o que está embaixo.
-        assert_eq!(tela(&m.por(&chapado(0, 0, 3, 1, N, 0))), [R, N, G]);
+        assert_eq!(tela(&m.por(&chapado(0, 0, 3, 1, N, 0)).unwrap()), [R, N, G]);
     }
     #[test]
     fn pedaco_fora_da_tela_nao_quebra() {
-        let mut m = Montagem::nova(2, 2);
-        assert_eq!(tela(&m.por(&chapado(1, 1, 5, 5, R, 2))), [N, N, N, R]);
-        assert_eq!(tela(&m.por(&chapado(9, 9, 1, 1, G, 3))), [N; 4]);
+        let mut m = Montagem::nova(2, 2).unwrap();
+        assert_eq!(tela(&m.por(&chapado(1, 1, 5, 5, R, 2)).unwrap()), [N, N, N, R]);
+        assert_eq!(tela(&m.por(&chapado(9, 9, 1, 1, G, 3)).unwrap()), [N; 4]);
     }
     #[test]
     fn tempos() { assert_eq!((tempo(0), tempo(1), tempo(2), tempo(10)), (100, 100, 20, 100)); }
@@ -206,6 +219,20 @@ pub mod testes {
             assert_eq!((veio, atraso), (n, t)); assert_eq!(tela(&px), esperado, "{n}");
         }
         drop(a); assert!(rx.recv().is_err());
+    }
+    /// Poucos bytes que dizem medir 65535 × 65535 pediam 16 GB.
+    #[test]
+    fn medida_absurda_nao_pede_memoria() {
+        let d = Pasta::nova("gif2");
+        let p = d.0.join("a.gif");
+        let mut b = escrever(&[(0, 4, 0, 1, 5), (1, 2, 1, 3, 0)], Some(0));
+        b[6..10].fill(0xFF);
+        std::fs::write(&p, b).unwrap();
+        let (tx, rx) = channel();
+        let a = Animador::novo(&p, 1, tx, || {});
+        a.pedir(0);
+        assert!(matches!(rx.recv().unwrap(), (1, Aviso::Falhou(Falha::Grande))));
+        assert!(bytes(u32::MAX, u32::MAX).is_err() && bytes(1920, 1080).is_ok());
     }
     #[test]
     fn repeticoes() { assert_eq!((vezes(&escrever(&[], None)), vezes(&escrever(&[], Some(0))), vezes(&escrever(&[], Some(3)))), (1, 0, 4)); }

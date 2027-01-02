@@ -79,16 +79,16 @@ pub fn escolha(g: &Grupo) -> Escolha {
     // A chave única de antes, "fotos e textos no winshell", continua valendo para quem a desligou.
     de_texto(g, t.as_deref(), p.and_then(|p| p.numero("NossosApps")) == Some(0))
 }
-pub fn escolher(g: &Grupo, e: &Escolha) {
-    let Some(p) = Preferencias::abrir("Padroes") else { return };
-    p.gravar_texto(
-        g.chave,
-        &match e {
-            Escolha::Windows => "windows".into(),
-            Escolha::Nosso => "nosso".into(),
-            Escolha::Outro(a) => format!("app|{}|{}", a.nome.replace(['|', '\n'], " "), a.chave),
-        },
-    );
+/// `false`: não ficou gravado.
+pub fn escolher(g: &Grupo, e: &Escolha) -> bool {
+    let Some(p) = Preferencias::abrir("Padroes") else { return false };
+    let t = match e {
+        Escolha::Windows => "windows".into(),
+        Escolha::Nosso => "nosso".into(),
+        Escolha::Outro(a) => format!("app|{}|{}", a.nome.replace(['|', '\n'], " "), a.chave),
+    };
+    p.gravar_texto(g.chave, &t);
+    p.texto(g.chave).as_deref() == Some(&t)
 }
 /// O caminho do nosso programa, se ele estiver instalado ao lado de quem pergunta.
 pub fn nosso(g: &Grupo) -> Option<PathBuf> {

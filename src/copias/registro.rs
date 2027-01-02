@@ -38,8 +38,8 @@ pub fn montar(k: &Chave, tipo: u8, id: u64, claro: &[u8]) -> std::io::Result<Vec
 fn u32le(b: &[u8]) -> Option<u32> {
     Some(u32::from_le_bytes(b.try_into().ok()?))
 }
-/// Lê um registro que começa exatamente em `ini`.
-pub fn ler_em(k: &Chave, b: &[u8], ini: usize) -> Option<Registro> {
+/// O cabeçalho e a parte cifrada do registro que começa exatamente em `ini`, se as somas conferem. Para isso a chave não faz falta.
+fn inteiro(b: &[u8], ini: usize) -> Option<(&[u8], &[u8])> {
     let meio = ini.checked_add(CABECALHO)?;
     let c = b.get(ini..meio)?;
     if c[..8] != MARCA || c[8] != 1 || crc32(&c[..36]) != u32le(&c[36..40])? {
@@ -47,12 +47,18 @@ pub fn ler_em(k: &Chave, b: &[u8], ini: usize) -> Option<Registro> {
     }
     let fim = meio.checked_add(u32le(&c[20..24])? as usize)?;
     let cifrado = b.get(meio..fim)?;
-    if crc32(cifrado) != u32le(b.get(fim..fim.checked_add(4)?)?)? {
-        return None;
-    }
+    (crc32(cifrado) == u32le(b.get(fim..fim.checked_add(4)?)?)?).then_some((c, cifrado))
+}
+/// Há algum registro sem estrago? Se há, e a chave não abre nenhum, a chave é de outro histórico.
+pub fn tem_inteiro(b: &[u8]) -> bool {
+    b.windows(8).enumerate().any(|(p, j)| j == MARCA && inteiro(b, p).is_some())
+}
+/// Lê um registro que começa exatamente em `ini`.
+pub fn ler_em(k: &Chave, b: &[u8], ini: usize) -> Option<Registro> {
+    let (c, cifrado) = inteiro(b, ini)?;
     let nonce: [u8; NONCE] = c[24..36].try_into().ok()?;
     let claro = k.decifrar(&nonce, cifrado, &c[..AAD])?;
-    Some(Registro { tipo: c[9], id: u64::from_le_bytes(c[12..20].try_into().ok()?), ini, fim: fim + 4, claro })
+    Some(Registro { tipo: c[9], id: u64::from_le_bytes(c[12..20].try_into().ok()?), ini, fim: ini + CABECALHO + cifrado.len() + 4, claro })
 }
 /// Onde cada registro começa, só pelos cabeçalhos. `None` se algum não confere: aí a leitura cuidadosa decide o que se salva.
 fn inicios(b: &[u8]) -> Option<Vec<usize>> {
@@ -110,4 +116,48 @@ pub fn varrer(k: &Chave, b: &[u8], mut f: impl FnMut(Registro)) -> usize {
         p = proxima;
     }
     perdidos
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    /// O histórico é lido por vários núcleos quando há muito o que ler. O que sai tem de ser o mesmo da leitura cuidadosa, na mesma ordem.
+    #[test]
+    fn dividida_ou_nao_a_leitura_e_a_mesma() {
+        let k = Chave::nova();
+        let mut b = vec![];
+        for i in 0..500u64 {
+            b.extend(montar(&k, 1 + (i % 2) as u8, i, "ç".repeat(i as usize % 40).as_bytes()).unwrap());
+        }
+        // `f` também pode recusar um registro: ele não conta como perdido.
+        let f = |r: Registro| (r.id % 7 != 0).then(|| (r.id, r.tipo, r.ini, r.fim, r.claro));
+        let conferir = |b: &[u8]| {
+            let mut v = vec![];
+            let perdidos = varrer(&k, b, |r| v.extend(f(r)));
+            assert!(varrer_todos(&k, b, f) == (v.clone(), perdidos));
+            (v.len(), perdidos)
+        };
+        let todos = (0..500).filter(|i| i % 7 != 0).count();
+        assert_eq!(conferir(&b), (todos, 0));
+        // Um bit trocado em qualquer lugar custa, no máximo, um registro.
+        let mut x = 12345u64;
+        for _ in 0..25 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let p = x as usize % b.len();
+            b[p] ^= 1 << (x >> 40 & 7);
+            let (n, perdidos) = conferir(&b);
+            assert!(n >= todos - 1 && perdidos > 0, "{p}");
+            b[p] ^= 1 << (x >> 40 & 7);
+        }
+        for corte in [1, 39, 40, 41, b.len() / 2, b.len() - 1] {
+            conferir(&b[..corte]);
+        }
+        // Com a chave de outro histórico, nada abre, mas dá para ver que há registros inteiros.
+        let outra = Chave::nova();
+        assert_eq!(varrer_todos(&outra, &b, |r| Some(r.id)), (vec![], b.len()));
+        assert!(tem_inteiro(&b) && tem_inteiro(&b[1..]));
+        assert!(!tem_inteiro(&[]) && !tem_inteiro(&MARCA) && !tem_inteiro(&b[..50]) && !tem_inteiro(&vec![0; 5000]));
+    }
 }

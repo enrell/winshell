@@ -2,7 +2,7 @@
 //! `unsafe` aqui: leitura do processo e da versão gravada no executável, com tamanhos dados pelo próprio Windows.
 use windows::{
     core::*,
-    Win32::{Foundation::CloseHandle, Storage::FileSystem::*, System::Threading::*},
+    Win32::{Foundation::CloseHandle, System::Threading::*},
 };
 
 /// Caminho completo do programa de um processo; vazio se a conta não pode ver.
@@ -25,38 +25,7 @@ pub fn caminho(pid: u32) -> String {
 }
 /// Descrição gravada no executável ("Firefox"). Arquivos na rede não são abertos.
 pub fn descricao(c: &str) -> String {
-    unsafe {
-        if winshell::comando::de_rede(c) || !c.get(1..3).is_some_and(|x| x == ":\\") || GetDriveTypeW(&HSTRING::from(&c[..3])) == 4 {
-            return String::new();
-        }
-        let f = HSTRING::from(c);
-        let n = GetFileVersionInfoSizeW(&f, None);
-        if n == 0 {
-            return String::new();
-        }
-        let mut b = vec![0u8; n as usize];
-        if GetFileVersionInfoW(&f, None, n, b.as_mut_ptr() as _).is_err() {
-            return String::new();
-        }
-        let ler = |s: &str| {
-            let mut p = std::ptr::null_mut();
-            let mut t = 0;
-            (VerQueryValueW(b.as_ptr() as _, &HSTRING::from(s), &mut p, &mut t).as_bool() && !p.is_null()).then_some((p, t as usize))
-        };
-        let Some((p, 4..)) = ler(r"\VarFileInfo\Translation") else { return String::new() };
-        let l = std::slice::from_raw_parts(p as *const u16, 2);
-        let campo = |k: &str| {
-            ler(&format!(r"\StringFileInfo\{:04x}{:04x}\{k}", l[0], l[1]))
-                .map(|(p, t)| String::from_utf16_lossy(std::slice::from_raw_parts(p as *const u16, t)).trim_end_matches('\0').trim().to_string())
-                .unwrap_or_default()
-        };
-        let d = campo("FileDescription");
-        if d.is_empty() {
-            campo("ProductName")
-        } else {
-            d
-        }
-    }
+    winshell::processos::texto_do_executavel(c, &["FileDescription", "ProductName"]).into_iter().find(|t| !t.is_empty()).unwrap_or_default()
 }
 /// O melhor nome para mostrar: a descrição ou, sem ela, o nome do arquivo.
 pub fn nome_do_programa(c: &str) -> String {

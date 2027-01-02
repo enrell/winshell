@@ -57,10 +57,16 @@ impl Quadro<'_> {
         self.tocar(id((chave, "fundo")), r, Papel::Area, ""); self.d.caixa(r, self.t.raio(12.0), BRANCO); let mut d = r.recuar_xy(6.0, 6.0); let mut clicou = false; if let Some(a) = acao { let b = d.dir(la - 4.0); let s = self.tocar(id((chave, "acao")), b, Papel::Botao, a); let g = self.liga(id((chave, "g")), s.sobre, FIRME); self.d.caixa(b, self.t.raio(8.0), TINTA.misturar(Cor::hex(0x3a3a46), g)); self.d.texto(b, a, &e.forte().centro(), BRANCO); self.marca_foco(&s, self.t.raio(8.0)); clicou = s.clicou; } self.d.texto(ret(d.x + 12.0, d.y, d.l - 16.0, d.a), t, &e, TINTA); clicou
     }
     /// Pergunta no meio da janela. Chame por último, enquanto estiver aberta. `Some(i)`: botão escolhido; Esc e clique fora escolhem o último.
-    pub fn dialogo(&mut self, chave: Id, titulo: &str, texto: &str, botoes: &[(&str, Botao)]) -> Option<usize> {
+    pub fn dialogo(&mut self, chave: Id, titulo: &str, texto: &str, botoes: &[(&str, Botao)]) -> Option<usize> { self.dialogo_com(chave, titulo, texto, botoes, 0) }
+    /// O mesmo, dizendo qual botão vale para o Enter de quem não escolheu nenhum.
+    pub fn dialogo_com(&mut self, chave: Id, titulo: &str, texto: &str, botoes: &[(&str, Botao)], enter: usize) -> Option<usize> {
         let fora = self.modal(chave); let v = self.mola_de(id((chave, "abre")), 0.0, 1.0, SALTO); let t = self.t; self.d.ret(self.area, Cor::hex(0x000000).alfa(0.5 * v.min(1.0))); let l = 420.0f32.min(self.area.l - 32.0); let e = Estilo::novo(14.0).linhas(); let at = self.d.altura(texto, &e, l - 48.0); let et = Estilo::novo(20.0).negrito().linhas(); let ah = self.d.altura(titulo, &et, l - 48.0);
         let r = self.area.centro(l, 24.0 + ah + 8.0 + at + 24.0 + 38.0 + 20.0); self.tocar(id((chave, "caixa")), r, Papel::Area, titulo); self.d.transformar(r.meio(), 0.9 + 0.1 * v, 0.0, (0.0, 0.0)); self.d.caixa(r, t.raio(16.0), t.solido); self.d.contorno(r, t.raio(16.0), t.borda, 1.0); let mut d = r.recuar_xy(24.0, 0.0); d.topo(24.0); let c = d.topo(ah); self.d.texto(c, titulo, &et, t.texto); d.topo(8.0); let c = d.topo(at); self.d.texto(c, texto, &e, t.fraco); d.baixo(20.0); let mut linha = d.baixo(38.0); let mut escolha = None;
-        for (i, (n, tipo)) in botoes.iter().enumerate().rev() { let lb = (self.d.largura(n, &Estilo::novo(14.0).forte()) + 32.0).max(84.0); let b = linha.dir(lb); linha.dir(8.0); if self.botao(id((chave, "botao", i)), b, n, *tipo) { escolha = Some(i); } } self.d.fim_transformar();
-        if self.tecla_crua(Tecla::ENTER, Mods::NADA) { escolha = Some(0); } if fora || self.tecla_crua(Tecla::ESC, Mods::NADA) { escolha = botoes.len().checked_sub(1); } escolha
+        // Encostados à direita, mas pedidos da esquerda para a direita: é a ordem em que o Tab anda.
+        let mut onde: Vec<Ret> = botoes.iter().rev().map(|(n, _)| { let lb = (self.d.largura(n, &Estilo::novo(14.0).forte()) + 32.0).max(84.0); let b = linha.dir(lb); linha.dir(8.0); b }).collect(); onde.reverse();
+        for (i, ((n, tipo), b)) in botoes.iter().zip(onde).enumerate() { if self.botao(id((chave, "botao", i)), b, n, *tipo) { escolha = Some(i); } } self.d.fim_transformar();
+        // A tecla que abriu a pergunta ainda pode estar apertada: a repetição dela não responde.
+        if self.n.evento.is_some_and(|e| matches!(e, Evento::Tecla { tecla: Tecla::ENTER | Tecla::ESPACO | Tecla::ESC, repete: true })) { self.n.consumiu = true; }
+        if self.tecla_crua(Tecla::ENTER, Mods::NADA) { escolha = Some(enter); } if fora || self.tecla_crua(Tecla::ESC, Mods::NADA) { escolha = botoes.len().checked_sub(1); } escolha
     }
 }

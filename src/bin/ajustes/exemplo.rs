@@ -73,29 +73,44 @@ fn item(nome: &str, editor: &str, ativo: bool, inicio: f64, levou: f64, arquivo:
     }
 }
 
+#[cfg(test)]
+thread_local!(static CASO: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) });
+/// Cada teste automático escolhe o seu caso, sem mexer no dos outros.
+#[cfg(test)]
+pub fn no_caso(c: &'static str) {
+    CASO.set(Some(c));
+}
+fn pedido() -> String {
+    #[cfg(test)]
+    if let Some(c) = CASO.get() {
+        return c.into();
+    }
+    std::env::var("AJUSTES_EXEMPLO").unwrap_or_default()
+}
+
 impl Falso {
     pub fn novo() -> Falso {
-        let caso = match std::env::var("AJUSTES_EXEMPLO").as_deref() {
-            Ok("vazio") => Caso::Vazio,
-            Ok("nomes") => Caso::Nomes,
-            Ok("erro") => Caso::Erro,
-            Ok("monitores") => Caso::Monitores,
-            Ok("lendo") => Caso::Lendo,
+        let caso = match &pedido()[..] {
+            "vazio" => Caso::Vazio,
+            "nomes" => Caso::Nomes,
+            "erro" => Caso::Erro,
+            "monitores" => Caso::Monitores,
+            "lendo" => Caso::Lendo,
             _ => Caso::Comum,
         };
         let gb = 1u64 << 30;
         let w = r"C:\Windows\";
         let mut som = som::Estado {
             saidas: vec![
-                aparelho("f", "Headphones (Realtek(R) Audio)", Forma::Fones, true),
-                aparelho("c", "Speakers (Realtek(R) Audio)", Forma::Caixas, false),
+                aparelho("f", "Headset (Realtek(R) Audio)", Forma::Fones, true),
+                aparelho("c", "Soundbar (Realtek(R) Audio)", Forma::Caixas, false),
                 aparelho("m", "Monitor (Digital video)", Forma::Monitor, false),
             ],
             entradas: vec![aparelho("mic", "Microphone (USB headset)", Forma::Microfone, true)],
             geral: Some((0.38, false)),
             entrada: Some((0.8, false)),
             faixas: vec![
-                faixa("musica", "Music", 0.7, true),
+                faixa("musica", "Spotify", 0.7, true),
                 faixa("navegador", "Browser", 0.45, true),
                 faixa("jogo", "Game", 0.82, false),
                 faixa(som::AVISOS, "Alerts", 0.2, false),
@@ -131,7 +146,7 @@ impl Falso {
             principal: Some(0),
             roteador: rede::Roteador::Responde,
             internet: rede::Internet::Sim,
-            rede: "Home".into(),
+            rede: "Home-5G".into(),
             categoria: Some(rede::Categoria::Particular),
             limitada: false,
         };
@@ -156,11 +171,12 @@ impl Falso {
                 radios::Aparelho { nome: "Controller".into(), conectado: true },
                 radios::Aparelho { nome: "Earbuds".into(), conectado: false },
             ],
+            faltam: false,
         };
         let mut itens = vec![
             item("winshell", "winshell", true, 0.0, 1.2, &format!("{w}explorer.exe")),
-            item("Clipboard", "guarda-clip", true, 1.2, 0.6, &format!("{w}notepad.exe")),
-            item("Music", "Music Ltd", true, 1.8, 1.6, &format!(r"{w}System32\mspaint.exe")),
+            item("Clip keeper", "guarda-clip", true, 1.2, 0.6, &format!("{w}notepad.exe")),
+            item("Spotify", "Spotify AB", true, 1.8, 1.6, &format!(r"{w}System32\mspaint.exe")),
             item("Cloud", "Cloud Inc.", true, 3.4, 2.4, &format!(r"{w}System32\cmd.exe")),
             item("Chat", "Chat Inc.", false, 5.8, 2.1, &format!(r"{w}regedit.exe")),
             item("Game store", "Games Corp", true, 5.8, 3.1, &format!(r"{w}System32\calc.exe")),
@@ -231,14 +247,14 @@ impl Falso {
                 wifi = Default::default();
                 radios = Default::default();
                 partida = Default::default();
-                pc = pc::Estado { nome: "PC".into(), processador: "Processor".into(), ..Default::default() };
+                pc = pc::Estado { nome: "PC".into(), processador: "CPU".into(), ..Default::default() };
                 visual.papel.caminho.clear();
             }
             Caso::Nomes => {
                 for a in som.saidas.iter_mut().chain(&mut som.entradas) {
                     a.nome = format!("{LONGO} {}", a.id);
                 }
-                som.faixas = (0..14).map(|i| faixa(&i.to_string(), if i % 2 == 0 { LONGO } else { "App" }, i as f32 / 14.0, false)).collect();
+                som.faixas = (0..14).map(|i| faixa(&i.to_string(), if i % 2 == 0 { LONGO } else { "Firefox" }, i as f32 / 14.0, false)).collect();
                 som.usando = vec![LONGO.into(); 5];
                 telas[0].nome = LONGO.into();
                 rede.rede = LONGO.into();
@@ -287,17 +303,17 @@ impl Falso {
         let v = self.caso == Caso::Vazio;
         let w = r"C:\Windows\";
         [
-            ("site", "Websites", "Internet links and pages", "Firefox", "explorer.exe"),
-            ("email", "Email", "Email links", "", ""),
-            ("foto", "Photos", "JPG, PNG, WebP and GIF", "Images", r"System32\mspaint.exe"),
-            ("video", "Videos", "MP4, MKV and MOV", "Images", r"System32\mspaint.exe"),
-            ("musica", "Music", "MP3, FLAC and M4A", "Music", ""),
-            ("pdf", "PDF", "PDF documents", "Firefox", "explorer.exe"),
-            ("texto", "Text", "TXT", "Notes", "notepad.exe"),
-            ("codigo", "Code", "RS, PY, TS, C and others", "", ""),
-            ("documento", "Documents", "DOCX", "", ""),
-            ("planilha", "Spreadsheets", "XLSX and CSV", "", ""),
-            ("pacote", "Archives", "ZIP, 7Z and RAR", "Files", "explorer.exe"),
+            ("site", t!("Websites"), t!("Internet links and pages"), "Firefox", "explorer.exe"),
+            ("email", t!("Email"), t!("Email links"), "", ""),
+            ("foto", t!("Photos"), t!("JPG, PNG, WebP and GIF"), "Paint", r"System32\mspaint.exe"),
+            ("video", t!("Videos"), t!("MP4, MKV and MOV"), "VLC media player", r"System32\mspaint.exe"),
+            ("musica", t!("Music"), t!("MP3, FLAC and M4A"), "Spotify", ""),
+            ("pdf", "PDF", t!("PDF documents"), "Firefox", "explorer.exe"),
+            ("texto", t!("Text"), t!("TXT, MD, JSON and LOG"), "Notepad++", "notepad.exe"),
+            ("codigo", t!("Code"), t!("RS, PY, TS, C and others"), "", ""),
+            ("documento", t!("Documents"), "DOCX", "", ""),
+            ("planilha", t!("Spreadsheets"), t!("XLSX and CSV"), "", ""),
+            ("pacote", t!("Archives"), t!("ZIP, 7Z and RAR"), "7-Zip", "explorer.exe"),
         ]
         .map(|(chave, nome, abre, app, f)| padroes::Tipo {
             chave,
@@ -312,6 +328,7 @@ impl Falso {
             },
             figura: if v || f.is_empty() { String::new() } else { format!("{w}{f}") },
             aqui: winshell::padroes::grupo(chave).map(|g| if g.de_fabrica { winshell::padroes::Escolha::Nosso } else { winshell::padroes::Escolha::Windows }),
+            nosso: padroes::nosso(chave),
             programas: ["Firefox", "Paint"].map(|n| winshell::padroes::Programa { nome: n.into(), chave: n.into() }).to_vec(),
             outros: if chave == "foto" && !v { vec![("GIF".into(), "Firefox".into())] } else { vec![] },
         })
@@ -399,7 +416,7 @@ impl Falso {
                 Acao::Radio(_) => Novidade::Radios(self.radios.clone()),
                 Acao::Partida(_) => Novidade::Partida(self.partida.clone()),
                 Acao::Visual(_) => Novidade::Visual(self.visual.clone()),
-                _ => Novidade::Brilhos(vec![("1".into(), Brilho::Valor(80))]),
+                _ => Novidade::Brilhos(vec![("1".into(), Brilho::Valor(80))], true),
             });
             return v;
         }
@@ -420,9 +437,9 @@ impl Falso {
                 v
             }
             Acao::LerBrilho(t) => {
-                vec![Novidade::Brilhos(t.into_iter().map(|t| (t.saida.clone(), if t.saida == "1" { Brilho::Valor(80) } else { Brilho::NaoAceita })).collect())]
+                vec![Novidade::Brilhos(t.into_iter().map(|t| (t.saida.clone(), if t.saida == "1" { Brilho::Valor(80) } else { Brilho::NaoAceita })).collect(), false)]
             }
-            Acao::Brilho(s, v) => vec![Novidade::Brilhos(vec![(s, Brilho::Valor(v))])],
+            Acao::Brilho(s, v) => vec![Novidade::Brilhos(vec![(s, Brilho::Valor(v))], false)],
             Acao::Tela(p) => {
                 use monitor::Pedido as P;
                 let antes = self.telas.clone();
@@ -521,7 +538,7 @@ impl Falso {
             Acao::Medir(Some((letra, _))) => {
                 let p = |n: &str, b: u64| ocupacao::Parte { nome: n.into(), caminho: format!("{letra}\\{n}"), bytes: b << 30 };
                 vec![Novidade::Uso(ocupacao::Estado {
-                    partes: vec![p("Programs", 142), p("Windows", 38), p("Apps from your account", 96), p("Videos", 61), p("Downloads", 27)],
+                    partes: vec![p(t!("Programs"), 142), p("Windows", 38), p(t!("Apps in your account"), 96), p(t!("Videos"), 61), p("Downloads", 27)],
                     letra,
                     lendo: false,
                     fechadas: 3,

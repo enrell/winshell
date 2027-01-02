@@ -79,10 +79,14 @@ fn casas(larguras: &[f32], cresce: &[bool], x0: f32, p: f32, forca: f32) -> Vec<
     }
     v.iter().map(|(a, l)| (a + desvio, *l)).collect()
 }
+/// Desde quando uma janela dele chama.
+fn chama(e: &Estado, v: &Vaga) -> Option<f64> {
+    v.janelas.iter().find_map(|j| e.piscando.iter().find(|p| p.0 == j.h)).map(|p| p.1)
+}
 fn pulo(e: &mut Estado, v: &Vaga) -> f32 {
     let chave = &v.app.chave;
     let agora = e.agora;
-    let chama = v.janelas.iter().filter_map(|j| e.piscando.iter().find(|p| p.0 == j.h)).map(|p| p.1).next().filter(|t| agora - t < 4.0);
+    let chama = chama(e, v).filter(|t| agora - t < 4.0);
     let Some(t) = e.pulando.iter().find(|p| p.0 == *chave).map(|p| p.1).or(chama) else { return 0.0 };
     let f = (agora - t) / UM_PULO;
     // Acaba no chão: só para no fim de um pulo.
@@ -144,6 +148,9 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, o: (f32, f32), some: f32) -> Ret
     let mut sobre = None;
     let mut mexeu = false;
     let mut ancoras = vec![];
+    // Sem movimento ninguém pula. E quem saiu do Dock não o prende à tela com um pulo que não vai acabar.
+    let vagas = &e.vagas;
+    e.pulando.retain(|p| t.ap.movimento && vagas.iter().any(|v| v.app.chave == p.0));
     for (i, (p, (x, larg))) in pecas.iter().zip(&lugares).enumerate() {
         if i == divisa {
             q.d.ret(ret(x + larg / 2.0 - 0.5, y + BORDA + 4.0, 1.0, l - 8.0), t.borda);
@@ -155,7 +162,7 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, o: (f32, f32), some: f32) -> Ret
         let pe = y + BORDA + l;
         let toque = ret(*x, pe - tam - 2.0, *larg, tam + 2.0 + MARCA + BORDA);
         let s = q.tocar(p.id, toque, Papel::Botao, &p.nome);
-        let fundo_do_pulo = p.vaga.as_ref().map_or(0.0, |v| pulo(e, v));
+        let fundo_do_pulo = p.vaga.as_ref().filter(|_| t.ap.movimento).map_or(0.0, |v| pulo(e, v));
         mexeu |= fundo_do_pulo > 0.0 || p.vaga.as_ref().is_some_and(|v| e.pulando.iter().any(|x| x.0 == v.app.chave));
         let aperta = q.mola(id((p.id, "aperta")), if s.segura && s.arrasta.is_none() { 0.88 } else { 1.0 }, SALTO);
         let r = ret(x + (larg - tam) / 2.0, pe - tam - fundo_do_pulo * l * PULO, tam, tam).escalar(aperta * nasce);
@@ -163,9 +170,11 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, o: (f32, f32), some: f32) -> Ret
             Some(v) => {
                 icone_app(q, e, &v.app, r, Tam::Doca);
                 let frente = v.janelas.iter().any(|j| j.h == e.frente);
-                let m = q.mola(id((p.id, "marca")), if v.janelas.is_empty() { 0.0 } else if frente { 14.0 } else { 5.0 }, SALTO).max(0.0);
+                // A cor de quem chama, como na barra, fica depois do último pulo e é o único sinal sem movimento.
+                let chama = chama(e, v).is_some();
+                let m = q.mola(id((p.id, "marca")), if v.janelas.is_empty() { 0.0 } else if frente || chama { 14.0 } else { 5.0 }, SALTO).max(0.0);
                 if m > 0.5 {
-                    q.d.caixa(ret(r.meio().0 - m / 2.0, pe + 5.0, m, 4.0), 2.0, if frente { t.destaque } else { t.fraco });
+                    q.d.caixa(ret(r.meio().0 - m / 2.0, pe + 5.0, m, 4.0), 2.0, if chama { CORAL } else if frente { t.destaque } else { t.fraco });
                 }
             }
             None => chapados::desenhar(q.d, &t, if i == 0 { &LANCADOR } else { &LIXO }, r),
@@ -180,7 +189,8 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, o: (f32, f32), some: f32) -> Ret
         }
         agir(q, e, p, &s, x0, passo, i == 0);
     }
-    e.ancoras_doca = ancoras.into_iter().collect();
+    let aberto = e.painel.as_ref().filter(|_| e.de_baixo).map(super::ancora);
+    super::trocar_ancoras(&mut e.ancoras_doca, ancoras.into_iter().collect(), &[aberto.unwrap_or("")]);
     if mexeu {
         q.animar();
     }
@@ -257,5 +267,74 @@ mod testes {
     fn a_onda_acaba() {
         assert_eq!((onda(0.0), onda(1.0), onda(-3.0)), (1.0, 0.0, 0.0));
         assert!(onda(0.4) > onda(0.7));
+    }
+    fn com(monitor: (f32, f32), lado: u32, n: usize) -> Estado {
+        let mut e = Estado::novo(false, true);
+        e.monitor = monitor;
+        e.doca_cfg.lado = lado as _;
+        e.doca_cfg.amplia = true;
+        e.fixos = (0..n).map(|i| crate::motor::Entrada { chave: format!("p{i}"), nome: format!("P{i}"), abrir: format!("p{i}") }).collect();
+        e.montar();
+        e
+    }
+    /// Com poucos ou muitos programas: cabe na largura, e o que cresce e pula cabe na janela.
+    #[test]
+    fn o_dock_cabe_na_tela_e_na_janela_dele() {
+        for m in [(1024.0, 600.0), (1366.0, 768.0), (2560.0, 1440.0)] {
+            for tam in [32, 48, 64] {
+                let vazio = com(m, tam, 0);
+                for n in [0, 5, 20, 30] {
+                    let e = com(m, tam, n);
+                    let l = lado(&e);
+                    assert!((20.0..=tam as f32).contains(&l));
+                    let total = (n as f32 + 2.0) * (l + VAO_ICONE) + DIVISA + 2.0 * BORDA;
+                    assert!(total <= m.0 - 39.9 || l == 20.0, "{m:?} {tam} {n}: {total}");
+                    // Abrir programas encolhe os ícones, mas não mexe nas janelas maximizadas.
+                    assert_eq!(reserva(&e), reserva(&vazio));
+                    let j = janela(&e);
+                    assert!(j.x == 0.0 && j.l == m.0 && (j.base() - m.1).abs() < 0.01);
+                    let topo = m.1 - LONGE - BORDA - MARCA - l * (1.0 + CRESCIDO + PULO);
+                    assert!(j.y <= topo, "o ícone que pula sai da janela: {j:?} {topo}");
+                    // Um menu fica acima do Dock; uma prévia, acima do ícone crescido.
+                    assert!(acima(&e, false) < m.1 - LONGE - alto(l) && acima(&e, true) <= acima(&e, false));
+                    assert!(acima(&e, true) <= m.1 - LONGE - MARCA - BORDA - l * (1.0 + CRESCIDO));
+                }
+            }
+        }
+    }
+    /// Pula enquanto o programa não aparece, sempre acaba no chão, e um dia desiste.
+    #[test]
+    fn o_pulo_acaba_no_chao() {
+        let mut e = com((1366.0, 768.0), 48, 2);
+        let v = e.vagas[0].clone();
+        assert_eq!(pulo(&mut e, &v), 0.0);
+        let roda = |e: &mut Estado, v: &Vaga, de: f64, ate: f64| {
+            let (mut antes, mut t) = (pulo(e, v), de);
+            while t < ate {
+                t += 1.0 / 60.0;
+                e.agora = t;
+                let p = pulo(e, v);
+                assert!((0.0..=1.0).contains(&p));
+                assert!(!e.pulando.is_empty() || p == 0.0);
+                // Quem para, para perto do chão: não some do alto.
+                assert!(p > 0.0 || antes < 0.4, "{t}: caiu de {antes}");
+                antes = p;
+            }
+        };
+        e.agora = 10.0;
+        e.pulando.push((v.app.chave.clone(), 10.0));
+        roda(&mut e, &v, 10.0, 12.0);
+        assert_eq!(e.pulando.len(), 1, "ainda não abriu");
+        roda(&mut e, &v, 12.0, 10.0 + DESISTE + 2.0 * UM_PULO);
+        assert!(e.pulando.is_empty(), "nunca desistiu");
+        // Abriu no meio do primeiro pulo: completa esse e para.
+        e.agora = 100.0;
+        e.pulando.push((v.app.chave.clone(), 100.0));
+        let mut com_janela = v.clone();
+        com_janela.janelas = vec![crate::motor::janelas::Janela { h: 1, titulo: "x".into(), chave: v.app.chave.clone(), z: 0 }];
+        e.agora = 100.0 + UM_PULO / 2.0;
+        assert!(pulo(&mut e, &com_janela) > 0.9);
+        roda(&mut e, &com_janela, 100.0 + UM_PULO / 2.0, 100.0 + 1.3 * UM_PULO);
+        assert!(e.pulando.is_empty());
     }
 }

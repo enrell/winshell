@@ -9,6 +9,8 @@ const AMORTECE: f64 = 50.0;
 const FREIO: f64 = 0.10;
 /// Quanto da imagem fica à vista quando você a leva para fora.
 const PEDACO: f64 = 120.0;
+/// A que distância de 100% ou do ajuste o zoom encosta, em logaritmo: uns 3%.
+const ENCOSTA: f64 = 0.03;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Vista {
@@ -88,12 +90,17 @@ impl Vista {
         (self.vx, self.vy) = (0.0, 0.0);
     }
     /// Multiplica o zoom mantendo parado o ponto da imagem que está em `p`.
-    pub fn zoom(&mut self, fator: f64, p: (f64, f64)) { self.ir_para(self.alvo * fator, p); }
-    pub fn ir_para(&mut self, z: f64, p: (f64, f64)) {
+    pub fn zoom(&mut self, fator: f64, p: (f64, f64)) {
+        let antes = self.alvo;
+        // Os passos miúdos do touchpad só encostam em um marco ao passar por ele: se encostassem sempre, nunca sairiam de lá.
+        self.levar(antes * fator, p, |marco, novo| fator.ln().abs() >= ENCOSTA || (antes - marco) * (novo - marco) < 0.0);
+    }
+    pub fn ir_para(&mut self, z: f64, p: (f64, f64)) { self.levar(z, p, |_, _| true); }
+    fn levar(&mut self, z: f64, p: (f64, f64), vale: impl Fn(f64, f64) -> bool) {
         let minimo = self.ajuste();
         // Perto de 100% e do ajuste, encosta neles: a roda anda em passos que raramente cairiam no número exato.
         let mut novo = z.clamp(minimo, self.maximo());
-        for marco in [self.cem(), minimo] { if (novo / marco).ln().abs() < 0.03 { novo = marco; } }
+        for marco in [self.cem(), minimo] { if (novo / marco).ln().abs() < ENCOSTA && vale(marco, novo) { novo = marco; } }
         self.alvo = novo;
         self.ajustada = novo <= minimo;
         self.ancora = p;
@@ -264,6 +271,20 @@ mod testes {
         assert!((v.regua() - 1.0).abs() < 1e-9);
         v.da_regua(0.5);
         assert!((v.regua() - 0.5).abs() < 0.02);
+    }
+    #[test]
+    fn devagar_sai_do_ajuste_e_passa_por_cem_por_cento() {
+        let mut v = vista((6000.0, 4000.0), (1280.0, 800.0), 1.5);
+        let comeco = v.ajuste();
+        for n in 1..=50 { v.zoom(1.01, (0.0, 0.0)); assert!((v.alvo / comeco - 1.01f64.powi(n)).abs() < 1e-9, "parou no passo {n}"); }
+        // Ao passar por 100%, para nele uma vez, e segue.
+        let mut cem = 0;
+        for _ in 0..400 { let antes = v.alvo; v.zoom(1.01, (0.0, 0.0)); assert!(v.alvo > antes); cem += (v.alvo == v.cem()) as u32; }
+        assert_eq!(cem, 1);
+        for _ in 0..400 { v.zoom(1.0 / 1.01, (0.0, 0.0)); cem += (v.alvo == v.cem()) as u32; }
+        assert_eq!((cem, v.no_ajuste()), (2, false));
+        for _ in 0..99 { v.zoom(1.0 / 1.01, (0.0, 0.0)); }
+        assert!(v.no_ajuste());
     }
     #[test]
     fn inercia_curta_e_para_na_borda() {

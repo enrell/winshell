@@ -267,7 +267,8 @@ pub fn escrever(v: f64, milhar: bool) -> String {
         return winshell::idioma::decimal(format!("{v:.6e}"));
     }
     let (mil, decimal) = separadores();
-    let casas = (10 - (a.max(1.0).log10().floor() as i32 + 1)).clamp(0, 10) as usize;
+    // Os zeros entre a vírgula e o primeiro algarismo não contam.
+    let casas = (9 - if a == 0.0 { 0 } else { a.log10().floor() as i32 }).max(0) as usize;
     let mut t = format!("{a:.casas$}");
     if t.contains('.') {
         t.truncate(t.trim_end_matches('0').trim_end_matches('.').len());
@@ -376,6 +377,24 @@ mod testes {
         }
         for (t, r) in [("10% de 250", "25"), ("200+10%", "220"), ("200-10%", "180"), ("15%", "0,15"), ("50*10%", "5"), ("10%+5%", "0,15")] {
             assert_eq!(c(t), r, "{t}");
+        }
+    }
+    /// Dez algarismos em qualquer tamanho: o que se lê de volta é o número, com no máximo meia unidade do décimo.
+    #[test]
+    fn nenhum_numero_perde_algarismos() {
+        for (t, r) in [("1,5/1000000000", "0,0000000015"), ("1/3", "0,3333333333"), ("2/3000", "0,0006666666667"), ("1/1000000000", "0,000000001"), ("1,5/10000000000", "1,500000e-10"), ("0*5", "0")] {
+            assert_eq!(c(t), r, "{t}");
+        }
+        let mut s = 7u32;
+        let mut n = |de: f64| {
+            s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+            (s >> 8) as f64 / (1u32 << 24) as f64 * de
+        };
+        for _ in 0..3000 {
+            let v = (1.0 + n(9.0)) * 10f64.powi(n(23.0) as i32 - 9) * if n(1.0) < 0.5 { -1.0 } else { 1.0 };
+            let t = escrever(v, false);
+            let lido: f64 = t.replace(',', ".").parse().unwrap();
+            assert!((lido - v).abs() <= v.abs() * 5.1e-10, "{v:e}: {t}");
         }
     }
     #[test]

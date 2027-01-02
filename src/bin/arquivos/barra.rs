@@ -183,7 +183,9 @@ impl Arquivos {
         let g = q.liga(id("caminho g"), s.sobre, FIRME);
         q.d.caixa(fundo, q.t.raio(8.0), q.t.sobre.alfa(q.t.sobre.a * g));
         q.dica(&s, t!("Click to type a path (Ctrl+L)"));
-        if s.clicou {
+        // O segundo clique de quem clicou duas vezes cai em um caminho que já é outro: não vale, no campo nem nos trechos.
+        let vale = !self.segundo_clique;
+        if s.clicou && vale {
             self.abrir_endereco();
         }
         if s.direito {
@@ -202,7 +204,7 @@ impl Arquivos {
             q.d.caixa(b, q.t.raio(6.0), q.t.ativo.alfa(g));
             q.d.texto(b, "…", &E14.centro(), q.t.texto);
             q.marca_foco(&s, 6.0);
-            if s.clicou {
+            if s.clicou && vale {
                 self.menu_de_botao(Qual::Trilha(trilha[..ini].to_vec()), b);
             }
             leva |= s.arrasta.is_some();
@@ -224,7 +226,7 @@ impl Arquivos {
                 q.d.texto(ret(x, r.y, l, r.a), nome, &leve, if solta { q.t.no_destaque } else { Cor::hex(0xcdcdd8).misturar(q.t.texto, g) });
                 q.marca_foco(&s, q.t.raio(6.0));
                 leva |= s.arrasta.is_some();
-                if s.clicou {
+                if s.clicou && vale {
                     self.ir(local.clone());
                 } else if s.do_meio {
                     self.nova_aba(local.clone(), false);

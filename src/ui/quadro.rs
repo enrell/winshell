@@ -62,6 +62,8 @@ pub struct Nucleo {
     pub(super) molas: HashMap<Id, (Mola, u32)>, pub(super) zonas: Vec<Zona>, pub(super) novas: Vec<Zona>, rolagens: HashMap<Id, (Rolagem, u32)>, recortes: Vec<Ret>,
     pub(super) rato: Option<(f32, f32)>, pub(super) mods: Mods, pub(super) evento: Option<Evento>, pub(super) segurando: bool, pub(super) quente: Id, ativo: Id, inicio: (f32, f32), arrastando: bool,
     pub(super) foco: Id, pub(super) pedir_foco: Option<Id>, foco_espera: u8, foco_visivel: bool, campo: bool, campo_novo: bool, modal: bool, modal_novo: bool, na_modal: bool,
+    /// Onde começam as peças do menu ou diálogo aberto, neste quadro e no que está sendo feito. Zero sem nenhum.
+    da_frente: usize, da_frente_nova: usize,
     /// O próximo Tab é do programa, e não da troca de foco. Vale por um quadro.
     tab_livre: bool,
     pub(super) consumiu: bool, pub(super) animando: bool, pub(super) acordar: Option<f64>, pub(super) cursor: Cursor, pub(super) ime: Option<Ret>, pub(super) vidros: Vec<(Ret, f32)>, pub(super) tarefas: Vec<(&'static str, Tarefa)>,
@@ -80,7 +82,7 @@ pub struct Quadro<'a> {
 
 impl Nucleo {
     pub(super) fn comecar(&mut self, ev: Option<Evento>, agora: f64, desenha: bool, movimento: bool) {
-        self.evento = ev; self.consumiu = false; self.novas.clear(); self.recortes.clear(); self.cursor = Cursor::Seta; self.ime = None; self.vidros.clear(); self.campo_novo = false; self.modal_novo = false; self.na_modal = false; self.acordar = None;
+        self.evento = ev; self.consumiu = false; self.novas.clear(); self.recortes.clear(); self.cursor = Cursor::Seta; self.ime = None; self.vidros.clear(); self.campo_novo = false; self.modal_novo = false; self.na_modal = false; self.da_frente_nova = 0; self.acordar = None;
         self.quente = self.rato.and_then(|p| self.zonas.iter().rev().find(|z| z.ret.contem(p))).map_or(0, |z| z.id);
         match ev {
             Some(Evento::Aperta { botao: 0, .. }) => { self.pedir_foco = None; self.ativo = self.quente; self.inicio = self.rato.unwrap_or_default(); self.arrastando = false; self.segurando = true; self.foco_visivel = false; self.dica_vista = self.quente; let tem = self.zonas.iter().find(|z| z.id == self.quente).is_some_and(|z| z.papel != Papel::Area && z.papel != Papel::Titulo); self.foco = if tem { self.quente } else { 0 }; }
@@ -95,14 +97,16 @@ impl Nucleo {
         }
     }
     pub(super) fn acabar(&mut self) {
-        std::mem::swap(&mut self.zonas, &mut self.novas); self.campo = self.campo_novo; self.modal = self.modal_novo;
-        // Quem pediu o foco pode ainda estar entrando na área visível, por uma rolagem: espera até meio segundo por ele.
-        if let Some(f) = self.pedir_foco { if self.zonas.iter().any(|z| z.id == f) { self.foco = f; self.pedir_foco = None; self.foco_espera = 0; } else if self.foco_espera >= 30 { self.pedir_foco = None; self.foco_espera = 0; } else { self.foco_espera += 1; self.animando = true; } } if self.foco != 0 && !self.zonas.iter().any(|z| z.id == self.foco) { self.foco = 0; }
+        std::mem::swap(&mut self.zonas, &mut self.novas); self.campo = self.campo_novo; self.modal = self.modal_novo; self.da_frente = self.da_frente_nova;
+        // Quem pediu o foco pode ainda estar entrando na área visível, por uma rolagem: espera até meio segundo por ele. Zero não é peça: é largar o teclado, na hora.
+        if let Some(f) = self.pedir_foco { if f == 0 || self.zonas.iter().any(|z| z.id == f) { self.foco = f; self.pedir_foco = None; self.foco_espera = 0; } else if self.foco_espera >= 30 { self.pedir_foco = None; self.foco_espera = 0; } else { self.foco_espera += 1; self.animando = true; } } if self.foco != 0 && !self.zonas.iter().any(|z| z.id == self.foco) { self.foco = 0; }
         if matches!(self.evento, Some(Evento::Solta { botao: 0 })) { self.ativo = 0; self.segurando = false; self.arrastando = false; }
     }
+    /// As peças ao alcance do teclado e dos leitores de tela: com um menu ou diálogo aberto, só as dele.
+    pub(super) fn ao_alcance(&self) -> &[Zona] { self.zonas.get(self.da_frente..).unwrap_or_default() }
     /// O Tab anda na ordem em que as peças foram pedidas.
     fn tabular(&mut self) { self.pedir_foco = None;
-        let l: Vec<Id> = self.zonas.iter().filter(|z| !matches!(z.papel, Papel::Area | Papel::Titulo | Papel::Minimizar | Papel::Maximizar | Papel::Fechar)).map(|z| z.id).collect(); if l.is_empty() { return; }
+        let l: Vec<Id> = self.ao_alcance().iter().filter(|z| !matches!(z.papel, Papel::Area | Papel::Titulo | Papel::Minimizar | Papel::Maximizar | Papel::Fechar)).map(|z| z.id).collect(); if l.is_empty() { return; }
         let i = l.iter().position(|i| *i == self.foco); self.foco = match (i, self.mods.shift) { (Some(i), false) => l[(i + 1) % l.len()], (Some(i), true) => l[(i + l.len() - 1) % l.len()], (None, false) => l[0], (None, true) => l[l.len() - 1] }; self.foco_visivel = true;
     }
     /// A peça sob um ponto, para a moldura da janela decidir o que é título, borda ou botão.
@@ -133,10 +137,14 @@ impl<'a> Quadro<'a> {
     pub fn valor_pedido(&mut self, id: Id) -> Option<f32> { let (i, v) = self.n.valor_pedido?; if i == id { self.n.valor_pedido = None; Some(v) } else { None } }
     /// Contorno de quem está com o foco do teclado. As peças prontas já chamam.
     pub fn marca_foco(&mut self, s: &Resposta, raio: f32) { if s.foco && self.n.foco_visivel { self.d.contorno(s.ret.recuar(-3.0), raio + 3.0, self.t.texto, 2.0); } }
-    /// Leva o foco do teclado a uma peça. Ela pode aparecer só daqui a alguns quadros, como depois de `mostrar_na_rolagem`.
+    /// Leva o foco do teclado a uma peça. Ela pode aparecer só daqui a alguns quadros, como depois de `mostrar_na_rolagem`. Zero tira o foco de quem o tem.
     pub fn focar(&mut self, id: Id) { self.n.pedir_foco = Some(id); self.n.foco_espera = 0; self.n.animando = true; }
     pub fn tem_foco(&self, id: Id) -> bool { self.n.foco == id }
     pub fn foco(&self) -> Id { self.n.foco }
+    /// Onde está a peça em que o teclado pôs o foco, se ela já foi pedida neste quadro. O foco de um clique não conta: o ponteiro já está lá.
+    pub fn lugar_do_foco(&self) -> Option<Ret> { self.n.novas.iter().find(|z| self.n.foco_visivel && z.id == self.n.foco).map(|z| z.ret) }
+    /// Para onde o foco vai: o que se pediu, mesmo que a peça ainda esteja rolando para dentro da tela.
+    pub fn foco_pedido(&self) -> Id { self.n.pedir_foco.unwrap_or(self.n.foco) }
     /// O contorno do foco está à mostra: o usuário está andando com o teclado.
     pub fn foco_visivel(&self) -> bool { self.n.foco_visivel }
 
@@ -164,7 +172,7 @@ impl<'a> Quadro<'a> {
     pub(super) fn campo_ativo(&mut self, cursor: Ret) { self.n.campo_novo = true; self.n.ime = Some(cursor); }
     /// Daqui até o fim do quadro, tudo é de um menu ou diálogo: o resto da janela não recebe mouse nem teclado.
     /// Devolve `true` se clicaram fora. Chame no fim do seu quadro.
-    pub fn modal(&mut self, chave: Id) -> bool { self.n.modal_novo = true; self.n.na_modal = true; let r = self.area; let s = self.tocar(id((chave, "fora")), r, Papel::Area, ""); s.apertou || s.direito || s.do_meio }
+    pub fn modal(&mut self, chave: Id) -> bool { self.n.modal_novo = true; self.n.na_modal = true; self.n.da_frente_nova = self.n.novas.len(); let r = self.area; let s = self.tocar(id((chave, "fora")), r, Papel::Area, ""); s.apertou || s.direito || s.do_meio }
     /// Um menu ou diálogo estava aberto no quadro anterior.
     pub fn em_modal(&self) -> bool { self.n.modal }
 
@@ -249,6 +257,8 @@ mod testes {
     #[test] fn o_foco_espera_a_peca_aparecer_mas_nao_para_sempre() {
         let mut n = Nucleo { pedir_foco: Some(7), ..Default::default() }; for _ in 0..5 { n.comecar(None, 0.0, true, true); n.acabar(); assert_eq!(n.foco, 0); assert!(n.animando); }
         n.comecar(None, 0.0, true, true); n.novas = vec![zona(7, ret(0.0, 0.0, 9.0, 9.0), Papel::Botao)]; n.acabar(); assert_eq!((n.foco, n.pedir_foco), (7, None));
+        // Zero larga o teclado na hora, mesmo com a peça ainda ali.
+        n.pedir_foco = Some(0); n.comecar(None, 0.0, true, true); n.novas = vec![zona(7, ret(0.0, 0.0, 9.0, 9.0), Papel::Botao)]; n.acabar(); assert_eq!((n.foco, n.pedir_foco), (0, None));
         n.pedir_foco = Some(8); for _ in 0..40 { n.comecar(None, 0.0, true, true); n.acabar(); } assert_eq!(n.pedir_foco, None); assert!(!n.animando);
         // Clicar em outro lugar desiste do pedido.
         n.pedir_foco = Some(9); n.comecar(Some(Evento::Aperta { botao: 0, duplo: false }), 0.0, false, true); assert_eq!(n.pedir_foco, None);

@@ -1,5 +1,5 @@
 //! A barra: uma faixa de ponta a ponta no topo, montada com os módulos que você escolheu nos Ajustes, em três lados.
-use super::{icone_app, icone_bandeja, Tam};
+use super::{energia, icone_app, icone_bandeja, passos, pilha, rapido, Tam};
 use crate::{
     acao::Acao,
     estado::{Estado, Painel, Previa, Vaga},
@@ -27,8 +27,8 @@ pub const DESPEDE: f64 = 0.28;
 /// O que os módulos juntam enquanto são desenhados.
 struct Obra {
     anc: Ancoras,
-    /// Peças que as setas do teclado percorrem, da esquerda para a direita.
-    ids: Vec<Id>,
+    /// Peças que as setas do teclado percorrem, da esquerda para a direita, e onde estão.
+    ids: Vec<(Id, Ret)>,
     dica: Option<(String, Option<String>, Ret)>,
 }
 
@@ -46,12 +46,13 @@ fn escolher(total: usize, cabem: usize, frente: Option<usize>) -> (Vec<usize>, u
     }
     (v, total - n)
 }
-fn quais(e: &Estado) -> (Vec<usize>, usize) {
+/// Os que cabem em `l`. Sobrando lugar, eles ainda param em pouco mais de um terço da tela.
+fn quais(e: &Estado, l: f32) -> (Vec<usize>, usize) {
     let frente = e.vagas.iter().position(|v| v.janelas.iter().any(|j| j.h == e.frente));
-    escolher(e.vagas.len(), ((e.monitor.0 * 0.36 / VAGA) as usize).max(1), frente)
+    escolher(e.vagas.len(), ((l.min(e.monitor.0 * 0.36) - 8.0) / VAGA).max(1.0) as usize, frente)
 }
-fn volume(s: &crate::motor::som::Volume) -> String {
-    format!("{:.0}", s.nivel * 100.0)
+fn volume(e: &Estado) -> String {
+    format!("{:.0}", rapido::nivel(e) * 100.0)
 }
 fn da_frente(e: &Estado) -> Option<(crate::motor::Entrada, String)> {
     let j = e.janelas.iter().find(|j| j.h == e.frente)?;
@@ -71,7 +72,7 @@ fn largura(q: &Quadro, e: &Estado, m: &str) -> f32 {
         "aplicativo" => da_frente(e).map_or(0.0, |(a, _)| (q.d.largura(&a.nome, &NOME) + 2.0 * LADO + 1.0).min(260.0)),
         "janela" => da_frente(e).map_or(0.0, |(_, t)| (q.d.largura(&t, &TITULO) + 32.0 + 2.0 * LADO).min(460.0)),
         "programas" => {
-            let (v, s) = quais(e);
+            let (v, s) = quais(e, e.monitor.0);
             (v.len() + (s > 0) as usize) as f32 * VAGA + 8.0
         }
         "relogio" => {
@@ -84,15 +85,15 @@ fn largura(q: &Quadro, e: &Estado, m: &str) -> f32 {
         NOVA => 2.0 * LADO + 26.0 + q.d.largura(t!("Update"), &NUMERO),
         "bandeja" => {
             let (v, o) = e.icones_da_bandeja();
-            (v.len() + !o.is_empty() as usize) as f32 * ICONE
+            (v.len() + seta_da_bandeja(e, &o) as usize) as f32 * ICONE
         }
         "estado" => {
             let mut l = 2.0 * LADO + 20.0;
-            if let Some(s) = &e.som {
-                l += 14.0 + 20.0 + 7.0 + q.d.largura(&volume(s), &NUMERO).max(16.0);
+            if e.som.is_some() {
+                l += 14.0 + 20.0 + 7.0 + q.d.largura(&volume(e), &NUMERO).max(16.0);
             }
-            if let Some((b, _)) = e.bateria {
-                l += 14.0 + 20.0 + 7.0 + q.d.largura(&b.to_string(), &NUMERO);
+            if let Some(b) = e.bateria {
+                l += 14.0 + 20.0 + 7.0 + q.d.largura(&b.carga.to_string(), &NUMERO);
             }
             l
         }
@@ -102,12 +103,18 @@ fn largura(q: &Quadro, e: &Estado, m: &str) -> f32 {
         },
     }
 }
+/// A seta dos escondidos fica enquanto o painel deles existe, mesmo que o último tenha acabado de ir para a barra.
+fn seta_da_bandeja(e: &Estado, escondidos: &[usize]) -> bool {
+    !escondidos.is_empty() || e.painel == Some(Painel::Bandeja)
+}
 fn hora() -> Estilo {
     Estilo::novo(17.0).negrito()
 }
 
 /// `o` é onde a janela começa no monitor; `some` é quanto a barra está escondida, de 0 a 1. Devolve a área que recebe o mouse.
 pub fn desenhar(q: &mut Quadro, e: &mut Estado, o: (f32, f32), some: f32) -> Ret {
+    // Visto antes das peças: quem recebe o clique fica com o evento, e o aperto acaba do mesmo jeito.
+    let soltou = matches!(q.evento(), Some(Evento::Solta { .. }));
     if let Some(Evento::Aperta { .. }) = q.evento() {
         e.aperto(true);
     }
@@ -147,8 +154,13 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, o: (f32, f32), some: f32) -> Ret
     for (l, x0, fim) in [(0, r.x, if meio > 0.0 { x_meio } else { x_dir } - 8.0), (1, x_meio, x_dir), (2, x_dir.max(r.x), r.direita())] {
         let mut x = x0;
         for (i, (m, larg)) in med[l].iter().enumerate() {
-            let resto: f32 = med[l][i + 1..].iter().map(|x| x.1).sum();
-            let larg = if m == "janela" { larg.min(fim - x - resto).max(0.0) } else { *larg };
+            // O título fica com o que sobrar. Os programas encolhem também, mas só quando nem sem o título caberiam.
+            let depois = |sem: &str| med[l][i + 1..].iter().filter(|x| x.0 != sem).map(|x| x.1).sum::<f32>();
+            let larg = match &**m {
+                "janela" => larg.min(fim - x - depois("")).max(0.0),
+                "programas" if fim - x - depois("janela") >= VAGA + 8.0 => larg.min((((fim - x - depois("janela")) - 8.0) / VAGA).floor() * VAGA + 8.0),
+                _ => *larg,
+            };
             if larg < 24.0 || x + larg > fim + 9.0 {
                 continue;
             }
@@ -159,18 +171,13 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, o: (f32, f32), some: f32) -> Ret
             x += larg;
         }
     }
-    if e.ancoras != ob.anc.m {
-        let direito = e.ancoras.get("#direito").copied();
-        e.ancoras = ob.anc.m;
-        if let Some(r) = direito {
-            e.ancoras.insert("#direito".into(), r);
-        }
-    }
-    if let Some(Evento::Solta { .. }) = q.evento() {
+    let aberto = e.painel.as_ref().map(super::ancora);
+    super::trocar_ancoras(&mut e.ancoras, ob.anc.m, &["#direito", aberto.unwrap_or("")]);
+    if soltou {
         e.aperto(false);
     }
     dica(q, e, ob.dica, o, false);
-    teclado(q, e, &ob.ids);
+    teclado(q, e, &ob.ids, o.0);
     ret(-o.0, -o.1, e.monitor.0, alto)
 }
 struct Ancoras {
@@ -197,6 +204,14 @@ fn marca(q: &mut Quadro, e: &Estado, s: &Resposta, b: Ret) {
     if e.teclado && s.foco {
         super::anel(q, b.recuar(3.0), q.t.raio(8.0));
     }
+}
+/// Para quem tem menu próprio: com o teclado na barra, a seta para cima ou para baixo e a tecla de menu valem o botão direito.
+fn com_menu(q: &mut Quadro, e: &Estado, s: Resposta) -> Resposta {
+    let direito = s.direito || e.teclado && s.foco && tecla_de_menu(q);
+    Resposta { direito, ..s }
+}
+fn tecla_de_menu(q: &mut Quadro) -> bool {
+    [Tecla::CIMA, Tecla::BAIXO, Tecla::MENU].into_iter().any(|t| q.tecla(t, Mods::NADA))
 }
 fn fundo_botao(q: &mut Quadro, s: &Resposta, r: Ret, aberto: bool) {
     let t = q.t;
@@ -235,7 +250,7 @@ fn modulo(q: &mut Quadro, e: &mut Estado, m: &str, b: Ret, ob: &mut Obra) {
 
 fn menu(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
     let s = q.tocar(id("iniciar"), b, Papel::Botao, if e.mac() { t!("System") } else { t!("Launcher") });
-    ob.ids.push(s.id);
+    ob.ids.push((s.id, s.ret));
     marca(q, e, &s, b);
     // No jeito macOS este é o menu do sistema: o lançador mora no Dock.
     let p = if e.mac() { Painel::Sistema } else { Painel::Iniciar };
@@ -280,7 +295,7 @@ fn areas(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
         let atual = i == e.areas.atual;
         let s = q.tocar(id(("area", i)), *c, Papel::Botao, &tf!("Workspace {nome}", nome));
         q.estado(s.id, winshell::ui::Estado::Escolhido(atual));
-        ob.ids.push(s.id);
+        ob.ids.push((s.id, s.ret));
         marca(q, e, &s, *c);
         let g = q.liga(id((s.id, "g")), s.sobre && !atual, FIRME);
         q.d.caixa(c.centro(c.l, alto), raio, t.sobre.alfa(t.sobre.a * g));
@@ -307,7 +322,7 @@ fn areas(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
     // A próxima, ainda vazia: um clique cria.
     let c = ret(b.direita() - AREA - LADO / 2.0, b.y, AREA, b.a);
     let s = q.tocar(id("area nova"), c, Papel::Botao, t!("New workspace"));
-    ob.ids.push(s.id);
+    ob.ids.push((s.id, s.ret));
     marca(q, e, &s, c);
     let g = q.liga(id("area nova g"), s.sobre, SALTO);
     q.d.icone(ic::MAIS, c, 10.0 + 6.0 * g, t.fraco.misturar(t.texto, g.clamp(0.0, 1.0)));
@@ -319,11 +334,10 @@ fn areas(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
     }
 }
 fn rodar_areas(q: &mut Quadro, e: &mut Estado, b: Ret, n: usize) {
-    if let Some(r) = q.roda(b) {
-        let para = if r > 0.0 { e.areas.atual.saturating_sub(1) } else { (e.areas.atual + 1).min(n.saturating_sub(1)) };
-        if para != e.areas.atual {
-            e.agir(Acao::Area(e.areas.atual, para));
-        }
+    let passos = passos(q, e, id("areas"), b);
+    let para = (e.areas.atual as i32 - passos).clamp(0, n.max(1) as i32 - 1) as usize;
+    if passos != 0 && para != e.areas.atual {
+        e.agir(Acao::Area(e.areas.atual, para));
     }
 }
 
@@ -331,7 +345,8 @@ fn rodar_areas(q: &mut Quadro, e: &mut Estado, b: Ret, n: usize) {
 fn aplicativo(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
     let Some((app, _)) = da_frente(e) else { return };
     let s = q.tocar(id("aplicativo"), b, Papel::Botao, &app.nome);
-    ob.ids.push(s.id);
+    let s = com_menu(q, e, s);
+    ob.ids.push((s.id, s.ret));
     marca(q, e, &s, b);
     fundo_botao(q, &s, b, !e.de_baixo && e.aberto(&Painel::Programa(app.chave.clone())));
     q.d.texto(b.recuar_xy(LADO, 0.0), &app.nome, &NOME.centro(), q.t.texto);
@@ -343,7 +358,8 @@ fn aplicativo(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
 fn janela(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
     let Some((app, titulo)) = da_frente(e) else { return };
     let s = q.tocar(id("janela atual"), b, Papel::Botao, &titulo);
-    ob.ids.push(s.id);
+    let s = com_menu(q, e, s);
+    ob.ids.push((s.id, s.ret));
     marca(q, e, &s, b);
     fundo_botao(q, &s, b, false);
     let v = q.mola_de(id(("titulo", &app.chave)), 0.6, 1.0, SALTO);
@@ -357,8 +373,11 @@ fn janela(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
         e.agir(Acao::Fechar(vec![e.frente]));
     }
     // A roda passeia pela faixa.
-    if let Some(r) = q.roda(b).filter(|_| e.rolaveis) {
-        e.agir(Acao::Faixa(if r > 0.0 { Fixo::Esquerda } else { Fixo::Direita }));
+    let n = passos(q, e, s.id, b);
+    if e.rolaveis {
+        for _ in 0..n.abs() {
+            e.agir(Acao::Faixa(if n > 0 { Fixo::Esquerda } else { Fixo::Direita }));
+        }
     }
     ob.anc.por(&app.chave, b);
     if s.direito {
@@ -368,7 +387,7 @@ fn janela(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
 
 fn programas(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
     let t = q.t;
-    let (quais, sobram) = quais(e);
+    let (quais, sobram) = quais(e, b.l + 0.5);
     let fora: Vec<String> =
         if sobram == 0 { vec![] } else { e.vagas.iter().enumerate().filter(|(i, _)| !quais.contains(i)).map(|(_, v)| v.app.chave.clone()).collect() };
     if fora != e.sobram {
@@ -379,7 +398,8 @@ fn programas(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
     for v in vagas {
         let c = d.esq(VAGA);
         let s = q.tocar(id(("vaga", &v.app.chave)), c, Papel::Botao, &v.app.nome);
-        ob.ids.push(s.id);
+        let s = com_menu(q, e, s);
+        ob.ids.push((s.id, s.ret));
         marca(q, e, &s, c);
         fundo_botao(q, &s, c, e.aberto(&Painel::Programa(v.app.chave.clone())));
         let sobe = q.mola(id((s.id, "sobe")), if s.segura { 0.9 } else if s.sobre { 1.12 } else { 1.0 }, SALTO);
@@ -413,8 +433,9 @@ fn programas(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
         if s.direito {
             e.alternar_painel(Painel::Programa(v.app.chave.clone()));
         }
-        if let Some(r) = q.roda(c) {
-            e.alternar(&v.app.chave, if r > 0.0 { -1 } else { 1 });
+        match passos(q, e, s.id, c) {
+            0 => {}
+            n => e.alternar(&v.app.chave, -n),
         }
         if s.sobre {
             ob.dica = Some((v.app.chave.clone(), None, c));
@@ -424,7 +445,7 @@ fn programas(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
         let c = d.esq(VAGA);
         ob.anc.por("#mais", c);
         let s = q.tocar(id("mais programas"), c, Papel::Botao, &tf!("{sobram} more programs", sobram));
-        ob.ids.push(s.id);
+        ob.ids.push((s.id, s.ret));
         marca(q, e, &s, c);
         fundo_botao(q, &s, c, e.aberto(&Painel::Excesso));
         q.d.texto(c, &format!("+{sobram}"), &NUMERO.centro(), t.texto);
@@ -439,7 +460,7 @@ fn uso(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
     let (p, m) = e.uso;
     let frase = tf!("Processor: {p}%, memory: {m}%", p, m);
     let s = q.tocar(id("uso"), b, Papel::Botao, &frase);
-    ob.ids.push(s.id);
+    ob.ids.push((s.id, s.ret));
     ob.anc.por("#uso", b);
     marca(q, e, &s, b);
     let aberto = e.aberto(&Painel::Uso);
@@ -470,7 +491,7 @@ fn uso(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
 /// O histórico de cópias. O ícone dá um pulo a cada cópia guardada.
 fn copias(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
     let s = q.tocar(id("copias"), b, Papel::Botao, t!("What you copied"));
-    ob.ids.push(s.id);
+    ob.ids.push((s.id, s.ret));
     marca(q, e, &s, b);
     fundo_botao(q, &s, b, e.copias.aberto);
     let pulo = q.mola_de(id(("copiou", e.copias.novas)), if e.copias.novas == 0 { 1.0 } else { 1.45 }, if s.segura { 0.88 } else if s.sobre { 1.1 } else { 1.0 }, SALTO);
@@ -495,7 +516,7 @@ fn nova(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
     let t = q.t;
     let frase = tf!("winshell {v} is here", v);
     let s = q.tocar(id("versao nova"), b, Papel::Botao, &frase);
-    ob.ids.push(s.id);
+    ob.ids.push((s.id, s.ret));
     marca(q, e, &s, b);
     fundo_botao(q, &s, b, false);
     let desce = q.mola(id("versao nova desce"), if s.sobre { 2.0 } else { 0.0 }, SALTO);
@@ -514,7 +535,7 @@ fn plugin(q: &mut Quadro, e: &mut Estado, chave: &str, b: Ret, ob: &mut Obra) {
     let Some(v) = e.saidas_plugins.get(chave).cloned() else { return };
     let t = q.t;
     let s = q.tocar(id(("plugin", chave)), b, Papel::Botao, &v.texto);
-    ob.ids.push(s.id);
+    ob.ids.push((s.id, s.ret));
     marca(q, e, &s, b);
     fundo_botao(q, &s, b, false);
     let cor = match v.classe {
@@ -529,7 +550,7 @@ fn plugin(q: &mut Quadro, e: &mut Estado, chave: &str, b: Ret, ob: &mut Obra) {
         let nome = p.as_ref().map_or(chave.to_string(), |p| p.nome.clone());
         ob.dica = Some((format!("#p{chave}"), Some(if v.dica.is_empty() { nome } else { v.dica.clone() }), b));
     }
-    let roda = q.roda(b);
+    let roda = passos(q, e, s.id, b);
     let Some(p) = p else { return };
     let faz = if s.clicou {
         // Sem clique definido, ele só se atualiza.
@@ -543,9 +564,9 @@ fn plugin(q: &mut Quadro, e: &mut Estado, chave: &str, b: Ret, ob: &mut Obra) {
         p.meio
     } else {
         match roda {
-            Some(r) if r > 0.0 => p.sobe,
-            Some(r) if r < 0.0 => p.desce,
-            _ => return,
+            0 => return,
+            1.. => p.sobe,
+            _ => p.desce,
         }
     };
     if !faz.is_empty() {
@@ -554,7 +575,7 @@ fn plugin(q: &mut Quadro, e: &mut Estado, chave: &str, b: Ret, ob: &mut Obra) {
 }
 
 fn estado(
-    q: &mut Quadro, e: &mut Estado, b: Ret, anc: &mut Ancoras, ids: &mut Vec<Id>,
+    q: &mut Quadro, e: &mut Estado, b: Ret, anc: &mut Ancoras, ids: &mut Vec<(Id, Ret)>,
     dica: &mut Option<(String, Option<String>, Ret)>,
 ) {
     let t = q.t;
@@ -567,13 +588,13 @@ fn estado(
     };
     let mut nome = rede;
     if let Some(s) = &e.som {
-        nome += &if s.mudo { t!(" · Sound off").into() } else { tf!(" · Volume {}"; volume(s)) };
+        nome += &if s.mudo { t!(" · Sound off").into() } else { tf!(" · Volume {}"; volume(e)) };
     }
-    if let Some((b, ligada)) = e.bateria {
-        nome += &tf!(" · Battery {b}%{}", b; if ligada { t!(", charging") } else { "" });
+    if let Some(b) = e.bateria {
+        nome += &tf!(" · Battery {n}%{}", n = b.carga; energia(b));
     }
     let s = q.tocar(id("estado"), b, Papel::Botao, &nome);
-    ids.push(s.id);
+    ids.push((s.id, s.ret));
     marca(q, e, &s, b);
     fundo_botao(q, &s, b, e.aberto(&Painel::Rapido));
     anc.por("#estado", b);
@@ -593,24 +614,27 @@ fn estado(
     }
     if let Some(som) = e.som.clone() {
         let x2 = poe(q, if som.mudo { ic::MUDO } else { ic::SOM }, if som.mudo { t.apagado } else { t.texto });
-        let v = volume(&som);
+        let v = volume(e);
         let l = q.d.largura(&v, &num).max(16.0);
         q.d.texto(ret(x2, b.y, l + 2.0, b.a), &v, &num, if som.mudo { t.apagado } else { t.texto });
         x = x2 + l + 14.0;
         if let Some(r) = q.roda(b) {
-            e.agir(Acao::Volume((som.nivel + r * 0.02).clamp(0.0, 1.0)));
+            let n = (rapido::nivel(e) + r * 0.02).clamp(0.0, 1.0);
+            e.rapido.som = Some((n, e.agora));
+            e.agir(Acao::Volume(n));
+        }
+        // Se o Windows não aceitar o que a mão pediu, o número volta ao de verdade.
+        if let Some(falta) = e.rapido.som.map(|m| m.1 + rapido::DA_MAO - e.agora).filter(|f| *f > 0.0) {
+            q.acordar_em(falta + 0.01);
         }
         if s.do_meio || s.direito {
             e.agir(Acao::Mudo(!som.mudo));
         }
     }
-    if let Some((n, ligada)) = e.bateria {
-        let c = ret(x, y - 10.0, 20.0, 20.0);
-        let cor = if n <= 20 && !ligada { t.erro } else { t.texto };
-        q.d.icone(ic::BATERIA, c, 20.0, cor);
-        q.d.ret(ret(c.x + 4.2, y - 1.8, 9.5 * n as f32 / 100.0, 3.6), if ligada { VERDE } else { cor });
-        let v = n.to_string();
-        q.d.texto(ret(x + 27.0, b.y, 40.0, b.a), &v, &num, cor);
+    if let Some(p) = e.bateria {
+        let cor = if p.baixa() { t.erro } else { t.texto };
+        pilha(q, ret(x, y - 10.0, 20.0, 20.0), p, cor);
+        q.d.texto(ret(x + 27.0, b.y, 40.0, b.a), &p.carga.to_string(), &num, cor);
     }
     if s.clicou {
         e.alternar_painel(Painel::Rapido);
@@ -635,7 +659,7 @@ fn relogio(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
         }
     );
     let s = q.tocar(id("relogio"), b, Papel::Botao, &nome);
-    ob.ids.push(s.id);
+    ob.ids.push((s.id, s.ret));
     marca(q, e, &s, b);
     fundo_botao(q, &s, b, e.aberto(&Painel::Relogio));
     ob.anc.por("#relogio", b);
@@ -656,22 +680,23 @@ fn relogio(q: &mut Quadro, e: &mut Estado, b: Ret, ob: &mut Obra) {
 }
 
 fn bandeja(
-    q: &mut Quadro, e: &mut Estado, faixa: Ret, anc: &mut Ancoras, ids: &mut Vec<Id>,
+    q: &mut Quadro, e: &mut Estado, faixa: Ret, anc: &mut Ancoras, ids: &mut Vec<(Id, Ret)>,
     dica: &mut Option<(String, Option<String>, Ret)>,
 ) {
     let (vista, escondidos) = e.icones_da_bandeja();
     let mut d = faixa;
     let t = q.t;
-    if !escondidos.is_empty() {
+    // Sem a seta, a escolha aberta pelo menu da barra nasce no lugar dela.
+    anc.por("#bandeja", ret(faixa.x, faixa.y, ICONE, faixa.a));
+    if seta_da_bandeja(e, &escondidos) {
         let b = d.esq(ICONE);
         let s = q.tocar(id("ocultos"), b, Papel::Botao, t!("Hidden icons"));
-        ids.push(s.id);
+        ids.push((s.id, s.ret));
         marca(q, e, &s, b);
         let aberto = e.aberto(&Painel::Bandeja);
         fundo_botao(q, &s, b, aberto);
         let g = q.liga(id("ocultos giro"), aberto, SALTO);
         super::seta(q.d, b, 18.0, t.texto, 1.0 - g);
-        anc.por("#bandeja", b);
         if s.clicou {
             e.alternar_painel(Painel::Bandeja);
         }
@@ -686,7 +711,8 @@ fn bandeja(
             ((x.dono, x.id), if x.dica.is_empty() { t!("Icon").to_string() } else { x.dica.clone() })
         };
         let s = q.tocar(id(("bandeja", k)), b, Papel::Botao, &nome);
-        ids.push(s.id);
+        let s = com_menu(q, e, s);
+        ids.push((s.id, s.ret));
         marca(q, e, &s, b);
         let sobe = q.mola(id((s.id, "sobe")), if s.sobre { -2.0 } else { 0.0 }, SALTO);
         icone_bandeja(q, e, i, b.mover(0.0, sobe));
@@ -752,26 +778,31 @@ pub fn dica(q: &mut Quadro, e: &mut Estado, sobre: Option<(String, Option<String
         e.mudou = true;
     }
 }
-/// Com o teclado na barra (Win+T): setas andam, Enter abre, seta para cima mostra o menu, Esc devolve.
-fn teclado(q: &mut Quadro, e: &mut Estado, ids: &[Id]) {
+/// Com o teclado na barra (Win+T): setas andam, Enter abre, seta para cima ou para baixo mostra o menu, Esc devolve. `x0` é onde a
+/// janela começa no monitor.
+fn teclado(q: &mut Quadro, e: &mut Estado, ids: &[(Id, Ret)], x0: f32) {
     if !e.teclado || ids.is_empty() {
         return;
     }
-    let i = ids.iter().position(|i| *i == q.foco());
-    if i.is_none() {
-        q.focar(ids[1.min(ids.len() - 1)]);
+    let n = ids.len();
+    let Some(i) = ids.iter().position(|i| i.0 == q.foco()) else {
+        q.focar(ids[1.min(n - 1)].0);
         return;
-    }
-    let (i, n) = (i.unwrap_or(0), ids.len());
+    };
     let passo = |q: &mut Quadro, t| q.tecla(t, Mods::NADA);
     if passo(q, Tecla::DIR) {
-        q.focar(ids[(i + 1) % n]);
+        q.focar(ids[(i + 1) % n].0);
     } else if passo(q, Tecla::ESQ) {
-        q.focar(ids[(i + n - 1) % n]);
+        q.focar(ids[(i + n - 1) % n].0);
     } else if passo(q, Tecla::INICIO) {
-        q.focar(ids[0]);
+        q.focar(ids[0].0);
     } else if passo(q, Tecla::FIM) {
-        q.focar(ids[n - 1]);
+        q.focar(ids[n - 1].0);
+    } else if tecla_de_menu(q) {
+        // Quem tem menu próprio já ficou com a tecla. Para os outros vale o da barra.
+        let r = ids[i].1;
+        e.ancoras.insert("#direito".into(), ret(r.meio().0 + x0, 0.0, 0.0, e.dock.a));
+        e.abrir_painel(Painel::Barra);
     } else if passo(q, Tecla::ESC) {
         e.teclado = false;
         e.agir(Acao::Devolver);

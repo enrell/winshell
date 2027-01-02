@@ -82,6 +82,12 @@ impl<T> Guarda<T> {
     }
     pub fn pegar(&mut self, k: u64) -> Option<&T> { self.relogio += 1; let r = self.relogio; self.itens.get_mut(&k).map(|v| { v.2 = r; &v.0 }) }
     pub fn tem(&self, k: u64) -> bool { self.itens.contains_key(&k) }
+    pub fn peso(&self, k: u64) -> Option<usize> { self.itens.get(&k).map(|v| v.1) }
+    /// Quantos destes, na ordem, cabem juntos aqui; o primeiro vale sempre. Um a mais faria outro sair, que seria pedido de novo, e isso não acabaria.
+    pub fn cabem(&self, pesos: &[usize]) -> usize {
+        let mut soma = 0;
+        pesos.iter().enumerate().take_while(|(i, p)| { soma += **p; *i == 0 || soma <= self.limite }).count()
+    }
     pub fn tirar(&mut self, k: u64) -> Option<T> { let (v, b, _) = self.itens.remove(&k)?; self.total -= b; Some(v) }
     pub fn limpar(&mut self) { self.itens.clear(); self.total = 0; }
     #[cfg(test)] pub fn total(&self) -> usize { self.total }
@@ -127,5 +133,10 @@ mod testes {
         g.tirar(4);
         g.limpar();
         assert_eq!(g.total(), 0);
+    }
+    #[test]
+    fn so_o_que_cabe_junto() {
+        let g: Guarda<()> = Guarda::nova(100);
+        for (pesos, n) in [(&[40, 40, 20, 1][..], 3), (&[500, 1], 1), (&[40, 70, 10], 1), (&[0, 0, 0], 3), (&[], 0)] { assert_eq!(g.cabem(pesos), n, "{pesos:?}"); }
     }
 }

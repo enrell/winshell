@@ -95,8 +95,9 @@ fn calendario(q: &mut Quadro, e: &mut Estado, r: Ret) {
         }
     }
     q.d.texto(volta, &nome, &Estilo::novo(14.0).forte(), TINTA);
-    if let Some(v) = q.roda(r) {
-        anda = if v < 0.0 { 1 } else { -1 };
+    match super::passos(q, e, id("calendario"), r) {
+        0 => {}
+        n => anda = -n,
     }
     if q.tecla(Tecla::PGDN, Mods::NADA) {
         anda = 1;
@@ -114,8 +115,8 @@ fn calendario(q: &mut Quadro, e: &mut Estado, r: Ret) {
     let col = 22.0;
     let lc = (d.l - col) / 7.0;
     let cab = d.topo(31.0);
-    for (i, s) in ["D", "S", "T", "Q", "Q", "S", "S"].iter().enumerate() {
-        q.d.texto(ret(cab.x + col + i as f32 * lc, cab.y, lc, cab.a), s, &Estilo::novo(12.5).negrito().centro(), TINTA);
+    for (i, s) in tempo::SEMANA.iter().enumerate() {
+        q.d.texto(ret(cab.x + col + i as f32 * lc, cab.y, lc, cab.a), &inicial(t!(s)), &Estilo::novo(12.5).negrito().centro(), TINTA);
     }
     let v = q.entrada(id(("mes", m.ano, m.mes)), 0.0);
     for (n, semana) in tempo::mes(m.ano, m.mes) {
@@ -138,6 +139,18 @@ fn calendario(q: &mut Quadro, e: &mut Estado, r: Ret) {
     }
 }
 
+fn inicial(nome: &str) -> String {
+    nome.chars().take(1).flat_map(char::to_uppercase).collect()
+}
+
+/// De quem é o aviso e de quando: a hora dos de hoje, o dia dos outros.
+fn origem(a: &Aviso, hoje: Data) -> String {
+    match a.quando {
+        Some(m) if m.data == hoje => format!("{} · {}", a.programa, a.hora),
+        Some(m) => format!("{} · {}", a.programa, tempo::relativo(m, hoje)),
+        None => a.programa.clone(),
+    }
+}
 fn avisos(q: &mut Quadro, e: &mut Estado, r: Ret) {
     let t = q.t;
     let mut d = r.recuar_xy(14.0, 0.0);
@@ -198,24 +211,14 @@ fn avisos(q: &mut Quadro, e: &mut Estado, r: Ret) {
         let ka = id(("aviso", a.id));
         let v = q.mola_de(id((ka, "x")), 24.0, 0.0, FIRME);
         let c = c.mover(v, 0.0);
-        let s = q.tocar(ka, c, Papel::Item, &format!("{}: {} {}", a.app, a.titulo, a.texto));
+        let s = q.tocar(ka, c, Papel::Item, &format!("{}: {}", a.programa, format!("{} {}", a.titulo, a.texto).trim()));
         let g = q.liga(id((ka, "g")), s.sobre, FIRME);
         q.d.caixa(c, t.raio(12.0), t.campo.misturar(t.ativo, 0.6 * g));
         q.marca_foco(&s, t.raio(12.0));
         let mut i = c.recuar_xy(12.0, 0.0);
         i.topo(11.0);
         let l = i.topo(20.0);
-        q.d.texto(
-            ret(l.x, l.y, l.l - 34.0, l.a),
-            &match a.quando {
-                Some(m) => {
-                    format!("{} · {}", a.app, if m.data == e.hoje { format!("{:02}:{:02}", m.hora, m.min) } else { tempo::relativo(m, e.hoje) })
-                }
-                None => a.app.clone(),
-            },
-            &Estilo::novo(12.0),
-            t.fraco,
-        );
+        q.d.texto(ret(l.x, l.y, l.l - 34.0, l.a), &origem(a, e.hoje), &Estilo::novo(12.0), t.fraco);
         i.topo(5.0);
         if at > 0.0 {
             q.d.texto(i.topo(at), &a.titulo, &Estilo::novo(14.0).forte().linhas().no_topo(), t.texto);
@@ -224,20 +227,61 @@ fn avisos(q: &mut Quadro, e: &mut Estado, r: Ret) {
             q.d.texto(i.topo(ax), &a.texto, &Estilo::novo(14.0).linhas().no_topo(), t.texto);
         }
         let b = ret(c.direita() - 38.0, c.y + 8.0, 30.0, 30.0);
-        let x = q.tocar(id((ka, "tirar")), b, Papel::Botao, &tf!("Dismiss notification from {}"; a.app));
+        let x = q.tocar(id((ka, "tirar")), b, Papel::Botao, &tf!("Dismiss notification from {}"; a.programa));
         realce(q, &x, t.raio(8.0));
         q.d.icone(ic::FECHAR, b, 15.0, t.texto);
         if x.clicou || s.do_meio {
             fora = Some(a.id);
-        } else if s.clicou && !a.programa.is_empty() {
-            e.agir(Acao::Abrir { alvo: format!(r"shell:AppsFolder\{}", a.programa), admin: false });
+        } else if s.clicou && !a.app.is_empty() {
+            e.agir(Acao::Abrir { alvo: format!(r"shell:AppsFolder\{}", a.app), admin: false });
             e.fechar_painel();
         }
     }
     q.soltar();
+    super::seguir_foco(q, e, k, d, y0);
     q.barra_rolagem(k, caixa);
     if let Some(i) = fora {
         e.avisos.retain(|a| a.id != i);
         e.agir(Acao::TirarAvisos(vec![i]));
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::motor::tempo::Momento;
+    #[test]
+    fn o_aviso_diz_de_quem_e_de_quando() {
+        let hoje = Data { ano: 2026, mes: 12, dia: 25 };
+        let de = |data: Data, hora: &str| Aviso { programa: "Chat".into(), app: "chat!App".into(), quando: Some(Momento { data, hora: 23, min: 5 }), hora: hora.into(), ..Default::default() };
+        assert_eq!(origem(&de(hoje, "11:05 PM"), hoje), "Chat · 11:05 PM");
+        assert_eq!(origem(&de(Data { dia: 24, ..hoje }, "11:05 PM"), hoje), "Chat · Ontem");
+        assert_eq!(origem(&Aviso { quando: None, ..de(hoje, "") }, hoje), "Chat");
+    }
+    #[test]
+    fn a_inicial_segue_o_idioma() {
+        let l: Vec<String> = tempo::SEMANA.iter().map(|s| inicial(t!(s))).collect();
+        assert_eq!(l.concat(), "DSTQQSS");
+        assert_eq!(tempo::SEMANA.iter().map(|s| inicial(s)).collect::<String>(), "SMTWTFS");
+        assert_eq!((inicial("érico"), inicial("")), ("É".into(), String::new()));
+    }
+    /// De janeiro para trás e de dezembro para a frente, e a altura certa para os meses de quatro, cinco e seis semanas.
+    #[test]
+    fn os_meses_andam_e_cabem() {
+        let mut e = Estado::novo(false, true);
+        e.hoje = Data { ano: 2027, mes: 1, dia: 31 };
+        for (m, ano, mes) in [(0, 2027, 1), (-1, 2026, 12), (1, 2027, 2), (11, 2027, 12), (12, 2028, 1), (-13, 2025, 12), (1200, 2127, 1)] {
+            e.mes = m;
+            let d = mostrado(&e);
+            assert_eq!((d.ano, d.mes), (ano, mes), "{m}");
+        }
+        for acesso in [Acesso::Nao, Acesso::Sim] {
+            e.acesso = acesso;
+            let mut alturas: Vec<i32> = (0..400).map(|m| (e.mes = m, tamanho(&e).1 as i32).1).collect();
+            alturas.sort_unstable();
+            alturas.dedup();
+            assert_eq!(alturas.len(), 3, "{alturas:?}");
+            assert!(*alturas.last().unwrap() < 540);
+        }
     }
 }

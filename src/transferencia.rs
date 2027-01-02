@@ -1,4 +1,4 @@
-//! Põe imagens na área de transferência, nos formatos que os outros programas entendem.
+//! Põe imagens e arquivos na área de transferência, nos formatos que os outros programas entendem.
 //! `unsafe` aqui: memória global do Windows e o codificador de PNG, com tamanhos que nós mesmos calculamos.
 use crate::ui::{imagem::wic, Pixels};
 use windows::{
@@ -15,6 +15,7 @@ use windows::{
 pub struct Aberta;
 impl Aberta {
     pub fn nova(h: HWND) -> Option<Aberta> {
+        #[cfg(debug_assertions)] assert!(!ensaio::ligado(), "um teste ia abrir a área de transferência de verdade");
         // Outro programa pode estar usando: tenta por um décimo de segundo.
         for i in 0..5 { if unsafe { OpenClipboard(Some(h)) }.is_ok() { return Some(Aberta); } std::thread::sleep(std::time::Duration::from_millis(10 * i)); }
         None
@@ -78,10 +79,80 @@ fn em_dib(p: &Pixels) -> Vec<u8> {
     v
 }
 pub fn copiar_imagem(h: HWND, c: &ParaCopiar) -> bool {
+    #[cfg(debug_assertions)] if let Some(r) = ensaio::copiar(ensaio::Copiado::Imagem) { return r; }
     unsafe {
         let Some(_a) = Aberta::nova(h) else { return false };
         if EmptyClipboard().is_err() { return false; }
         let a = por(png(), &c.png).is_ok();
         por(CF_DIB.0 as u32, &c.dib).is_ok() || a
+    }
+}
+
+/// Copia um arquivo como o Explorador faz: colar numa conversa manda o arquivo.
+pub fn copiar_arquivo(h: HWND, c: &std::path::Path) -> bool {
+    #[cfg(debug_assertions)] if let Some(r) = ensaio::copiar(ensaio::Copiado::Arquivo(c.into())) { return r; }
+    use std::os::windows::ffi::OsStrExt;
+    // O pacote de arquivos do Explorador: um cabeçalho de 20 bytes (onde os nomes começam, em UTF-16) e a lista fechada por dois zeros.
+    let mut v = vec![];
+    for n in [20u32, 0, 0, 0, 1] { v.extend(n.to_le_bytes()); }
+    for c in c.as_os_str().encode_wide().chain([0, 0]) { v.extend(c.to_le_bytes()); }
+    unsafe {
+        let Some(_a) = Aberta::nova(h) else { return false };
+        if EmptyClipboard().is_err() { return false; }
+        // 1 é "copiar": colar no Explorador não tira o original do lugar.
+        let _ = por(RegisterClipboardFormatW(w!("Preferred DropEffect")), &1u32.to_le_bytes());
+        por(CF_HDROP.0 as u32, &v).is_ok()
+    }
+}
+
+/// Nos testes e nos roteiros a área de transferência é de mentira, uma por linha de execução: a de verdade é de quem usa o PC.
+#[cfg(debug_assertions)]
+pub mod ensaio {
+    use std::cell::RefCell;
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum Copiado {
+        Nada,
+        Texto(String),
+        Imagem,
+        Arquivo(std::path::PathBuf),
+    }
+    enum Area {
+        Solta(Copiado),
+        /// Outro programa está com ela e não a solta.
+        Presa,
+    }
+    thread_local!(static AREA: RefCell<Option<Area>> = const { RefCell::new(None) });
+    /// Daqui em diante, nesta linha, com este texto copiado.
+    pub fn com(t: Option<&str>) {
+        AREA.with(|a| *a.borrow_mut() = Some(Area::Solta(t.map_or(Copiado::Nada, |t| Copiado::Texto(t.into())))));
+    }
+    pub fn presa() {
+        AREA.with(|a| *a.borrow_mut() = Some(Area::Presa));
+    }
+    /// O que foi copiado por último.
+    pub fn tem() -> Copiado {
+        AREA.with(|a| match a.borrow().as_ref() {
+            Some(Area::Solta(c)) => c.clone(),
+            _ => Copiado::Nada,
+        })
+    }
+    pub(super) fn ligado() -> bool {
+        AREA.with(|a| a.borrow().is_some())
+    }
+    /// `None`: não é um teste, e vale a de verdade.
+    pub(crate) fn copiar(c: Copiado) -> Option<bool> {
+        AREA.with(|a| match a.borrow_mut().as_mut()? {
+            Area::Solta(x) => {
+                *x = c;
+                Some(true)
+            }
+            Area::Presa => Some(false),
+        })
+    }
+    pub(crate) fn texto() -> Option<Option<String>> {
+        ligado().then(|| match tem() {
+            Copiado::Texto(t) => Some(t),
+            _ => None,
+        })
     }
 }

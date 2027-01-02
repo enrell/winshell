@@ -115,7 +115,7 @@ impl App for Previas {
             return;
         };
         e.agora = e.passou();
-        let a = previas::altura(&e).min(e.monitor.1 - 120.0) + VAO;
+        let a = previas::altura(&e).min(e.monitor.1 - previas::SOBRA) + VAO;
         let y = if e.previa.da_doca { crate::telas::doca::acima(&e, true) - a + VAO } else { e.dock.a };
         let j = c.tela.get().na_tela(ret(0.0, y, e.monitor.0, a));
         let anda = j != self.lugar;

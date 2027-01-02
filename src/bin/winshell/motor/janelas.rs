@@ -1,17 +1,20 @@
 //! Janelas abertas que merecem lugar na barra, agrupadas por programa.
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap};
 use windows::{
     core::*,
     Win32::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
         Storage::{EnhancedStorage::*, Packaging::Appx::*},
-        System::{Com::StructuredStorage, Threading::*},
+        System::{Com::StructuredStorage, LibraryLoader::*, Threading::*},
         UI::{Shell::PropertiesSystem::*, WindowsAndMessaging::*},
     },
 };
-pub use winshell::lugares::por_na_frente;
-use winshell::ui::{imagem, Pixels};
+use super::mover::{self, de_administrador};
+use winshell::{
+    lugares::pedir,
+    ui::{imagem, Pixels},
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Janela {
@@ -112,6 +115,50 @@ pub fn icone(c: &str) -> Option<Pixels> {
     }
 }
 
+// A que parou de responder ----------------------------------------------------------------------------------------------------
+#[cfg(test)]
+thread_local! {
+    /// A de verdade e a cópia, de mentira.
+    pub static PARES: std::cell::RefCell<Vec<(isize, isize)>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+pub fn parada(h: isize) -> bool {
+    #[cfg(test)]
+    if PARES.with_borrow(|l| l.iter().any(|p| p.0 == h || p.1 == h)) {
+        return true;
+    }
+    unsafe { IsHungAppWindow(hwnd(h)) }.as_bool()
+}
+/// O Windows esconde a janela que parou de responder e mostra no lugar uma cópia, de um programa dele, até ela voltar. Aqui as duas são uma só:
+/// nas listas vale a de verdade, que é a mesma antes e depois; o que se vê, e o que você pede, é com a cópia. As funções que ligam uma à outra não
+/// estão na documentação do Windows: sem elas, a cópia é só mais uma janela.
+fn par(h: isize, funcao: PCSTR) -> isize {
+    if !parada(h) {
+        return h;
+    }
+    unsafe {
+        let Some(f) = GetModuleHandleW(w!("user32.dll")).ok().and_then(|m| GetProcAddress(m, funcao)) else { return h };
+        let f = std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "system" fn(HWND) -> HWND>(f);
+        Some(f(hwnd(h))).filter(|p| !p.is_invalid()).map_or(h, |p| p.0 as isize)
+    }
+}
+/// A de verdade, se esta é a cópia dela.
+pub fn original(h: isize) -> isize {
+    #[cfg(test)]
+    if let Some(p) = PARES.with_borrow(|l| l.iter().find(|p| p.1 == h).copied()) {
+        return p.0;
+    }
+    par(h, s!("HungWindowFromGhostWindow"))
+}
+/// A que está à mostra no lugar desta, se ela parou.
+pub fn copia(h: isize) -> isize {
+    #[cfg(test)]
+    if let Some(p) = PARES.with_borrow(|l| l.iter().find(|p| p.0 == h).copied()) {
+        return p.1;
+    }
+    par(h, s!("GhostWindowFromHungWindow"))
+}
+
 /// Guarda a chave de cada janela, que não muda, e a ordem em que elas apareceram.
 #[derive(Default)]
 pub struct Rastreador {
@@ -120,26 +167,31 @@ pub struct Rastreador {
 }
 impl Rastreador {
     pub fn ler(&mut self) -> Vec<Janela> {
+        let mut v: Vec<HWND> = vec![];
         unsafe {
-            let mut v: Vec<HWND> = vec![];
             let _ = EnumWindows(Some(uma), LPARAM(&mut v as *mut _ as isize));
-            v.retain(|h| vale(*h));
-            let eu = std::process::id();
+        }
+        v.retain(|h| vale(*h));
+        self.juntar(v, std::process::id())
+    }
+    /// `v`: as que valem, da frente para trás. As do processo `eu` não contam.
+    fn juntar(&mut self, v: Vec<HWND>, eu: u32) -> Vec<Janela> {
+        unsafe {
             let mut chaves = HashMap::new();
             let mut pilha = HashMap::new();
             for (z, h) in v.into_iter().enumerate() {
+                let k = original(h.0 as isize);
                 let mut pid = 0;
-                GetWindowThreadProcessId(h, Some(&mut pid));
+                GetWindowThreadProcessId(hwnd(k), Some(&mut pid));
                 if pid == eu {
                     continue;
                 }
-                let k = h.0 as isize;
                 let c = match self.chaves.remove(&k) {
                     Some((p, c)) if p == pid => c,
-                    _ => chave(h),
+                    _ => chave(hwnd(k)),
                 };
                 chaves.insert(k, (pid, c));
-                pilha.insert(k, z);
+                pilha.entry(k).or_insert(z);
                 if !self.ordem.contains(&k) {
                     self.ordem.push(k);
                 }
@@ -150,7 +202,8 @@ impl Rastreador {
                 .iter()
                 .map(|h| {
                     let mut t = [0u16; 256];
-                    let n = GetWindowTextW(hwnd(*h), &mut t);
+                    // O da cópia diz que o programa não responde.
+                    let n = GetWindowTextW(hwnd(copia(*h)), &mut t);
                     let chave = self.chaves[h].1.clone();
                     let titulo = if n > 0 { String::from_utf16_lossy(&t[..n as usize]) } else { nome_da_chave(&chave) };
                     Janela { h: *h, titulo, chave, z: pilha[h] }
@@ -160,40 +213,59 @@ impl Rastreador {
     }
 }
 pub fn da_frente() -> isize {
-    unsafe { GetForegroundWindow().0 as isize }
+    original(unsafe { GetForegroundWindow() }.0 as isize)
+}
+pub fn por_na_frente(h: HWND) {
+    winshell::lugares::por_na_frente(hwnd(copia(h.0 as isize)));
 }
 pub fn minimizada(h: isize) -> bool {
-    unsafe { IsIconic(hwnd(h)).as_bool() }
+    unsafe { IsIconic(hwnd(copia(h))).as_bool() }
 }
 /// O ID que a janela informou, para achar os documentos recentes do programa.
 pub fn id(h: isize) -> Option<String> {
     id_da_janela(hwnd(h))
 }
 pub fn trazer(h: isize) {
-    unsafe {
-        let h = hwnd(h);
-        if IsIconic(h).as_bool() {
-            let _ = ShowWindowAsync(h, SW_RESTORE);
-        }
-        por_na_frente(h);
+    let h = copia(h);
+    if minimizada(h) {
+        pedir(h, SC_RESTORE, de_administrador(h));
     }
+    por_na_frente(hwnd(h));
 }
 pub fn minimizar(h: isize) {
-    unsafe {
-        let _ = ShowWindowAsync(hwnd(h), SW_MINIMIZE);
-    }
+    let h = copia(h);
+    pedir(h, SC_MINIMIZE, de_administrador(h));
 }
-/// Pede para fechar; o programa ainda pode perguntar se quer salvar.
+/// Pede para fechar; o programa ainda pode perguntar se quer salvar. Se ele parou, quem pergunta é o Windows, e pode encerrá-lo.
 pub fn fechar(h: isize) {
-    unsafe {
-        let _ = PostMessageW(Some(hwnd(h)), WM_CLOSE, WPARAM(0), LPARAM(0));
-    }
+    let h = copia(h);
+    pedir(h, SC_CLOSE, de_administrador(h));
 }
+thread_local!(static COBRIA: Cell<isize> = const { Cell::new(0) });
 /// Jogo ou vídeo em tela cheia no monitor dado: a barra não aparece por cima.
 pub fn tela_cheia(monitor: HMONITOR) -> bool {
+    let h = da_frente();
+    let fora = unsafe {
+        // A área de trabalho é uma só em todos os monitores: quem diz em qual você clicou é o ponteiro.
+        let (x, y) = mover::ponteiro();
+        monitor != if mover::area_de_trabalho(h) { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) } else { MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST) }
+    };
+    let c = quem_cobre(h, fora, COBRIA.get(), |h| cobre(h, monitor));
+    COBRIA.set(c);
+    c != 0
+}
+/// A janela que cobre o monitor da barra, ou 0. Com você em outro monitor (`fora`), a que cobria continua valendo enquanto cobrir.
+fn quem_cobre(frente: isize, fora: bool, cobria: isize, cobre: impl Fn(isize) -> bool) -> isize {
+    let h = if fora { cobria } else { frente };
+    if h != 0 && cobre(h) { h } else { 0 }
+}
+fn cobre(h: isize, monitor: HMONITOR) -> bool {
+    if !mover::a_mostra(h) {
+        return false;
+    }
     unsafe {
-        let h = GetForegroundWindow();
-        if h.is_invalid() || h == GetShellWindow() || MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != monitor {
+        let h = hwnd(h);
+        if h == GetShellWindow() || MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != monitor {
             return false;
         }
         let mut c = [0u16; 32];
@@ -217,5 +289,117 @@ pub fn tela_cheia(monitor: HMONITOR) -> bool {
             && r.right >= t.right
             && r.bottom >= t.bottom
             && GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION.0 != WS_CAPTION.0
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use std::cell::RefCell;
+    thread_local!(static PEDIDOS: RefCell<Vec<(u32, u32)>> = const { RefCell::new(vec![]) });
+    /// Uma janela nossa, que nunca aparece, conta o que pediram a ela.
+    unsafe fn de_teste(titulo: PCWSTR) -> HWND {
+        unsafe extern "system" fn f(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if matches!(m, WM_SYSCOMMAND | WM_CLOSE) {
+                PEDIDOS.with_borrow_mut(|p| p.push((m, w.0 as u32)));
+                return LRESULT(0);
+            }
+            DefWindowProcW(h, m, w, l)
+        }
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(f), lpszClassName: w!("WinshellTestePedidos"), ..Default::default() });
+        CreateWindowExW(WS_EX_NOACTIVATE, w!("WinshellTestePedidos"), titulo, WS_OVERLAPPEDWINDOW, -20000, 5000, 300, 200, None, None, None, None).unwrap()
+    }
+    /// O Windows troca a janela por uma cópia e depois destroca. Na barra nada muda além do título.
+    #[test]
+    fn a_que_parou_continua_a_mesma() {
+        unsafe {
+            let [a, b, c] = [w!("a"), w!("b"), w!("c")].map(|t| de_teste(t));
+            let copiada = de_teste(w!("b (Não está respondendo)"));
+            let (ib, ic) = (b.0 as isize, copiada.0 as isize);
+            let mut r = Rastreador::default();
+            let antes = r.juntar(vec![a, b, c], 0);
+            assert_eq!(antes.iter().map(|j| (j.h, j.titulo.as_str(), j.z)).collect::<Vec<_>>(), [(a.0 as isize, "a", 0), (ib, "b", 1), (c.0 as isize, "c", 2)]);
+            PARES.set(vec![(ib, ic)]);
+            // Com a de verdade já escondida, e no instante em que as duas aparecem.
+            for v in [vec![copiada, a, c], vec![a, copiada, b, c]] {
+                let z = v.iter().position(|h| *h == copiada).unwrap();
+                let l = r.juntar(v, 0);
+                assert_eq!(l.iter().map(|j| j.h).collect::<Vec<_>>(), antes.iter().map(|j| j.h).collect::<Vec<_>>());
+                assert_eq!((l[1].titulo.as_str(), l[1].z), ("b (Não está respondendo)", z));
+            }
+            // O que você pede chega à cópia, que é quem pode obedecer.
+            fechar(ib);
+            let mut g = MSG::default();
+            assert!(!PeekMessageW(&mut g, Some(b), WM_CLOSE, WM_CLOSE, PM_REMOVE).as_bool() && PeekMessageW(&mut g, Some(copiada), WM_CLOSE, WM_CLOSE, PM_REMOVE).as_bool());
+            let _ = ShowWindow(copiada, SW_SHOWMINNOACTIVE);
+            assert!(minimizada(ib));
+            PARES.take();
+            assert_eq!(r.juntar(vec![a, b, c], 0), antes);
+            assert!(!minimizada(ib));
+            for h in [a, b, c, copiada] {
+                let _ = DestroyWindow(h);
+            }
+        }
+    }
+    /// As funções que não estão na documentação existem neste Windows, e uma janela comum não tem par.
+    #[test]
+    fn uma_comum_nao_tem_par() {
+        unsafe {
+            let h = de_teste(w!("comum"));
+            let u = GetModuleHandleW(w!("user32.dll")).unwrap();
+            for f in [s!("HungWindowFromGhostWindow"), s!("GhostWindowFromHungWindow")] {
+                assert!(GetProcAddress(u, f).is_some());
+                // Mesmo perguntando como se ela tivesse parado.
+                PARES.set(vec![(1, h.0 as isize)]);
+                assert_eq!(par(h.0 as isize, f), h.0 as isize);
+                PARES.take();
+            }
+            assert_eq!((original(h.0 as isize), copia(h.0 as isize), original(0)), (h.0 as isize, h.0 as isize, 0));
+            let _ = DestroyWindow(h);
+        }
+    }
+    #[test]
+    fn a_de_administrador_obedece_pelo_menu_do_titulo() {
+        unsafe {
+            let h = de_teste(w!("teste"));
+            let i = h.0 as isize;
+            for o in [SC_MINIMIZE, SC_RESTORE, SC_CLOSE] {
+                pedir(i, o, true);
+            }
+            // Uma comum continua como sempre: só o pedido de fechar é uma mensagem.
+            fechar(i);
+            let mut g = MSG::default();
+            while PeekMessageW(&mut g, Some(h), 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&g);
+            }
+            assert_eq!(PEDIDOS.take(), [(WM_SYSCOMMAND, SC_MINIMIZE), (WM_SYSCOMMAND, SC_RESTORE), (WM_SYSCOMMAND, SC_CLOSE), (WM_CLOSE, 0)]);
+            let _ = DestroyWindow(h);
+            // Uma que já fechou não faz mal a ninguém.
+            [trazer_de_volta, minimizar, fechar].iter().for_each(|f| f(i));
+        }
+    }
+    /// Um vídeo no monitor da barra continua cobrindo-o enquanto você trabalha no outro.
+    #[test]
+    fn o_video_cobre_mesmo_com_voce_no_outro_monitor() {
+        // 1 é o vídeo, 2 fica no outro monitor, 3 é uma comum no da barra.
+        let cobre = |h| h == 1;
+        let (mut c, mut passo) = (0, 0);
+        for (frente, fora, quer) in [(3, false, 0), (1, false, 1), (2, true, 1), (0, true, 1), (1, false, 1), (2, true, 1), (3, false, 0), (2, true, 0), (1, false, 1)] {
+            c = quem_cobre(frente, fora, c, cobre);
+            assert_eq!(c, quer, "passo {passo}");
+            passo += 1;
+        }
+        // Ele fechou, ou saiu da tela cheia, com você no outro.
+        assert_eq!(quem_cobre(2, true, 1, |_| false), 0);
+    }
+    /// `trazer` sem tomar o teclado de quem está usando o PC.
+    fn trazer_de_volta(h: isize) {
+        pedir(h, SC_RESTORE, de_administrador(h));
+    }
+    #[test]
+    fn nome_para_a_janela_sem_titulo() {
+        for (c, n) in [(r"c:\programas\éclair.exe", "Éclair"), ("wt.exe", "Wt"), ("loja.app_abc!app", "Loja.app_abc!app"), ("pid:12", "Pid:12"), ("", ""), (r"c:\", ""), (r"c:\.exe", ""), ("ß.exe", "SS")] {
+            assert_eq!(nome_da_chave(c), n, "{c}");
+        }
     }
 }

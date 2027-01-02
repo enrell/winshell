@@ -1,7 +1,8 @@
 //! As imagens de uma pasta, na ordem do Explorador, e o aviso de quando a pasta muda.
-//! `unsafe` aqui: comparação do shell e avisos do sistema de arquivos; os identificadores são fechados onde nascem.
-use std::{cmp::Ordering, os::windows::fs::MetadataExt, path::{Path, PathBuf}, sync::Arc};
-use windows::{core::*, Win32::{Foundation::*, Storage::FileSystem::*, System::Threading::*, UI::Shell::StrCmpLogicalW}};
+//! `unsafe` aqui: avisos do sistema de arquivos; os identificadores são fechados onde nascem.
+use std::{cmp::Ordering, os::windows::fs::MetadataExt, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, Arc}};
+use windows::Win32::{Foundation::*, Storage::FileSystem::*, System::Threading::*};
+use winshell::nomes::{chave_natural, largo};
 
 use crate::ler::{e_imagem, Falha};
 
@@ -12,7 +13,7 @@ pub struct Foto { pub caminho: PathBuf, pub nome: String, pub tam: u64, /// Data
 
 impl Foto {
     pub fn de(p: &Path) -> std::io::Result<Foto> { let m = std::fs::metadata(p)?; Ok(Foto::com(p.to_path_buf(), &m)) }
-    fn com(caminho: PathBuf, m: &std::fs::Metadata) -> Foto {
+    pub fn com(caminho: PathBuf, m: &std::fs::Metadata) -> Foto {
         Foto { nome: nome(&caminho), caminho, tam: m.file_size(), mudou: m.last_write_time(), criou: m.creation_time() }
     }
     /// Um arquivo que não dá para examinar ainda entra na lista: a tela explica o motivo.
@@ -29,12 +30,11 @@ pub enum Ordem { #[default] Nome, /// Da mais nova para a mais antiga.
     Tamanho }
 /// Nomes na ordem que o Explorador usa: "2" vem antes de "10".
 pub fn ordenar(v: &mut [Arc<Foto>], o: Ordem) {
-    // Converter uma vez só: em pastas grandes a comparação roda dezenas de milhares de vezes.
-    let mut c: Vec<(HSTRING, Arc<Foto>)> = v.iter().map(|f| (HSTRING::from(f.nome.as_str()), f.clone())).collect();
+    // Uma conta só por nome: em pastas grandes a comparação roda dezenas de milhares de vezes.
+    let mut c: Vec<(Vec<u8>, Arc<Foto>)> = v.iter().map(|f| (chave_natural(&f.nome), f.clone())).collect();
     c.sort_by(|a, b| {
         let antes = match o { Ordem::Nome => Ordering::Equal, Ordem::Data => b.1.mudou.cmp(&a.1.mudou), Ordem::Tamanho => b.1.tam.cmp(&a.1.tam) };
-        // SAFETY: os dois textos vivem durante a comparação.
-        antes.then_with(|| unsafe { StrCmpLogicalW(&a.0, &b.0) }.cmp(&0)).then_with(|| a.1.caminho.cmp(&b.1.caminho))
+        antes.then_with(|| a.0.cmp(&b.0)).then_with(|| a.1.caminho.cmp(&b.1.caminho))
     });
     for (d, (_, f)) in v.iter_mut().zip(c) { *d = f; }
 }
@@ -56,14 +56,16 @@ pub fn listar(pasta: &Path, aberta: Option<&Path>, o: Ordem) -> std::result::Res
 }
 
 /// Avisa quando algo muda na pasta. Dorme no Windows até lá; ao ser solto, para.
-pub struct Vigia { fim: usize }
+pub struct Vigia { fim: usize, acabou: Arc<AtomicBool> }
 impl Vigia {
+    /// A pasta sumiu ou o disco saiu: daqui não vem mais aviso, mesmo que ela volte.
+    pub fn acabou(&self) -> bool { self.acabou.load(Relaxed) }
     /// `mudou` é chamado em outra linha de execução, no máximo umas cinco vezes por segundo.
     pub fn novo(pasta: &Path, mudou: impl Fn() + Send + 'static) -> Option<Vigia> {
         // SAFETY: os dois identificadores são criados aqui e fechados pela linha de execução, que é a última a usá-los.
         unsafe {
             let sinais = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_ATTRIBUTES;
-            let n = FindFirstChangeNotificationW(&HSTRING::from(pasta), false, sinais).ok()?;
+            let n = FindFirstChangeNotificationW(&largo(pasta), false, sinais).ok()?;
             let Ok(fim) = CreateEventW(None, true, false, None) else { let _ = FindCloseChangeNotification(n); return None };
             // A linha de execução fica com uma cópia própria do aviso de fim, para poder fechá-la sem combinar com ninguém.
             let mut copia = HANDLE::default();
@@ -73,18 +75,20 @@ impl Vigia {
                 return None;
             }
             let (n, c) = (n.0 as usize, copia.0 as usize);
+            let acabou = Arc::new(AtomicBool::new(false));
+            let a = acabou.clone();
             std::thread::spawn(move || {
                 let (n, c) = (HANDLE(n as _), HANDLE(c as _));
                 while WaitForMultipleObjects(&[c, n], false, INFINITE) == WAIT_EVENT(WAIT_OBJECT_0.0 + 1) {
                     // Uma cópia grande gera centenas de avisos: espera juntar.
                     if WaitForSingleObject(c, 200) == WAIT_OBJECT_0 { break; }
-                    if FindNextChangeNotification(n).is_err() { mudou(); break; }
+                    if FindNextChangeNotification(n).is_err() { a.store(true, Relaxed); mudou(); break; }
                     mudou();
                 }
                 let _ = FindCloseChangeNotification(n);
                 let _ = CloseHandle(c);
             });
-            Some(Vigia { fim: fim.0 as usize })
+            Some(Vigia { fim: fim.0 as usize, acabou })
         }
     }
 }
@@ -102,7 +106,7 @@ mod testes {
             std::fs::write(d.0.join(n), n).unwrap();
         }
         std::fs::create_dir(d.0.join("pasta.jpg")).unwrap();
-        unsafe { SetFileAttributesW(&HSTRING::from(d.0.join("oculta.jpg").as_path()), FILE_ATTRIBUTE_HIDDEN).unwrap(); }
+        unsafe { SetFileAttributesW(&largo(&d.0.join("oculta.jpg")), FILE_ATTRIBUTE_HIDDEN).unwrap(); }
         assert_eq!(nomes(&listar(&d.0, None, Ordem::Nome).unwrap()), ["árvore.jpg", "b.heic", "Foto 1.png", "foto 2.jpg", "foto 10.jpg", "zebra.JPG"]);
         // A pedida entra mesmo escondida ou sem extensão de imagem.
         assert_eq!(listar(&d.0, Some(&d.0.join("oculta.jpg")), Ordem::Nome).unwrap().len(), 7);
@@ -110,6 +114,16 @@ mod testes {
         std::fs::write(d.0.join("b.heic"), "um conteudo bem maior que os outros").unwrap();
         assert_eq!(nomes(&listar(&d.0, None, Ordem::Tamanho).unwrap())[0], "b.heic");
         assert_eq!(listar(&d.0.join("nada"), None, Ordem::Nome).err(), Some(Falha::Sumiu));
+    }
+    /// A comparação pronta do Windows se contradiz com "²" e "½", e uma ordenação que se contradiz derruba o programa.
+    #[test]
+    fn nomes_estranhos_nao_param_a_ordenacao() {
+        let mut s = 7u32; let mut sorte = |n: usize| { s ^= s << 13; s ^= s >> 17; s ^= s << 5; (s >> 3) as usize % n };
+        const P: [&str; 16] = ["1", "2", "10", "02", "²", "½", "³", "º", "ª", "a", "B", "á", "-", " ", "_", "٣"];
+        for _ in 0..60 {
+            let mut v: Vec<_> = (0..400).map(|i| { let n: String = (0..1 + sorte(4)).map(|_| P[sorte(P.len())]).collect(); Arc::new(Foto { caminho: format!("{i}").into(), nome: n, tam: 0, mudou: 0, criou: 0 }) }).collect();
+            ordenar(&mut v, Ordem::Nome); let certa = nomes(&v).join("|"); v.reverse(); ordenar(&mut v, Ordem::Nome); assert_eq!(nomes(&v).join("|"), certa);
+        }
     }
     #[test]
     fn ordem_por_data() {
@@ -127,6 +141,18 @@ mod testes {
         assert_eq!(a, Foto::de(&p).unwrap().chave());
         std::fs::write(&p, "12").unwrap();
         assert_ne!(a, Foto::de(&p).unwrap().chave());
+    }
+    /// Acima de 260 letras o Windows diz que nada existe, se a pessoa nunca ligou os caminhos longos.
+    #[test]
+    fn caminho_longo_abre_e_avisa() {
+        let d = Pasta::nova("longo"); let funda = d.funda(); let p = funda.join("foto.png");
+        winshell::ui::Pixels { l: 3, a: 2, dados: vec![255; 24] }.gravar_png(&p).unwrap();
+        assert_eq!(nomes(&listar(&funda, None, Ordem::Nome).unwrap()), ["foto.png"]);
+        assert_eq!(crate::ler::abrir(&p, None).ok().map(|a| a.medida), Some((3, 2)));
+        let (tx, rx) = std::sync::mpsc::channel(); let _v = Vigia::novo(&funda, move || { let _ = tx.send(()); }).expect("sem aviso de mudança");
+        let nova = crate::acoes::renomear(&p, "outra.png").unwrap();
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!(winshell::ui::imagem::abrir_arquivo(&nova, None).map(|p| (p.l, p.a)).ok(), Some((3, 2)));
     }
     #[test]
     fn vigia_avisa_e_para() {

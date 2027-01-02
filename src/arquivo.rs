@@ -37,13 +37,15 @@ pub fn examinar(caminho: &str) -> Arquivo {
 }
 
 /// SHA-256 em blocos, para não carregar arquivos grandes inteiros.
-pub fn sha256(caminho: &str) -> Option<String> {
+pub fn sha256(caminho: &str) -> Option<String> { sha256_enquanto(caminho, &|| true) }
+/// O mesmo, e para no meio, sem resposta, quando `continua` diz que ninguém mais espera por ela.
+pub fn sha256_enquanto(caminho: &str, continua: &dyn Fn() -> bool) -> Option<String> {
     use std::io::Read;
     let mut f = std::fs::File::open(caminho).ok()?; let mut h = BCRYPT_HASH_HANDLE::default(); let mut b = vec![0u8; 1 << 20]; let mut r = [0u8; 32];
     // SAFETY: `h` é criado aqui, usado só nesta função e destruído em todos os caminhos.
     unsafe {
         BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut h, None, None, 0).ok().ok()?;
-        let ok = loop { match f.read(&mut b) { Ok(0) => break true, Ok(n) => if BCryptHashData(h, &b[..n], 0).is_err() { break false }, Err(_) => break false } } && BCryptFinishHash(h, &mut r, 0).is_ok();
+        let ok = loop { if !continua() { break false; } match f.read(&mut b) { Ok(0) => break true, Ok(n) => if BCryptHashData(h, &b[..n], 0).is_err() { break false }, Err(_) => break false } } && BCryptFinishHash(h, &mut r, 0).is_ok();
         let _ = BCryptDestroyHash(h); ok.then(|| r.iter().map(|x| format!("{x:02x}")).collect())
     }
 }
@@ -162,4 +164,28 @@ pub fn trocavel(caminho: &str) -> Option<bool> {
     let a = direitos(caminho).map(|d| d & ARQUIVO != 0); if a == Some(true) { return a; }
     let p = Path::new(caminho).parent().and_then(|p| direitos(&p.to_string_lossy())).map(|d| d & PASTA != 0);
     if p == Some(true) { p } else { a.and(p) }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    fn pasta(n: &str) -> std::path::PathBuf { let p = std::env::temp_dir().join(format!("winshell-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&p); std::fs::create_dir_all(&p).unwrap(); p }
+    #[test] fn soma_conhecida() {
+        let p = pasta("soma"); let a = p.join("a.bin"); let c = a.to_string_lossy().into_owned();
+        std::fs::write(&a, b"abc").unwrap(); assert_eq!(sha256(&c).as_deref(), Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        std::fs::write(&a, b"").unwrap(); assert_eq!(sha256(&c).as_deref(), Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+        // Maior que um bloco, e interrompida no meio.
+        std::fs::write(&a, vec![b'a'; (3 << 20) + 7]).unwrap(); let voltas = std::cell::Cell::new(0); let conta = |ate: i32| { voltas.set(0); let v = &voltas; move || { v.set(v.get() + 1); v.get() <= ate } };
+        assert_eq!(sha256_enquanto(&c, &conta(2)), None); assert_eq!(voltas.get(), 3); assert_eq!(sha256_enquanto(&c, &conta(99)), sha256(&c)); assert_eq!(sha256(&p.join("nada").to_string_lossy()), None);
+        let _ = std::fs::remove_dir_all(p);
+    }
+    #[test] fn o_que_se_sabe_de_um_arquivo() {
+        let p = pasta("examinar"); let a = p.join("a.exe"); std::fs::write(&a, b"MZ").unwrap(); let c = a.to_string_lossy().into_owned();
+        let x = examinar(&c); assert_eq!((x.situacao, &x.assinatura, x.trocavel), (Situacao::Existe, &Assinatura::Ausente, Some(true)), "nosso, sem assinatura e fácil de trocar");
+        assert_eq!(examinar(&p.join("b.exe").to_string_lossy()).situacao, Situacao::NaoExiste); assert_eq!(examinar(&p.to_string_lossy()).situacao, Situacao::NaoExiste, "uma pasta não roda");
+        // De outro computador: nem olha, para não mandar a credencial.
+        for r in [r"\\servidor\pasta\a.exe", r"\\.\UNC\servidor\pasta\a.exe", r"\??\UNC\servidor\pasta\a.exe"] { assert_eq!(examinar(r).situacao, Situacao::Rede, "{r}"); assert!(!existe(r)); }
+        let w = examinar(&expandir(r"%SystemRoot%\System32\notepad.exe")); assert!(matches!(w.assinatura, Assinatura::Valida { microsoft: true, .. }), "{w:?}"); assert_eq!(w.trocavel, Some(false));
+        let _ = std::fs::remove_dir_all(p);
+    }
 }

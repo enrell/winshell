@@ -57,6 +57,18 @@ pub fn espaco() -> bool {
     unsafe { GetKeyState(VK_SPACE.0 as i32) < 0 }
 }
 
+/// A barrinha de uma gravação em andamento, se houver.
+fn barrinha() -> Option<HWND> {
+    unsafe { FindWindowW(&HSTRING::from(crate::gravando::OPCOES.classe), None) }.ok().filter(|h| !h.is_invalid())
+}
+pub fn gravando() -> bool {
+    barrinha().is_some()
+}
+/// Manda parar e guardar. `false` se não há gravação.
+pub fn parar_gravacao() -> bool {
+    barrinha().is_some_and(|h| unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok())
+}
+
 /// Só uma escolha por vez neste usuário. Vale enquanto existir.
 pub struct Vez(HANDLE);
 impl Drop for Vez {
@@ -98,6 +110,61 @@ pub fn fechar_cartao() {
 pub fn sair() {
     unsafe { PostQuitMessage(0) }
 }
+/// O monitor deste ponto da tela, para a gravação.
+pub fn monitor_de(p: (f32, f32)) -> isize {
+    unsafe { MonitorFromPoint(POINT { x: p.0 as i32, y: p.1 as i32 }, MONITOR_DEFAULTTONEAREST) }.0 as isize
+}
+
+/// A moldura em volta da área que está sendo gravada: quatro janelas finas que não recebem cliques e não saem no vídeo.
+pub struct Moldura([HWND; 4]);
+impl Moldura {
+    /// Em volta de `r` (pixels da tela), do lado de fora, com `g` pixels de grossura.
+    pub fn nova(r: Ret, g: i32, cor: winshell::ui::Cor) -> Moldura {
+        unsafe extern "system" fn janela(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            DefWindowProcW(h, m, w, l)
+        }
+        let classe = w!("WinshellCapturaMoldura");
+        let r = para_rect(r);
+        let lados = [
+            (r.left - g, r.top - g, r.right - r.left + 2 * g, g),
+            (r.left - g, r.bottom, r.right - r.left + 2 * g, g),
+            (r.left - g, r.top, g, r.bottom - r.top),
+            (r.right, r.top, g, r.bottom - r.top),
+        ];
+        let h = lados.map(|(x, y, l, a)| {
+            // SAFETY: a classe vale o programa inteiro e a janela é destruída por quem a criou, na mesma linha de execução.
+            unsafe {
+                let modulo = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap_or_default();
+                let c = cor.para_hex();
+                // O Windows escreve as cores ao contrário: azul, verde e vermelho.
+                let pincel = CreateSolidBrush(COLORREF((c & 0xFF) << 16 | c & 0xFF00 | c >> 16 & 0xFF));
+                let w = WNDCLASSW { lpfnWndProc: Some(janela), hInstance: modulo.into(), lpszClassName: classe, hbrBackground: pincel, ..Default::default() };
+                if RegisterClassW(&w) == 0 {
+                    let _ = DeleteObject(pincel.into());
+                }
+                let estilo = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+                let h = CreateWindowExW(estilo, classe, None, WS_POPUP, x, y, l, a, None, None, Some(modulo.into()), None).unwrap_or_default();
+                if !h.is_invalid() {
+                    let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
+                    fora_da_foto(h);
+                    let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                }
+                h
+            }
+        });
+        Moldura(h)
+    }
+}
+impl Drop for Moldura {
+    fn drop(&mut self) {
+        for h in self.0 {
+            if !h.is_invalid() {
+                let _ = unsafe { DestroyWindow(h) };
+            }
+        }
+    }
+}
+
 /// Área livre do monitor, sem as barras, e a escala dele. O ponto é da tela.
 pub fn livre(p: (f32, f32)) -> (Ret, f32) {
     unsafe {

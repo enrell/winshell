@@ -33,6 +33,8 @@ pub enum Acao {
     Legendas,
     TamanhoLegenda(u8),
     Atraso(f64),
+    /// Abre outra vez, depois de um erro que pode ter passado.
+    DeNovo,
     Quadro(bool),
     Repetir,
     Embaralhar,
@@ -71,21 +73,28 @@ impl Player {
             // Ainda abrindo: vale para quando abrir.
             Acao::Tocar => self.quer_tocar = !self.quer_tocar,
             Acao::Andar(d) if pronto => {
-                let t = (self.posicao() + d).clamp(0.0, self.duracao());
-                self.pular(t);
-                let tempo = format!("{} / {}", horas(t), horas(self.duracao()));
-                self.ecoar(agora, if d < 0.0 { ic::VOLTAR_10 } else { ic::AVANCAR_10 }, tempo, Some((t / self.duracao().max(0.1)) as f32));
+                let (t, icone) = ((self.posicao() + d).clamp(0.0, self.duracao().unwrap_or(f64::MAX)), if d < 0.0 { ic::VOLTAR_10 } else { ic::AVANCAR_10 });
+                if !self.pular(t) {
+                    return self.ecoar(agora, icone, t!("Can't skip in this file").into(), None);
+                }
+                match self.duracao() {
+                    Some(dura) => self.ecoar(agora, icone, format!("{} / {}", horas(t), horas(dura)), Some((t / dura.max(0.1)) as f32)),
+                    None => self.ecoar(agora, icone, horas(t), None),
+                }
             }
             Acao::Andar(_) => {}
             Acao::Comeco if pronto => {
-                self.pular(0.0);
                 self.recado = None;
+                if !self.pular(0.0) {
+                    return self.do_comeco(q);
+                }
                 if let Some(m) = &self.motor {
                     m.tocar(true);
                 }
             }
             Acao::Comeco => {}
-            Acao::Proximo => match self.fila.vizinho(1).or((self.prefs.repetir == Repetir::Tudo).then_some(0)) {
+            Acao::DeNovo => self.de_novo(q),
+            Acao::Proximo => match self.proximo() {
                 Some(i) => self.ir_para(q, i),
                 None => self.ecoar(agora, ic::PROXIMA, t!("This is the last one").into(), None),
             },
@@ -130,10 +139,11 @@ impl Player {
             Acao::Som(i) => {
                 if let Some(m) = &self.motor {
                     m.escolher(i);
+                    self.faixa = Some(i);
                 }
             }
             Acao::Legenda(i) => {
-                self.legenda = i;
+                (self.legenda, self.escolheu) = (i, true);
                 self.prefs.legendas = i.is_some();
                 let nome = i.and_then(|i| self.legendas.get(i).map(|_| self.nome_da_legenda(i)));
                 self.ecoar(agora, ic::LEGENDA, nome.unwrap_or_else(|| t!("Subtitles off").into()), None);
@@ -163,6 +173,7 @@ impl Player {
                     Repetir::Tudo => Repetir::Um,
                     Repetir::Um => Repetir::Nao,
                 };
+                self.contar_ao_windows();
             }
             Acao::Embaralhar => self.fila.embaralhar(),
             Acao::Seguir => self.prefs.seguir = !self.prefs.seguir,
@@ -178,7 +189,7 @@ impl Player {
             }
             Acao::Parar => self.parar(),
             Acao::Esquecer => {
-                self.lembra.0.clear();
+                self.lembra.esquecer();
                 self.recentes = Some(vec![]);
                 if !self.teste {
                     let l = self.lembra.clone();
@@ -187,14 +198,17 @@ impl Player {
             }
         }
     }
-    pub fn pular(&mut self, t: f64) {
-        if let Some(m) = &mut self.motor {
-            m.ir(t, false);
-            if self.estado == Estado::Acabou {
-                self.estado = Estado::Pronto;
-                m.tocar(true);
-            }
+    /// `false`: neste arquivo não dá.
+    pub fn pular(&mut self, t: f64) -> bool {
+        let Some(m) = &mut self.motor else { return false };
+        if !m.ir(t, false) {
+            return false;
         }
+        if self.estado == Estado::Acabou {
+            self.estado = Estado::Pronto;
+            m.tocar(true);
+        }
+        true
     }
     fn escolher(&mut self, q: &mut Quadro, o_que: Escolha) {
         let (tx, de) = (self.tx.clone(), self.fila.qual().and_then(|p| p.parent()).map(PathBuf::from));
@@ -299,8 +313,7 @@ impl Player {
         // De 0 a 9: a parte do arquivo, em décimos.
         for n in 0..10u8 {
             if q.tecla(Tecla::de((b'0' + n) as char), N) {
-                let t = self.duracao() * n as f64 / 10.0;
-                let d = t - self.posicao();
+                let d = self.duracao().map_or(0.0, |dura| dura * n as f64 / 10.0 - self.posicao());
                 return self.fazer(q, Acao::Andar(d));
             }
         }
@@ -321,7 +334,7 @@ impl Player {
                 (a, b) if a.is_empty() => b.to_string(),
                 (a, b) => format!("{a} ({b})"),
             };
-            v.push(ItemMenu::com_sub(t!("Audio"), faixas.iter().enumerate().map(|(k, f)| i(&nome(k, f), Acao::Som(f.indice)).marcado(f.ligada)).collect()).icone(ic::SOM));
+            v.push(ItemMenu::com_sub(t!("Audio"), faixas.iter().enumerate().map(|(k, f)| i(&nome(k, f), Acao::Som(f.indice)).marcado(f.ligada).apagado(self.surdas.contains(&f.indice))).collect()).icone(ic::SOM));
         }
         v.push(ItemMenu::com_sub(t!("Speed"), self.menu_velocidade()).icone(ic::RELOGIO));
         if self.video() {

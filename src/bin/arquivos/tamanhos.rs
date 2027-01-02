@@ -88,6 +88,9 @@ fn chave(p: &Path) -> String {
 }
 /// Em `%LOCALAPPDATA%\winshell`. Só nomes de pasta e números, e só neste PC.
 fn arquivo() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
     let n = if cfg!(debug_assertions) { "tamanhos-teste.txt" } else { "tamanhos.txt" };
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("winshell").join(n))
 }
@@ -333,11 +336,7 @@ impl Nivel {
                 soma += i.ocupa;
                 return true;
             }
-            // Atalhos de pasta levam a outro lugar, ou em círculos. As pastas do OneDrive também usam essa marca, mas são de verdade.
-            let desvio = i.desvio & 0x2000_0000 != 0;
-            // Listar uma pasta que só existe na nuvem a traria para o PC.
-            let nuvem = i.atrib & (FILE_ATTRIBUTE_RECALL_ON_OPEN.0 | FILE_ATTRIBUTE_OFFLINE.0) != 0;
-            if !desvio && !nuvem {
+            if i.entra() {
                 filhas.push((String::from_utf16_lossy(i.nome), i.modif));
             }
             true
@@ -407,6 +406,89 @@ mod testes {
         for l in ["", "1|2|3", "x|1|1|1|0|c", "1|1|1|1|0|"] {
             assert!(de_linha(l).is_none());
         }
+    }
+    fn nivel(p: &str, soma: u64) -> Nivel {
+        Nivel { caminho: p.into(), modif: soma as i64 - 1, soma, filhas: vec![], custo: Duration::from_millis(soma), negado: soma == 2 }
+    }
+    /// O que foi medido volta igual na próxima vez, com qualquer nome de pasta.
+    #[test]
+    fn ida_e_volta_pelo_arquivo() {
+        let pasta = std::env::temp_dir().join(format!("winshell-tam-volta-{}", std::process::id()));
+        let arq = pasta.join("nova/tamanhos.txt");
+        let com = || Dentro { arquivo: Some(arq.clone()), ..dentro() };
+        let a = com();
+        let nomes = [r"C:\", r"C:\Ação\😀", r"D:\a|b|1|2", r"C:\ espaços no começo e no fim ", "C:\\linha\u{85}que\u{2028}não quebra", r"\\?\C:\x"];
+        for (k, n) in nomes.iter().enumerate() {
+            a.guardar(&nivel(n, k as u64));
+        }
+        // Ainda não leu o que havia ali: gravar agora apagaria as medidas de antes.
+        a.gravar();
+        assert!(!arq.exists());
+        a.ler();
+        a.gravar();
+        let b = com();
+        b.guardar(&nivel(r"c:\AÇÃO\😀", 77));
+        b.ler();
+        // Entre a medida lida e a que acabou de ser feita, vale a nova.
+        assert_eq!(b.abrir().guardadas.remove(&chave(Path::new(nomes[1]))).map(|m| m.bytes), Some(77));
+        let tirada = a.abrir().guardadas.remove(&chave(Path::new(nomes[1])));
+        assert!(tirada.is_some() && a.abrir().guardadas.len() == nomes.len() - 1);
+        assert_eq!(a.abrir().guardadas, b.abrir().guardadas);
+        // Uma linha estragada não leva as outras, e nada fica ao lado do arquivo.
+        let t = std::fs::read_to_string(&arq).unwrap();
+        std::fs::write(&arq, format!("lixo\n1|2|\n{t}\n9|9|9|9|9")).unwrap();
+        let c = com();
+        c.ler();
+        assert_eq!(c.abrir().guardadas.len(), nomes.len());
+        assert_eq!(std::fs::read_dir(arq.parent().unwrap()).unwrap().count(), 1);
+        std::fs::remove_dir_all(&pasta).unwrap();
+    }
+    /// Cheio, o mais antigo dá lugar; o que acabou de ser medido fica.
+    #[test]
+    fn cheio_esquece_o_mais_antigo() {
+        let d = dentro();
+        let velha = |k: usize| (format!("c:\\{k}"), Medida { bytes: 1, modif: 1, quando: k as i64 + 1, custo_ms: 1, negado: false });
+        d.abrir().guardadas.extend((0..TETO).map(velha));
+        d.guardar(&nivel(r"C:\nova", 5));
+        let e = d.abrir();
+        assert!(e.guardadas.len() > TETO / 2 && e.guardadas.len() < TETO * 3 / 4, "{}", e.guardadas.len());
+        assert!(e.guardadas.contains_key(r"c:\nova") && e.guardadas.contains_key(&velha(TETO - 1).0) && !e.guardadas.contains_key(&velha(0).0));
+    }
+    /// O caminho inteiro: mede o que está à vista e guarda; quem duvida mede de novo, com o número antigo na tela.
+    #[test]
+    fn mede_o_que_esta_a_vista() {
+        let mesa = crate::operacoes::provas::Mesa::nova("medidor", &[("a/", ""), ("b/", "")]);
+        let por = |n: &str, bytes| std::fs::write(mesa.join(n), vec![1u8; bytes]).unwrap();
+        por("a/x.bin", 50_000);
+        por("b/y.bin", 200_000);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut d = Medidor::novo(&Canal { tx, av: winshell::ui::Punho { h: Default::default() }.avisador() });
+        let (a, b) = (mesa.caminho("a"), mesa.caminho("b"));
+        let pedir = |d: &mut Medidor, tem| d.querer([&a, &b].map(|p| Pedido { caminho: p.clone(), modif: 1, tem }).to_vec());
+        let ler = || {
+            let mut v = HashMap::new();
+            while v.len() < 2 {
+                match rx.recv_timeout(Duration::from_secs(20)).unwrap() {
+                    Novidade::Tamanho(p, o) if o.certo => v.insert(p, o.bytes),
+                    _ => None,
+                };
+            }
+            v
+        };
+        d.querer(vec![]);
+        assert!(!d.ligado);
+        pedir(&mut d, None);
+        let v = ler();
+        assert!((50_000..90_000).contains(&v[&a]) && (200_000..240_000).contains(&v[&b]), "{v:?}");
+        let (antigo, vale) = d.sabe(&a, 1).unwrap();
+        assert!(vale && antigo.bytes == v[&a] && !d.sabe(&a, 2).unwrap().1);
+        por("a/z.bin", 300_000);
+        d.duvidar(&mesa);
+        assert_eq!(d.sabe(&a, 1), Some((antigo, false)));
+        pedir(&mut d, Some(antigo));
+        let w = ler();
+        assert!(w[&a] >= 350_000 && w[&b] == v[&b], "{w:?}");
+        assert!(d.sabe(&a, 1).unwrap().1);
     }
     #[test]
     fn rede_nao_e_medida() {

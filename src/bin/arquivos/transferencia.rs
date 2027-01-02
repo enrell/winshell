@@ -1,8 +1,15 @@
 //! Copiar e colar arquivos no mesmo formato do Explorer: o que você copia aqui cola lá, e o contrário também.
 //! `unsafe` aqui: memória global da área de transferência. Depois de entregue, ela pertence ao Windows; a que não
 //! foi aceita é liberada aqui.
-use super::{enderecos::*, itens::largo, operacoes::Alvo};
-use std::{cell::RefCell, path::PathBuf, sync::OnceLock};
+use super::{
+    enderecos::*,
+    operacoes::{anotacao, Alvo},
+};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 use windows::{
     core::*,
     Win32::{
@@ -19,6 +26,11 @@ pub fn em_teste() -> bool {
 }
 thread_local! {
     static FALSA: RefCell<(u32, Vec<PathBuf>, bool)> = const { RefCell::new((1, vec![], false)) };
+}
+#[cfg(test)]
+thread_local! {
+    /// O teste quer que a próxima cópia falhe, como quando outro programa segura a área de transferência.
+    pub static RECUSA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 fn efeito_preferido() -> u32 {
     unsafe { RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT) }
@@ -40,7 +52,7 @@ pub fn tem_arquivos() -> bool {
 }
 
 /// A lista de caminhos como o Windows a guarda: um cabeçalho e os nomes, cada um com um zero no fim.
-fn lista_de_soltar(v: &[PathBuf]) -> Vec<u8> {
+pub fn lista_de_soltar(v: &[PathBuf]) -> Vec<u8> {
     let cab = DROPFILES { pFiles: size_of::<DROPFILES>() as u32, fWide: true.into(), ..Default::default() };
     // SAFETY: DROPFILES é um cabeçalho simples, sem ponteiros.
     let mut b = unsafe { std::slice::from_raw_parts(&cab as *const _ as *const u8, size_of::<DROPFILES>()) }.to_vec();
@@ -50,21 +62,38 @@ fn lista_de_soltar(v: &[PathBuf]) -> Vec<u8> {
     b.extend([0, 0]);
     b
 }
-unsafe fn por(formato: u32, b: &[u8]) -> Result<()> {
-    let h = GlobalAlloc(GMEM_MOVEABLE, b.len())?;
-    let p = GlobalLock(h) as *mut u8;
-    if p.is_null() {
-        let _ = GlobalFree(Some(h));
-        return Err(Error::from_thread());
+/// Uma cópia na memória que os programas dividem. Quem recebe libera.
+pub fn na_memoria(b: &[u8]) -> Result<HGLOBAL> {
+    // SAFETY: escreve só no que acabou de reservar, do tamanho certo.
+    unsafe {
+        let h = GlobalAlloc(GMEM_MOVEABLE, b.len())?;
+        let p = GlobalLock(h) as *mut u8;
+        if p.is_null() {
+            let _ = GlobalFree(Some(h));
+            return Err(Error::from_thread());
+        }
+        std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len());
+        let _ = GlobalUnlock(h);
+        Ok(h)
     }
-    std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len());
-    let _ = GlobalUnlock(h);
+}
+unsafe fn por(formato: u32, b: &[u8]) -> Result<()> {
+    let h = na_memoria(b)?;
     SetClipboardData(formato, Some(HANDLE(h.0))).map(|_| ()).inspect_err(|_| {
         let _ = GlobalFree(Some(h));
     })
 }
+/// Na Lixeira os arquivos têm outro nome: assim quem cola em outro programa recebe o de antes.
+fn novos_nomes(itens: &[Alvo]) -> Option<Vec<u8>> {
+    let la = itens.iter().any(|i| anotacao(&i.caminho).is_some());
+    la.then(|| itens.iter().flat_map(|i| i.nome.encode_utf16().chain([0])).chain([0]).flat_map(u16::to_le_bytes).collect())
+}
 /// Copia ou recorta. Itens que só o shell conhece, como fotos de um celular, vão como objeto do próprio Windows.
 pub fn copiar(itens: &[Alvo], recortar: bool) -> Result<()> {
+    #[cfg(test)]
+    if RECUSA.get() {
+        return Err(E_ACCESSDENIED.into());
+    }
     let v: Vec<PathBuf> = itens.iter().map(|i| i.caminho.clone()).collect();
     if em_teste() {
         FALSA.with(|f| {
@@ -81,6 +110,9 @@ pub fn copiar(itens: &[Alvo], recortar: bool) -> Result<()> {
         let r = (|| {
             EmptyClipboard()?;
             por(CF_HDROP.0 as u32, &lista_de_soltar(&v))?;
+            if let Some(n) = novos_nomes(itens) {
+                por(RegisterClipboardFormatW(CFSTR_FILENAMEMAPW), &n)?;
+            }
             let e = if recortar { DROPEFFECT_MOVE } else { DROPEFFECT_COPY | DROPEFFECT_LINK };
             por(efeito_preferido(), &e.0.to_le_bytes())
         })();
@@ -169,16 +201,15 @@ pub fn de_dados(d: &IDataObject) -> Vec<PathBuf> {
         v
     }
 }
-/// Entrega algo que não é um arquivo comum (anexo de e-mail, foto de celular) à pasta, do jeito do Windows.
-pub fn soltar_na_pasta(d: &IDataObject, pasta: &std::path::Path) -> Result<()> {
+/// Entrega algo que não é um arquivo comum (anexo de e-mail, foto de celular) à pasta, do jeito do Windows. Só volta com tudo no lugar.
+pub fn soltar_na_pasta(d: &IDataObject, pasta: &Path, mover: bool) -> Result<()> {
     use windows::Win32::System::SystemServices::MK_LBUTTON;
     unsafe {
-        let i: IShellItem = SHCreateItemFromParsingName(&largo(pasta), None)?;
-        let t: IDropTarget = i.BindToHandler(None, &BHID_SFViewObject)?;
-        let ponto = POINTL::default();
-        let mut e = DROPEFFECT_COPY;
+        let t: IDropTarget = super::operacoes::objeto(pasta, None)?.BindToHandler(None, &BHID_SFViewObject)?;
+        let (ponto, quero) = (POINTL::default(), if mover { DROPEFFECT_MOVE } else { DROPEFFECT_COPY });
+        let mut e = quero;
         t.DragEnter(d, MK_LBUTTON, ponto, &mut e)?;
-        let mut e = DROPEFFECT_COPY;
+        let mut e = quero;
         t.Drop(d, MK_LBUTTON, ponto, &mut e)
     }
 }
@@ -198,20 +229,27 @@ mod testes {
     fn formato_do_windows() {
         let v = [PathBuf::from(r"C:\ação\a.txt"), PathBuf::from(r"D:\b")];
         let b = lista_de_soltar(&v);
-        // SAFETY: a memória é criada, lida e liberada aqui.
+        let h = na_memoria(&b).unwrap();
+        // SAFETY: a memória é lida e liberada aqui.
         unsafe {
-            let h = GlobalAlloc(GMEM_MOVEABLE, b.len()).unwrap();
-            std::ptr::copy_nonoverlapping(b.as_ptr(), GlobalLock(h) as *mut u8, b.len());
-            let _ = GlobalUnlock(h);
             assert_eq!(caminhos(HDROP(h.0)), v);
             let _ = GlobalFree(Some(h));
         }
+    }
+    /// Na Lixeira o arquivo tem outro nome. Quem cola em outro programa também precisa do nome de antes.
+    #[test]
+    fn o_nome_de_antes_vai_junto() {
+        let a = |caminho: &str, nome: &str| Alvo { nome: nome.into(), ..Alvo::so(Path::new(caminho)) };
+        let (fora, la) = (a(r"C:\a.txt", "a.txt"), a(r"C:\$Recycle.Bin\S-1\$RX1.txt", "ação.txt"));
+        assert_eq!(novos_nomes(&[fora.clone()]), None);
+        let letras = |b: Vec<u8>| String::from_utf16(&b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()).unwrap();
+        assert_eq!(novos_nomes(&[fora, la]).map(letras).as_deref(), Some("a.txt\0ação.txt\0\0"));
     }
     #[test]
     fn copia_de_mentira_nos_testes() {
         assert!(em_teste());
         let n = numero();
-        copiar(&[Alvo::de(std::path::Path::new(r"C:\Windows"))], true).unwrap();
+        copiar(&[Alvo::de(Path::new(r"C:\Windows"))], true).unwrap();
         assert!(numero() != n && tem_arquivos());
         assert_eq!(ler(), Some((vec![r"C:\Windows".into()], true)));
         esvaziar();
@@ -220,7 +258,7 @@ mod testes {
     #[test]
     fn objeto_de_dados_tem_os_caminhos() {
         let _ = unsafe { OleInitialize(None) };
-        let d = dados(&[Alvo::de(std::path::Path::new(r"C:\Windows\win.ini"))]).unwrap();
+        let d = dados(&[Alvo::de(Path::new(r"C:\Windows\win.ini"))]).unwrap();
         assert_eq!(de_dados(&d)[0].to_string_lossy().to_lowercase(), r"c:\windows\win.ini");
     }
 }

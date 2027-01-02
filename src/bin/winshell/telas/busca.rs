@@ -197,10 +197,7 @@ pub fn pedir(e: &mut Estado, p: Pedido) {
         Pedido::Fechar(h) => e.agir(Acao::Fechar(vec![h])),
         Pedido::Pasta(c) => e.agir(Acao::Pasta(c)),
         Pedido::Pagina(p) => e.agir(Acao::Pagina(p)),
-        Pedido::Copiar(t) => {
-            e.agir(Acao::Copiar(t));
-            e.iniciar.copiou = Some(e.agora);
-        }
+        Pedido::Copiar(t) => e.agir(Acao::Copiar(t)),
         Pedido::Energia(x) => {
             if x.fecha_programas() {
                 e.iniciar.confirmar = Some(x);

@@ -1,13 +1,12 @@
 //! Edição sobre a foto: cortar e nivelar, luz e cor, tamanho. Tudo é prévia até salvar. Sem `unsafe`.
 use winshell::ui::{quadro::{Cursor, Mods, Papel, Tecla}, *};
 
-use crate::{comandos::Acao, edicao::{Corte, Edicao}, historico::Historico, painel::em_pixels, pecinhas::*, visor::{Modo, Visor, MARGEM}};
+use crate::{comandos::Acao, edicao::{Corte, Edicao, LADO_MAXIMO}, historico::Historico, painel::em_pixels, pecinhas::*, visor::{Modo, Visor, MARGEM}};
 
 /// O maior ângulo do nivelar, para cada lado.
 pub const NIVEL: f32 = 15.0;
 /// Gesto das setas do teclado: apertos seguidos contam como um passo só no desfazer.
 const TECLADO: u64 = u64::MAX;
-const MAXIMO: u32 = 30_000;
 
 /// Proporções do corte, sempre deitadas. `Livre` e `Original` são especiais.
 const PROPORCOES: [(&str, f64); 6] = [(marca!("Free|crop"), 0.0), (marca!("Original"), -1.0), ("1:1", 1.0), ("4:3", 4.0 / 3.0), ("3:2", 1.5), ("16:9", 16.0 / 9.0)];
@@ -18,8 +17,8 @@ pub struct Mesa {
     pub original: bool,
     /// Até onde vai a cápsula do nome quando as ferramentas estão no topo.
     pub limite_do_nome: f32,
-    /// Como estava ao entrar no modo: é para onde o Cancelar volta.
-    antes: Option<Historico>,
+    /// A foto e como ela estava ao entrar no modo: é para onde o Cancelar volta.
+    antes: Option<(u64, Historico)>,
     /// Alça puxada (-1, 0 ou 1 em cada eixo; 0,0 move) e o corte no começo do arraste.
     pega: Option<(i8, i8, Corte)>,
     proporcao: usize,
@@ -34,12 +33,14 @@ pub struct Mesa {
 }
 
 impl Mesa {
+    /// A foto que está na mesa.
+    pub fn de(&self) -> Option<u64> { self.antes.as_ref().map(|a| a.0) }
     /// Altura da barra de baixo: uma linha, ou duas quando a janela é estreita.
     pub fn altura(&self, l: f32) -> f32 { if l >= 1120.0 { 72.0 } else { 124.0 } }
 }
 
 /// A conta do tamanho: mudou um lado, o outro acompanha a proporção.
-fn acompanha(novo: u32, deste: u32, outro: u32) -> u32 { ((novo as f64 * outro as f64 / deste.max(1) as f64).round() as u32).clamp(1, MAXIMO) }
+fn acompanha(novo: u32, deste: u32, outro: u32) -> u32 { ((novo as f64 * outro as f64 / deste.max(1) as f64).round() as u32).clamp(1, LADO_MAXIMO) }
 
 impl Visor {
     pub fn entrar_no_modo(&mut self, m: Modo) {
@@ -47,8 +48,7 @@ impl Visor {
         // Trocar de uma ferramenta para outra continua a mesma edição.
         if self.modo == Modo::Ver || self.modo == Modo::Apresentar {
             self.sair_dos_modos();
-            let h = self.chave().and_then(|k| self.historicos.get(&k).cloned()).unwrap_or_default();
-            self.mesa.antes = Some(h);
+            self.mesa.antes = self.chave().map(|k| (k, self.historicos.get(&k).cloned().unwrap_or_default()));
             self.mesa.proporcao = 0;
             self.mesa.em_pe = false;
             self.mesa.solta = false;
@@ -62,7 +62,7 @@ impl Visor {
         self.vista.pular();
     }
     pub fn cancelar_mesa(&mut self) {
-        if let (Some(k), Some(h)) = (self.chave(), self.mesa.antes.take()) { self.historicos.insert(k, h); }
+        if let Some((k, h)) = self.mesa.antes.take() { self.historicos.insert(k, h); }
         self.sair_dos_modos();
         self.vista.ajustar();
         self.vista.pular();
@@ -101,12 +101,16 @@ impl Visor {
     fn por_proporcao(&mut self) {
         let Some(r) = self.razao() else { return };
         let mut e = self.edicao();
-        e.corte = Some(Corte::maior(r, e.nivel as f64, e.girada(self.medida())));
+        e.corte = Some(Corte::maior(r, 0.0, e.girada(self.medida())));
         self.editar(e, 0);
     }
 
     pub fn mesa_de_edicao(&mut self, q: &mut Quadro, livre: Ret, palco: Ret) {
+        // Com o teclado em uma régua, o Enter ficaria com ela, que não tem o que fazer com ele.
+        let na_regua = q.foco() == id("nivelar") || (0..4usize).any(|i| q.foco() == id(("ajuste", i)));
+        if na_regua && q.tecla(Tecla::ENTER, Mods::NADA) { self.concluir_mesa(); q.animar(); return; }
         if self.modo == Modo::Cortar { self.moldura_do_corte(q, palco); }
+        self.faixa_de_cima(q);
         self.ferramentas(q, livre);
         self.topo(q, livre, 1.0);
         self.mesa.nivelando = false;
@@ -313,18 +317,7 @@ impl Visor {
         if let Some(v) = regua(q, id("nivelar"), r, t!("Straighten"), nivel / (2.0 * NIVEL) + 0.5, true) {
             let mut e = self.edicao();
             // De décimo em décimo de grau; perto de zero, encaixa.
-            e.nivel = (((v - 0.5) * 2.0 * NIVEL) * 10.0).round() / 10.0;
-            let m = e.girada(self.medida());
-            // O corte encolhe só o preciso para nunca mostrar canto vazio; sem corte, usa o maior que couber na mesma forma.
-            let g = e.nivel as f64;
-            let base = if self.mesa.proporcao == 0 { self.edicao().corte } else { None };
-            e.corte = match (base, self.razao()) {
-                (Some(c), _) if c.cabe(g, m) => Some(c),
-                (Some(c), _) => Some(c.encaixar(g, m)),
-                (None, Some(r)) => Some(Corte::maior(r, g, m)),
-                (None, None) if g == 0.0 => None,
-                (None, None) => Some(Corte::inteiro(m).encaixar(g, m))
-            };
+            e.nivelar((((v - 0.5) * 2.0 * NIVEL) * 10.0).round() / 10.0, self.razao(), self.medida());
             let gesto = self.gesto;
             self.editar(e, gesto);
             q.animar();
@@ -363,15 +356,14 @@ impl Visor {
     // Tamanho ------------------------------------------------------------------------------------------------------------
     fn por_tamanho(&mut self, t: (u32, u32)) {
         let mut e = self.edicao();
-        let cheio = e.sem_tamanho(self.medida());
-        e.tamanho = (t != cheio).then_some(t);
+        e.por_tamanho(t, self.medida());
         let gesto = self.gesto;
         self.editar(e, gesto);
     }
     fn barra_tamanho(&mut self, q: &mut Quadro, corpo: Ret, resto: Ret) {
         let e = self.edicao();
         let cheio = e.sem_tamanho(self.medida());
-        let agora = e.tamanho.unwrap_or(cheio);
+        let agora = e.medida(self.medida());
         if self.mesa.mostrado != agora {
             if q.foco() != id("largura") { self.mesa.largura.por(&agora.0.to_string()); }
             if q.foco() != id("altura") { self.mesa.altura.por(&agora.1.to_string()); }
@@ -385,7 +377,7 @@ impl Visor {
             let c = if i == 0 { &mut self.mesa.largura } else { &mut self.mesa.altura };
             let r = q.campo(id(if i == 0 { "largura" } else { "altura" }), d.esq(84.0), c, &OpcoesCampo { dica: nome, seleciona: true, ..Default::default() });
             if r.mudou {
-                let v = c.texto().chars().filter(char::is_ascii_digit).collect::<String>().parse::<u32>().ok().filter(|v| (1..=MAXIMO).contains(v));
+                let v = c.texto().chars().filter(char::is_ascii_digit).collect::<String>().parse::<u32>().ok().filter(|v| (1..=LADO_MAXIMO).contains(v));
                 if let Some(v) = v { mudou = Some((i, v)); }
             }
             if r.enter { self.concluir_mesa(); q.animar(); return; }
@@ -418,7 +410,7 @@ impl Visor {
             if d.l < 52.0 { break; }
             let c = d.esq(52.0);
             let t = ((cheio.0 as f64 * p as f64 / 100.0).round().max(1.0) as u32, (cheio.1 as f64 * p as f64 / 100.0).round().max(1.0) as u32);
-            if t.0.max(t.1) > MAXIMO { break; }
+            if t.0.max(t.1) > LADO_MAXIMO { break; }
             let nome = format!("{p}%");
             let s = q.tocar(id(("por cento", p)), c, Papel::Botao, &nome);
             let g = q.liga(id(("por cento g", p)), s.sobre, FIRME);
@@ -465,7 +457,7 @@ mod testes {
     fn um_lado_acompanha_o_outro() {
         assert_eq!(acompanha(3000, 6000, 4000), 2000);
         assert_eq!(acompanha(1, 6000, 4000), 1);
-        assert_eq!(acompanha(30_000, 10, 4000), MAXIMO);
+        assert_eq!(acompanha(30_000, 10, 4000), LADO_MAXIMO);
         assert_eq!(acompanha(5, 0, 10), 50);
     }
 }

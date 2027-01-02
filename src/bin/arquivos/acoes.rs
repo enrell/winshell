@@ -1,6 +1,9 @@
 //! Tudo que você pode pedir, em um lugar só: menus, atalhos, botões e o arrastar passam por aqui.
-use super::{app::*, arraste, busca, enderecos::*, fundo::*, itens::*, lista::*, nativo, operacoes::*, previa::tem_previa, som, transferencia};
-use std::path::{Path, PathBuf};
+use super::{app::*, arraste, busca, enderecos::*, fundo::*, gestos::Quem, itens::*, lista::*, nativo, operacoes::*, previa::tem_previa, som, transferencia};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 use windows::{
     core::*,
     Win32::{System::Com::*, UI::Shell::*},
@@ -89,43 +92,34 @@ impl Arquivos {
                 if let Some(i) = self.escolhidos().into_iter().next() {
                     if let Some(p) = i.caminho.parent() {
                         self.ir(Local::Pasta(p.into()));
-                        self.am().vista.escolher = vec![i.nome];
+                        self.escolher_logo(vec![i.nome]);
                     }
                 }
             }
             Acao::NoExplorer => {
                 let l = self.a().local.endereco();
                 let l = if self.a().local.pasta().is_some() { l } else { endereco_do_shell(&self.a().local) };
-                if transferencia::em_teste() {
-                    return;
-                }
                 if let Err(e) = nativo::no_explorer(&l) {
                     self.avisar(texto_do_erro(&e));
                 }
             }
             Acao::Copiar | Acao::Recortar => {
-                let v = self.escolhidos();
-                if v.is_empty() || (lixo && a == Acao::Recortar) {
-                    return;
-                }
-                match transferencia::copiar(&v, a == Acao::Recortar) {
-                    Ok(()) if a == Acao::Recortar => self.recorte = (transferencia::numero(), v.into_iter().map(|i| i.caminho).collect()),
-                    Ok(()) => self.recorte = Default::default(),
-                    Err(e) => self.avisar(tf!("Couldn't copy: {}"; texto_do_erro(&e).to_lowercase())),
-                }
+                self.copiar(a == Acao::Recortar);
             }
             Acao::Colar => self.colar(),
             Acao::ColarAtalho => {
                 let (Some((v, _)), Some(p)) = (transferencia::ler(), self.a().local.pasta().map(Path::to_path_buf)) else { return };
-                self.atalhos(v.iter().map(|p| Alvo::de(p)).collect(), &p);
+                self.atalhos(v.iter().map(|p| Alvo::so(p)).collect(), p);
             }
             Acao::CopiarCaminho => {
                 let v = self.escolhidos();
                 let t = if v.is_empty() { self.a().local.endereco() } else { v.iter().map(|i| i.caminho.to_string_lossy()).collect::<Vec<_>>().join("\r\n") };
-                if !transferencia::em_teste() {
-                    winshell::ui::janela::copiar(&t);
-                }
-                self.avisar(if v.len() > 1 { t!("Paths copied") } else { t!("Path copied") });
+                let ok = transferencia::em_teste() || winshell::ui::janela::copiar(&t);
+                self.avisar(match v.len() {
+                    _ if !ok => t!("Couldn't copy"),
+                    0 | 1 => t!("Path copied"),
+                    _ => t!("Paths copied"),
+                });
             }
             Acao::Renomear => self.renomear(),
             Acao::NovaPasta => self.criar(t!("New folder"), true),
@@ -146,7 +140,7 @@ impl Arquivos {
             }
             Acao::CriarAtalho => {
                 if let Some(p) = self.pasta_para_criar() {
-                    self.atalhos(self.escolhidos(), &p);
+                    self.atalhos(self.escolhidos(), p);
                 }
             }
             Acao::Excluir if lixo => self.fazer(q, Acao::ExcluirDeVez),
@@ -175,13 +169,13 @@ impl Arquivos {
                 if v.is_empty() {
                     let l = &self.a().local;
                     v.push(match l.pasta() {
-                        Some(p) => Alvo::de(p),
+                        Some(p) => Alvo::so(p),
                         None => Alvo { caminho: endereco_do_shell(l).into(), nome: l.nome(), pasta: true, tam: 0, pidl: None },
                     });
                 }
                 self.propriedades(q, v);
             }
-            Acao::PropriedadesDe(p) => self.propriedades(q, vec![Alvo::de(&p)]),
+            Acao::PropriedadesDe(p) => self.propriedades(q, vec![Alvo::so(&p)]),
             Acao::Terminal => {
                 let p = match &self.escolhidos()[..] {
                     [i] if i.pasta => Some(i.caminho.clone()),
@@ -259,15 +253,13 @@ impl Arquivos {
                     }
                 });
             }
-            Acao::Soltar { itens, para, mover } => self.levar(itens.iter().map(|p| Alvo::de(p)).collect(), para, mover),
+            Acao::Soltar { itens, para, mover } => self.levar(itens.iter().map(|p| Alvo::so(p)).collect(), para, mover),
             Acao::Ejetar(r) => {
                 let nome = self.discos.iter().find(|d| d.raiz == r).map_or(r.clone(), |d| d.nome.clone());
                 // Ninguém ejeta um disco com uma pasta dele aberta aqui.
                 for i in 0..self.abas.len() {
                     if self.abas[i].local.pasta().is_some_and(|p| dentro(Path::new(&r), p)) {
-                        let volta = std::mem::replace(&mut self.aba, i);
-                        self.ir(Local::Computador);
-                        self.aba = volta;
+                        self.ir_em(i, Local::Computador, vec![]);
                     }
                 }
                 self.avisar(tf!("Ejecting {nome}…", nome));
@@ -299,8 +291,25 @@ impl Arquivos {
         }
         self.a().local.pasta().map(Path::to_path_buf)
     }
-    /// Discos, atalhos do Início e celulares não são coisas de excluir.
-    fn excluiveis(&self) -> Vec<Alvo> {
+    /// Devolve se os escolhidos foram mesmo para a área de transferência.
+    pub fn copiar(&mut self, recortar: bool) -> bool {
+        // Recortar é tirar do lugar: vale só para o que também dá para excluir, e um disco não é disso.
+        let v = if recortar { self.excluiveis() } else { self.escolhidos() };
+        if v.is_empty() || (recortar && self.a().local == Local::Lixeira && !self.a().buscando()) {
+            return false;
+        }
+        match transferencia::copiar(&v, recortar) {
+            Ok(()) if recortar => self.recorte = (transferencia::numero(), v.into_iter().map(|i| i.caminho).collect()),
+            Ok(()) => self.recorte = Default::default(),
+            Err(e) => {
+                self.avisar(tf!("Couldn't copy: {}"; texto_do_erro(&e).to_lowercase()));
+                return false;
+            }
+        }
+        true
+    }
+    /// Discos, atalhos do Início e celulares não são coisas de excluir, nem de arrastar.
+    pub fn excluiveis(&self) -> Vec<Alvo> {
         let l = &self.a().v().lista;
         let inicio = self.a().local == Local::Inicio && !self.a().buscando();
         let pode = |i: &Item| !matches!(i.tipo, Tipo::Disco | Tipo::Computador | Tipo::Aparelho) && !(inicio && i.pasta);
@@ -330,39 +339,47 @@ impl Arquivos {
             let l = self.local_de(p);
             self.nova_aba(l, false);
         }
-        // Atalhos para pastas abrem aqui mesmo.
-        let mut resto = vec![];
-        for a in arquivos {
-            if a.nome.to_lowercase().ends_with(".lnk") {
-                if let Some(p) = super::listar::alvo_do_atalho(&a.caminho).filter(|p| !p.to_string_lossy().starts_with(r"\\") && p.is_dir()) {
-                    self.nova_aba(Local::Pasta(p), pastas.is_empty());
-                    continue;
+        let atalho = |a: &Alvo| a.nome.to_lowercase().ends_with(".lnk");
+        if !arquivos.iter().any(atalho) {
+            return self.abrir_arquivos(arquivos);
+        }
+        // Atalhos para pastas abrem aqui mesmo. Saber o que é cada um pode acordar um disco, e a janela não espera.
+        let (canal, na_frente) = (self.canal.clone(), pastas.is_empty());
+        trabalhar("atalhos", move || {
+            let (mut pastas, mut resto) = (vec![], vec![]);
+            for a in arquivos {
+                let p = atalho(&a).then(|| super::listar::alvo_do_atalho(&a.caminho)).flatten();
+                match p.filter(|p| !p.to_string_lossy().starts_with(r"\\") && p.is_dir()) {
+                    Some(p) => pastas.push(p),
+                    None => resto.push(a),
                 }
             }
-            resto.push(a);
-        }
-        if transferencia::em_teste() || resto.is_empty() {
+            canal.mandar(Novidade::Apontam { pastas, resto, na_frente });
+        });
+    }
+    pub fn abrir_arquivos(&mut self, v: Vec<Alvo>) {
+        if v.is_empty() {
             return;
         }
-        if resto.len() > 15 {
+        if v.len() > 15 {
             return self.avisar(t!("Choose up to 15 files to open at once"));
         }
-        nativo::abrir(resto, self.punho.h.0 as isize, self.canal.clone());
+        nativo::abrir(v, self.punho.h.0 as isize, self.canal.clone());
     }
-    fn atalhos(&mut self, v: Vec<Alvo>, p: &Path) {
-        match nativo::atalhos(&v, p) {
-            Ok(c) => {
-                self.voltas.push(c.iter().cloned().map(Volta::Tirar).collect());
-                self.am().vista.escolher = c.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
-            }
-            Err(e) => self.avisar(tf!("Couldn't create the shortcut: {}"; texto_do_erro(&e).to_lowercase())),
-        }
+    fn atalhos(&mut self, itens: Vec<Alvo>, em: PathBuf) {
+        self.operar(Pedido::Atalhos { itens, em }, Feito::Atalho);
     }
     fn criar(&mut self, nome: &str, pasta: bool) {
         match self.a().local.pasta().map(Path::to_path_buf) {
             Some(em) => {
+                self.largar_nome();
                 self.fechar_busca();
+                self.endereco = None;
                 self.operar(Pedido::Criar { em, nome: nome.into(), pasta }, Feito::Criou);
+                if let Some(t) = self.trabalhos.last() {
+                    let criando = Some(Criando { pasta, ..Default::default() });
+                    self.am().vista.escolher = Some(Escolher { criando, ..Escolher::novo(t.id, vec![]) });
+                }
             }
             None => self.avisar(t!("Open a folder to create something in it")),
         }
@@ -371,14 +388,14 @@ impl Arquivos {
         if self.a().local == Local::Lixeira && !self.a().buscando() {
             return;
         }
+        self.largar_nome();
         let v = self.excluiveis();
         if v.len() > 1 {
             let base = self.base();
-            let l = &self.a().v().lista;
-            let criado = |a: &Alvo| l.itens.iter().find(|i| i.sel && i.onde(&base) == a.caminho).map_or(0, |i| i.criado);
-            let itens: Vec<_> = v.iter().map(|a| (a.clone(), criado(a))).collect();
+            let criados: HashMap<PathBuf, i64> = self.a().v().lista.itens.iter().filter(|i| i.sel).map(|i| (i.onde(&base), i.criado)).collect();
             let n = &v[0].nome;
             let mut campo = Campo::novo(&n[..if v[0].pasta { n.len() } else { tamanho_base(n) }]);
+            let itens = v.into_iter().map(|a| (criados.get(&a.caminho).copied().unwrap_or(0), a)).map(|(c, a)| (a, c)).collect();
             campo.selecionar_tudo();
             self.dialogo = Some(Dialogo::Renomear { itens, campo, focou: false });
             return;
@@ -388,42 +405,54 @@ impl Arquivos {
         self.renomear_em(p);
     }
     pub fn renomear_em(&mut self, pos: usize) {
-        let v = self.am().vm();
+        let v = self.a().v();
         let Some(i) = v.lista.em(pos) else { return };
-        if matches!(i.tipo, Tipo::Disco | Tipo::Computador | Tipo::Aparelho) {
+        let quem = Quem { carga: v.carga, id: i.id };
+        // Este ainda está ganhando o nome de antes: outro agora procuraria um arquivo que já não está lá.
+        let mudando = self.nomes.values().any(|(c, v)| *c == quem.carga && v.iter().any(|r| r.id == quem.id));
+        if mudando || matches!(i.tipo, Tipo::Disco | Tipo::Computador | Tipo::Aparelho) {
             return;
         }
         // Com as extensões escondidas, mexer nelas sem ver seria uma armadilha: o campo mostra tudo.
         let mut campo = Campo::novo(&i.nome);
         campo.selecionar_ate(if i.pasta { i.nome.len() } else { tamanho_base(&i.nome) });
-        let id = i.id;
+        let alvo = self.alvo(i);
+        let v = self.am().vm();
         v.mostrar = true;
         v.lista.so(pos);
-        self.renomeando = Some(Renomeando { id, campo, focou: false, erro: None });
+        self.renomeando = Some(Renomeando { quem, alvo, campo, focou: false, erro: None });
     }
     /// Devolve `false` se o nome não serve: o campo continua aberto, dizendo por quê.
     pub fn confirmar_nome(&mut self) -> bool {
         let Some(mut r) = self.renomeando.take() else { return true };
-        let novo = r.campo.texto().trim().trim_end_matches('.').to_string();
-        let base = self.base();
-        let Some(i) = self.a().v().lista.itens.iter().find(|i| i.id == r.id) else { return true };
-        if novo.is_empty() || novo == i.nome {
+        let novo = r.campo.texto().trim().trim_end_matches(['.', ' ']).to_string();
+        let mut ja_tem = false;
+        // Com a pasta já fechada, quem diz se o nome está livre é o Windows.
+        if let Some((a, v)) = self.vista_com(r.quem.carga) {
+            let Some(i) = v.lista.itens.iter().find(|i| i.id == r.quem.id) else { return true };
+            r.alvo = a.alvo(i);
+            let (base, simples) = (a.base(), novo.to_lowercase());
+            let igual = |x: &Item| x.id != i.id && x.nome.to_lowercase() == simples && x.onde(&base).parent() == r.alvo.caminho.parent();
+            ja_tem = v.lista.itens.iter().any(igual);
+        }
+        if novo.is_empty() || novo == r.alvo.nome {
             return true;
         }
-        let de = i.onde(&base);
-        let igual = |x: &Item| x.id != r.id && x.nome.to_lowercase() == novo.to_lowercase() && x.onde(&base).parent() == de.parent();
-        let erro = nome_invalido(&novo).or_else(|| self.a().v().lista.itens.iter().any(igual).then_some(t!("Something here already has that name")));
-        if erro.is_some() {
-            r.erro = erro;
+        r.erro = nome_invalido(&novo).or(ja_tem.then_some(t!("Something here already has that name")));
+        if r.erro.is_some() {
             self.renomeando = Some(r);
             return false;
         }
-        let alvo = self.alvo(i);
-        // O nome muda na tela já; se o Windows recusar, a lista volta ao que é.
-        let v = self.am().vm();
-        v.escolher = vec![novo.clone()];
-        self.operar(Pedido::Renomear(vec![(alvo, novo)]), Feito::Renomeou);
+        self.dar_nomes(r.quem.carga, vec![(r.alvo, novo)]);
         true
+    }
+    /// A pessoa saiu do campo: vale o que ela escreveu. Um nome que não serve se perde, e ela fica sabendo por quê; aberto e sem o teclado,
+    /// o campo só atrapalharia.
+    pub fn largar_nome(&mut self) {
+        if !self.confirmar_nome() {
+            let erro = self.renomeando.take().and_then(|r| r.erro).unwrap_or_default();
+            self.avisar(tf!("The name stayed as it was. {erro}", erro));
+        }
     }
     fn restaurar(&mut self) {
         let l = &self.a().vista.lista;
@@ -450,24 +479,29 @@ impl Arquivos {
         let Some((v, mover)) = transferencia::ler() else {
             // Anexos e fotos de celular: o próprio Windows sabe trazer.
             if let Some(d) = transferencia::objeto_copiado() {
-                if let Err(e) = transferencia::soltar_na_pasta(&d, &para) {
+                if let Err(e) = transferencia::soltar_na_pasta(&d, &para, false) {
                     self.avisar(texto_do_erro(&e));
                 }
             }
             return;
         };
-        self.levar(v.iter().map(|p| Alvo::de(p)).collect(), para, mover);
-        if mover {
-            transferencia::esvaziar();
-            self.recorte = Default::default();
+        let feito = if mover { Feito::Colou(transferencia::numero()) } else { Feito::Copiou };
+        // O mesmo recorte já está a caminho.
+        if mover && self.trabalhos.iter().any(|t| t.feito == feito) {
+            return;
         }
+        self.levar_e(v.iter().map(|p| Alvo::so(p)).collect(), para, feito);
     }
     pub fn levar(&mut self, itens: Vec<Alvo>, para: PathBuf, mover: bool) {
+        self.levar_e(itens, para, if mover { Feito::Moveu } else { Feito::Copiou });
+    }
+    fn levar_e(&mut self, itens: Vec<Alvo>, para: PathBuf, feito: Feito) {
+        let mover = feito != Feito::Copiou;
         // Mover para onde já está não faz nada.
         if itens.is_empty() || (mover && itens.iter().all(|i| i.caminho.parent().is_some_and(|p| mesmo(p, &para)))) {
             return;
         }
-        self.operar(Pedido::Levar { itens, para, mover, conflito: None }, if mover { Feito::Moveu } else { Feito::Copiou });
+        self.operar(Pedido::Levar { itens, para, mover, conflito: None }, feito);
     }
     fn propriedades(&mut self, q: &mut Quadro, v: Vec<Alvo>) {
         let c = self.canal.clone();
@@ -505,12 +539,13 @@ impl Arquivos {
     pub fn caiu(&mut self, s: arraste::Solto) {
         match s.lugar {
             arraste::Lugar::Pasta(para) if s.perguntar => self.menu_de_soltar(s.itens, para, s.em),
-            arraste::Lugar::Pasta(para) => self.levar(s.itens.iter().map(|p| Alvo::de(p)).collect(), para, s.mover),
-            arraste::Lugar::Lixeira => self.operar(Pedido::Excluir { itens: s.itens.iter().map(|p| Alvo::de(p)).collect(), de_vez: false }, Feito::Excluiu),
+            arraste::Lugar::Pasta(para) => self.levar(s.itens.iter().map(|p| Alvo::so(p)).collect(), para, s.mover),
+            arraste::Lugar::Lixeira => self.operar(Pedido::Excluir { itens: s.itens.iter().map(|p| Alvo::so(p)).collect(), de_vez: false }, Feito::Excluiu),
             arraste::Lugar::Fixar(em) => {
-                for (k, p) in s.itens.iter().filter(|p| p.is_dir()).enumerate() {
-                    self.fixar(p, Some(em + k));
-                }
+                let c = self.canal.clone();
+                trabalhar("fixar", move || {
+                    c.mandar(Novidade::Fixar(s.itens.into_iter().filter(|p| p.is_dir()).collect(), em));
+                });
             }
             arraste::Lugar::Aba(_) => {}
         }
@@ -520,14 +555,11 @@ impl Arquivos {
         let z = arraste::mesa(&self.mesa).em(em).cloned();
         let Some(z) = z else { return };
         let e = arraste::efeito(&a.caminhos, &z.lugar, m);
-        if e != arraste::Efeito::Nada {
-            if matches!(z.lugar, arraste::Lugar::Pasta(_)) {
-                if let arraste::Lugar::Pasta(p) = z.lugar {
-                    return self.levar(a.itens, p, e == arraste::Efeito::Mover);
-                }
-            } else {
-                self.caiu(arraste::Solto { itens: a.caminhos, lugar: z.lugar, mover: true, perguntar: false, em });
-            }
+        match z.lugar {
+            _ if e == arraste::Efeito::Nada => {}
+            arraste::Lugar::Pasta(p) => self.levar(a.itens, p, e == arraste::Efeito::Mover),
+            arraste::Lugar::Lixeira => self.operar(Pedido::Excluir { itens: a.itens, de_vez: false }, Feito::Excluiu),
+            lugar => self.caiu(arraste::Solto { itens: a.caminhos, lugar, mover: true, perguntar: false, em }),
         }
     }
 
@@ -619,5 +651,17 @@ mod testes {
         assert_eq!(numerado("Praia", 3, 12, "IMG_1.JPG", false), "Praia (03).JPG");
         assert_eq!(numerado("Praia", 3, 9, "pasta.antiga", true), "Praia (3)");
         assert_eq!(numerado("Praia", 1, 1, "a.tar.gz", false), "Praia.tar.gz");
+    }
+
+    #[test]
+    fn nomes_numerados_em_ordem() {
+        // Com os zeros na frente, a ordem do nome é a da escolha, do primeiro ao último.
+        for quantos in [2, 9, 10, 99, 100, 1000] {
+            let v: Vec<String> = (1..=quantos).map(|n| numerado("Férias 🏖", n, quantos, "x.JPG", false)).collect();
+            assert!(v.windows(2).all(|w| w[0] < w[1] && w[0].len() == w[1].len()), "{quantos}");
+        }
+        assert_eq!(numerado("a", 2, 3, ".gitignore", false), "a (2)");
+        assert_eq!(numerado("a", 2, 3, "música.🎵", false), "a (2).🎵");
+        assert_eq!(numerado("a", 2, 3, "sem", false), "a (2)");
     }
 }

@@ -51,6 +51,11 @@ impl Arquivos {
     fn arrastando_pastas(&self) -> bool {
         self.arrastando.as_ref().is_some_and(|a| a.itens.iter().any(|i| i.pasta))
     }
+    /// Nome e lugar de cada linha.
+    #[cfg(test)]
+    pub fn linhas_da_lateral(&self) -> Vec<(String, Local)> {
+        self.linhas().into_iter().map(|l| (l.nome, l.local)).collect()
+    }
     fn linhas(&self) -> Vec<Linha> {
         let mut v = vec![];
         let mut por = |nome: String, local: Local, grupo: u8, disco: Option<Disco>, fixada: Option<usize>| {
@@ -260,10 +265,7 @@ impl Arquivos {
         q.soltar();
         q.barra_rolagem(chave, r);
         if let Some((de, para)) = mover.filter(|m| m.0 != m.1) {
-            let mut v = self.fixadas.clone();
-            let p = v.remove(de);
-            v.insert(para, p);
-            self.por_fixadas(v);
+            self.por_na_ordem(&self.fixadas[de].clone(), para + (para > de) as usize);
         }
         if let Some(a) = acao {
             self.fazer(q, a);

@@ -1,7 +1,10 @@
 //! As áreas de trabalho do Windows. Ele não oferece um jeito oficial de listar e trocar: a lista vem do registro, que ele mantém
 //! em dia, e a troca é o atalho dele mesmo (Win+Ctrl+setas), enviado quando você clica na barra.
 //! `unsafe` aqui: esperar o registro mudar e enviar teclas, sempre com blocos que vivem durante a chamada.
-use super::correio::{Correio, Novidade};
+use super::{
+    correio::{Correio, Novidade},
+    janelas, mover,
+};
 use windows::{
     core::*,
     Win32::{System::Registry::*, UI::Input::KeyboardAndMouse::*},
@@ -63,23 +66,44 @@ pub fn vigiar(c: Correio) {
         }
     });
 }
-fn atalho(k: VIRTUAL_KEY, vezes: usize) {
-    let t = |vk: VIRTUAL_KEY, sobe: bool| {
+/// As teclas do atalho, na ordem, e se cada uma sobe.
+fn teclas(k: VIRTUAL_KEY, vezes: usize) -> Vec<(VIRTUAL_KEY, bool)> {
+    let meio = (0..vezes).flat_map(|_| [(k, false), (k, true)]);
+    [(VK_LWIN, false), (VK_LCONTROL, false)].into_iter().chain(meio).chain([(VK_LCONTROL, true), (VK_LWIN, true)]).collect()
+}
+/// Devolve quantas chegaram.
+fn mandar(l: &[(VIRTUAL_KEY, bool)]) -> usize {
+    let t = |&(vk, sobe): &(VIRTUAL_KEY, bool)| {
         let seta = matches!(vk, VK_LEFT | VK_RIGHT | VK_LWIN);
         let f = if sobe { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) } | if seta { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
         INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: f, ..Default::default() } } }
     };
-    let mut v = vec![t(VK_LWIN, false), t(VK_LCONTROL, false)];
-    for _ in 0..vezes {
-        v.extend([t(k, false), t(k, true)]);
+    unsafe { SendInput(&l.iter().map(t).collect::<Vec<_>>(), size_of::<INPUT>() as i32) as usize }
+}
+fn atalho(k: VIRTUAL_KEY, vezes: usize) {
+    // Com uma tecla segurada por você a combinação seria outra.
+    if [VK_SHIFT, VK_MENU, VK_CONTROL, VK_LWIN, VK_RWIN].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0) {
+        return;
     }
-    v.extend([t(VK_LCONTROL, true), t(VK_LWIN, true)]);
-    unsafe {
-        // Com uma tecla segurada por você a combinação seria outra.
-        if [VK_SHIFT, VK_MENU, VK_CONTROL, VK_LWIN, VK_RWIN].iter().any(|k| GetAsyncKeyState(k.0 as i32) < 0) {
-            return;
+    // O Windows joga fora, sem avisar, as teclas mandadas a uma janela de administrador: antes, o teclado passa para a área de trabalho.
+    if mover::de_administrador(janelas::copia(janelas::da_frente())) {
+        mover::largar_teclado();
+    }
+    enviar(&teclas(k, vezes), mandar);
+}
+/// Se o atalho ficou pela metade, solta o que desceu: uma tecla Windows presa estragaria tudo o que você digita.
+fn enviar(l: &[(VIRTUAL_KEY, bool)], mandar: impl Fn(&[(VIRTUAL_KEY, bool)]) -> usize) {
+    let feitas = mandar(l).min(l.len());
+    let mut presas = vec![];
+    for (k, sobe) in &l[..feitas] {
+        if *sobe {
+            presas.retain(|x| x != k);
+        } else {
+            presas.push(*k);
         }
-        SendInput(&v, size_of::<INPUT>() as i32);
+    }
+    if !presas.is_empty() {
+        mandar(&presas.into_iter().rev().map(|k| (k, true)).collect::<Vec<_>>());
     }
 }
 pub fn ir(de: usize, para: usize) {
@@ -106,5 +130,30 @@ mod testes {
         assert_eq!(achar(&[], &[]), (1, 0));
         assert_eq!(guid(&a[..16]), "{03020100-0504-0706-0809-0A0B0C0D0E0F}");
         assert!(!ler().nomes.is_empty());
+    }
+    /// Onde quer que o Windows pare de aceitar, nenhuma tecla fica apertada.
+    #[test]
+    fn o_atalho_nunca_deixa_tecla_presa() {
+        let l = teclas(VK_RIGHT, 2);
+        assert_eq!(l.iter().filter(|x| **x == (VK_RIGHT, false)).count(), 2);
+        assert_eq!((l[0], l[1], l[l.len() - 2], l[l.len() - 1]), ((VK_LWIN, false), (VK_LCONTROL, false), (VK_LCONTROL, true), (VK_LWIN, true)));
+        for cabem in 0..=l.len() {
+            let chegou = std::cell::RefCell::new(vec![]);
+            enviar(&l, |m| {
+                let n = if chegou.borrow().is_empty() && m.len() == l.len() { cabem } else { m.len() };
+                chegou.borrow_mut().extend_from_slice(&m[..n]);
+                n
+            });
+            let mut presas: Vec<VIRTUAL_KEY> = vec![];
+            for (k, sobe) in chegou.into_inner() {
+                assert_eq!(presas.contains(&k), sobe, "desceu duas vezes, ou subiu sem descer");
+                if sobe {
+                    presas.retain(|x| *x != k);
+                } else {
+                    presas.push(k);
+                }
+            }
+            assert!(presas.is_empty(), "{cabem}: {presas:?}");
+        }
     }
 }

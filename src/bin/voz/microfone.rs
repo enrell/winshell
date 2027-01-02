@@ -14,16 +14,16 @@ use windows::{
 };
 use winshell::sistema::Com;
 
-const HZ: u32 = 16_000;
+pub const HZ: u32 = 16_000;
 /// Ponto flutuante, na numeração dos formatos de som.
 const FLOAT: u16 = 3;
 /// O fim da última palavra ainda está no ar quando as teclas sobem: 120 ms a mais, contados no próprio som. Um relógio da janela
 /// esperaria a animação da faixa.
 const RABO: usize = HZ as usize * 120 / 1000;
 
-const OUVINDO: u8 = 0;
-const ACABANDO: u8 = 1;
-const PARADO: u8 = 2;
+pub const OUVINDO: u8 = 0;
+pub const ACABANDO: u8 = 1;
+pub const PARADO: u8 = 2;
 
 pub enum Som {
     Pedaco(Vec<f32>),
@@ -40,15 +40,24 @@ impl Microfone {
         let p = parar.clone();
         let _ = std::thread::Builder::new().name("microfone".into()).spawn(move || {
             let _com = Com::iniciar();
-            let r = unsafe { gravar(id.as_deref(), &p, &mut |v| entrega(Som::Pedaco(v))) };
-            match (p.load(Relaxed), r) {
-                (PARADO, _) => {}
-                // Falhou já no rabo: o que veio antes vale.
-                (ACABANDO, _) | (_, Ok(())) => entrega(Som::Acabou),
-                (_, Err(e)) => entrega(Som::Falhou(explicar(e.code()))),
+            let mut ouviu = false;
+            let r = unsafe {
+                gravar(id.as_deref(), &p, &mut |v| {
+                    ouviu = true;
+                    entrega(Som::Pedaco(v));
+                })
+            };
+            if let Some(s) = fim(p.load(Relaxed), ouviu, r.err().map(|e| explicar(e.code()))) {
+                entrega(s);
             }
         });
         Microfone(parar)
+    }
+    /// Nada é aberto: quem testa olha o estado e entrega o som.
+    #[cfg(test)]
+    pub fn de_mentira() -> (Microfone, Arc<AtomicU8>) {
+        let p = Arc::new(AtomicU8::new(OUVINDO));
+        (Microfone(p.clone()), p)
     }
     /// Ouve só mais o rabo e entrega `Acabou`.
     pub fn acabar(&self) {
@@ -58,6 +67,15 @@ impl Microfone {
 impl Drop for Microfone {
     fn drop(&mut self) {
         self.0.store(PARADO, Relaxed);
+    }
+}
+/// O que dizer quando a gravação termina. `ouviu`: chegou algum som.
+fn fim(estado: u8, ouviu: bool, falha: Option<String>) -> Option<Som> {
+    match falha {
+        _ if estado == PARADO => None,
+        // Falhou já no rabo: o que veio antes vale. Se nem abriu, é isso que você precisa saber.
+        Some(t) if estado != ACABANDO || !ouviu => Some(Som::Falhou(t)),
+        _ => Some(Som::Acabou),
     }
 }
 fn explicar(e: HRESULT) -> String {
@@ -125,4 +143,31 @@ unsafe fn gravar(id: Option<&str>, parar: &AtomicU8, entrega: &mut dyn FnMut(Vec
     }
     let _ = c.Stop();
     Ok(())
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    fn diz(estado: u8, ouviu: bool, falha: bool) -> &'static str {
+        match fim(estado, ouviu, falha.then(|| "x".into())) {
+            None => "nada",
+            Some(Som::Acabou) => "acabou",
+            Some(Som::Falhou(_)) => "falhou",
+            Some(Som::Pedaco(_)) => "som",
+        }
+    }
+    #[test]
+    fn como_a_gravacao_termina() {
+        // Fechado por quem abriu: ninguém quer saber.
+        for (ouviu, falha) in [(false, false), (false, true), (true, false), (true, true)] {
+            assert_eq!(diz(PARADO, ouviu, falha), "nada");
+        }
+        assert_eq!(diz(ACABANDO, true, false), "acabou");
+        assert_eq!(diz(ACABANDO, false, false), "acabou");
+        // Falhou no rabo: o que veio antes vale. Sem nada antes, ele não abriu.
+        assert_eq!(diz(ACABANDO, true, true), "acabou");
+        assert_eq!(diz(ACABANDO, false, true), "falhou");
+        assert_eq!(diz(OUVINDO, true, true), "falhou");
+        assert_eq!(diz(OUVINDO, false, true), "falhou");
+    }
 }

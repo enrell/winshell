@@ -76,8 +76,10 @@ impl Tocador {
     pub fn pausar(&mut self) { self.tocando = false; }
     pub fn alternar(&mut self, agora: f64) {
         self.tocando = !self.tocando;
-        // Terminou de tocar todas as vezes: começa de novo.
-        if self.tocando { if self.em + 1 == self.n { self.voltas = 0; } self.vence = agora; self.adiantar(); }
+        if !self.tocando { return; }
+        self.vence = agora;
+        // Terminou de tocar todas as vezes: começa do primeiro quadro. Parada no último, a que toca uma vez só acabaria de novo na hora.
+        if self.em + 1 == self.n { (self.voltas, self.quer, self.proximo) = (0, Some(0), None); self.pede.pedir(0); } else { self.adiantar(); }
     }
     /// Pausa e anda um quadro para a frente ou para trás.
     pub fn andar(&mut self, d: i32) {

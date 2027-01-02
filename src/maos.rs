@@ -58,12 +58,15 @@ impl Recado {
         let h = i64::from_le_bytes(b[4..12].try_into().ok()?);
         let r = Lugar { x: n(12), y: n(16), l: n(20), a: n(24) };
         let extra = n(28) as u32;
-        let cabe = (-200_000..=200_000).contains(&r.x) && (-200_000..=200_000).contains(&r.y) && (40..=30_000).contains(&r.l) && (20..=30_000).contains(&r.a);
+        let perto = (-200_000..=200_000).contains(&r.x) && (-200_000..=200_000).contains(&r.y);
+        let cabe = perto && (40..=30_000).contains(&r.l) && (20..=30_000).contains(&r.a);
         if h == 0 {
             return None;
         }
         match n(0) {
-            1 if cabe && extra < 2 => Some(Recado::Por { h, r, so_lugar: extra == 1 }),
+            // Só o lugar: o tamanho não é usado, e quem manda não precisa saber qual é.
+            1 if perto && extra == 1 => Some(Recado::Por { h, r, so_lugar: true }),
+            1 if cabe && extra == 0 => Some(Recado::Por { h, r, so_lugar: false }),
             2 => Some(Recado::Restaurar { h }),
             3 if cabe => {
                 let como = match extra {
@@ -88,6 +91,8 @@ mod testes {
         for r in [
             Recado::Por { h: 0x1_0000_0002, r: R, so_lugar: true },
             Recado::Por { h: 7, r: R, so_lugar: false },
+            // Levada com Win e o mouse: só o canto muda.
+            Recado::Por { h: 7, r: Lugar { l: 0, a: 0, ..R }, so_lugar: true },
             Recado::Restaurar { h: 7 },
             Recado::Devolver { h: 7, r: R, como: Como::Maximizada },
             Recado::Contornar { h: 7, cor: 0xFFFFFFFF },
@@ -108,7 +113,12 @@ mod testes {
         assert_eq!(Recado::ler(&Recado::Restaurar { h: 0 }.escrever()), None);
         for r in [Lugar { l: 0, ..R }, Lugar { a: -5, ..R }, Lugar { x: i32::MIN, ..R }, Lugar { l: i32::MAX, ..R }] {
             assert_eq!(Recado::ler(&Recado::Por { h: 7, r, so_lugar: false }.escrever()), None);
+            assert_eq!(Recado::ler(&Recado::Devolver { h: 7, r, como: Como::Normal }.escrever()), None);
         }
+        assert_eq!(Recado::ler(&Recado::Por { h: 7, r: Lugar { y: i32::MAX, ..R }, so_lugar: true }.escrever()), None);
+        let mut b = Recado::Por { h: 7, r: R, so_lugar: true }.escrever();
+        b[28] = 2;
+        assert_eq!(Recado::ler(&b), None);
         let mut b = Recado::Devolver { h: 7, r: R, como: Como::Normal }.escrever();
         b[28] = 9;
         assert_eq!(Recado::ler(&b), None);

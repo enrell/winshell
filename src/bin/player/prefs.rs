@@ -22,7 +22,10 @@ pub struct Prefs {
 }
 impl Prefs {
     pub fn ler() -> Prefs {
-        let k = Preferencias::abrir("Player");
+        Prefs::de(Preferencias::abrir("Player"))
+    }
+    /// Sem nada guardado, as de fábrica.
+    pub fn de(k: Option<Preferencias>) -> Prefs {
         let n = |c: &str, d: u32| k.as_ref().and_then(|k| k.numero(c)).unwrap_or(d);
         Prefs {
             volume: n("Volume", 100).min(100) as f32 / 100.0,
@@ -38,7 +41,11 @@ impl Prefs {
         }
     }
     pub fn gravar(&self) {
-        let Some(k) = Preferencias::abrir("Player") else { return };
+        if let Some(k) = Preferencias::abrir("Player") {
+            self.gravar_em(&k);
+        }
+    }
+    fn gravar_em(&self, k: &Preferencias) {
         for (n, v) in [
             ("Volume", (self.volume * 100.0).round() as u32),
             ("Mudo", self.mudo as u32),
@@ -53,5 +60,32 @@ impl Prefs {
     /// O que o tocador recebe: a metade do controle soa como metade.
     pub fn ganho(&self) -> f32 {
         self.volume * self.volume
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    #[test]
+    fn valores_absurdos_e_o_que_volta_do_registro() {
+        winshell::tela::preferencias_de_teste();
+        // Outro nome: os testes do player inteiro rodam ao mesmo tempo.
+        let k = Preferencias::abrir("PlayerPrefs").unwrap();
+        let ler = || Prefs::de(Preferencias::abrir("PlayerPrefs"));
+        for n in ["Volume", "Mudo", "Legendas", "Tamanho", "Seguir", "Repetir"] {
+            k.gravar_numero(n, u32::MAX);
+        }
+        assert_eq!(ler(), Prefs { volume: 1.0, mudo: false, legendas: false, tamanho: 2, seguir: false, repetir: Repetir::Nao });
+        // De outro tipo ou de outro tamanho: como se não houvesse.
+        k.gravar_texto("Volume", "alto");
+        k.gravar("Tamanho", windows::Win32::System::Registry::REG_BINARY, &[1, 2]);
+        assert_eq!((ler().volume, ler().tamanho), (1.0, 1));
+        for repetir in [Repetir::Nao, Repetir::Tudo, Repetir::Um] {
+            let p = Prefs { volume: 0.35, mudo: true, legendas: true, tamanho: 0, seguir: true, repetir };
+            p.gravar_em(&k);
+            assert_eq!(ler(), p);
+        }
+        let p = |volume| Prefs { volume, ..ler() }.ganho();
+        assert_eq!((p(0.0), p(0.5), p(1.0)), (0.0, 0.25, 1.0));
     }
 }

@@ -8,7 +8,7 @@
 //!
 //! `unsafe` aqui: o canal, a conferência de quem fala e os pedidos ao Windows sobre janelas, que podem sumir a qualquer momento.
 #![windows_subsystem = "windows"]
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use windows::{
     core::*,
     Win32::{
@@ -35,6 +35,7 @@ fn trabalhar() -> Result<()> {
     unsafe {
         let canal = atender(NOME, &["winshell.exe"], Lado::SoOuve)?;
         let mut antes: HashMap<i64, WINDOWPLACEMENT> = HashMap::new();
+        let mut contornadas: HashSet<i64> = HashSet::new();
         loop {
             // Um a mais: um recado grande demais não passa por certo.
             let (mut b, mut n) = ([0u8; TAMANHO + 1], 0);
@@ -44,8 +45,12 @@ fn trabalhar() -> Result<()> {
                 Err(_) => break,
             }
             if let Some(r) = Recado::ler(&b[..n as usize]) {
+                lembrar_contorno(r, &mut contornadas);
                 fazer(r, &mut antes);
             }
+        }
+        for h in contornadas {
+            contornar(HWND(h as _), DWMWA_COLOR_DEFAULT);
         }
         for (h, p) in antes {
             trazer(HWND(h as _), p);
@@ -101,10 +106,23 @@ unsafe fn fazer(r: Recado, antes: &mut HashMap<i64, WINDOWPLACEMENT>) {
             let _ = SetWindowPlacement(h, &p);
             antes.remove(&(h.0 as i64));
         }
-        Recado::Contornar { cor, .. } => {
-            let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &cor as *const _ as _, 4);
-        }
+        Recado::Contornar { cor, .. } => contornar(h, cor),
     }
+}
+unsafe fn contornar(h: HWND, cor: u32) {
+    let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &cor as *const _ as _, 4);
+}
+/// As que estão com a cor do winshell. Se ele cair, ninguém mais pediria para tirá-la.
+fn lembrar_contorno(r: Recado, l: &mut HashSet<i64>) {
+    match r {
+        Recado::Contornar { h, cor: DWMWA_COLOR_DEFAULT } => drop(l.remove(&h)),
+        Recado::Contornar { h, .. } => drop(l.insert(h)),
+        _ => {}
+    }
+}
+/// Dá para ver um pedaço dela, com o título, e puxá-la?
+fn a_vista(r: RECT, t: RECT) -> bool {
+    r.right.min(t.right) - r.left.max(t.left) >= 160 && r.bottom.min(t.bottom) - r.top.max(t.top) >= 80 && r.top >= t.top - 20
 }
 /// O winshell acabou sem devolver esta: se ela não está à vista, volta para onde estava.
 unsafe fn trazer(h: HWND, mut p: WINDOWPLACEMENT) {
@@ -114,15 +132,37 @@ unsafe fn trazer(h: HWND, mut p: WINDOWPLACEMENT) {
     }
     let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     let m = MonitorFromRect(&r, MONITOR_DEFAULTTONULL);
-    let ve = !m.is_invalid() && GetMonitorInfoW(m, &mut i).as_bool() && {
-        let t = i.rcMonitor;
-        r.right.min(t.right) - r.left.max(t.left) >= 160 && r.bottom.min(t.bottom) - r.top.max(t.top) >= 80 && r.top >= t.top - 20
-    };
-    if !ve {
+    if m.is_invalid() || !GetMonitorInfoW(m, &mut i).as_bool() || !a_vista(r, i.rcMonitor) {
         p.flags = WPF_ASYNCWINDOWPLACEMENT;
         if p.showCmd != SW_SHOWMAXIMIZED.0 as u32 {
             p.showCmd = SW_SHOWNOACTIVATE.0 as u32;
         }
         let _ = SetWindowPlacement(h, &p);
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    #[test]
+    fn lembra_quem_esta_com_contorno() {
+        let mut l = HashSet::new();
+        for (h, cor) in [(1, 0x00FF8800), (2, 0), (1, 0x00FF8800), (2, DWMWA_COLOR_DEFAULT), (3, DWMWA_COLOR_DEFAULT)] {
+            lembrar_contorno(Recado::Contornar { h, cor }, &mut l);
+        }
+        lembrar_contorno(Recado::Restaurar { h: 1 }, &mut l);
+        assert_eq!(l, HashSet::from([1]));
+    }
+    #[test]
+    fn so_traz_a_que_nao_se_alcanca() {
+        let t = RECT { left: -1920, top: 0, right: 0, bottom: 1080 };
+        let r = |x, y| RECT { left: x, top: y, right: x + 900, bottom: y + 700 };
+        for (x, y) in [(-1900, 30), (-160, 1000), (-1920 - 740, -20)] {
+            assert!(a_vista(r(x, y), t), "{x},{y}");
+        }
+        // Só uma beirada, o título acima da tela, ou no monitor do lado.
+        for (x, y) in [(-159, 30), (-1900, 1001), (-1900, -21), (-1920 - 741, 30), (30, 30)] {
+            assert!(!a_vista(r(x, y), t), "{x},{y}");
+        }
     }
 }

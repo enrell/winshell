@@ -15,7 +15,8 @@ pub enum Noticia {
     Saiu,
 }
 pub struct Servidor {
-    filho: Child,
+    /// `None`: o de mentira, dos testes.
+    filho: Option<Child>,
     tx: Sender<Pedido>,
 }
 impl Servidor {
@@ -41,7 +42,13 @@ impl Servidor {
             }
             avisar(Noticia::Saiu);
         });
-        Ok(Servidor { filho, tx })
+        Ok(Servidor { filho: Some(filho), tx })
+    }
+    /// Sem processo: os pedidos ficam do outro lado do canal.
+    #[cfg(test)]
+    pub fn de_mentira() -> (Servidor, std::sync::mpsc::Receiver<Pedido>) {
+        let (tx, rx) = channel();
+        (Servidor { filho: None, tx }, rx)
     }
     /// Para o microfone mandar o som direto, sem passar pela tela.
     pub fn canal(&self) -> Sender<Pedido> {
@@ -51,11 +58,12 @@ impl Servidor {
         self.tx.send(p).is_ok()
     }
     pub fn vivo(&mut self) -> bool {
-        matches!(self.filho.try_wait(), Ok(None))
+        self.filho.as_mut().is_none_or(|f| matches!(f.try_wait(), Ok(None)))
     }
-    /// Não respondeu: encerra à força.
+    /// Não respondeu: encerra à força. Sem esperar por ele: preso no driver de vídeo, pode demorar a sumir, e a faixa pararia junto.
     pub fn matar(&mut self) {
-        let _ = self.filho.kill();
-        let _ = self.filho.wait();
+        if let Some(f) = &mut self.filho {
+            let _ = f.kill();
+        }
     }
 }

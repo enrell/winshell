@@ -8,13 +8,34 @@ use windows::{
         UI::Shell::*
     }
 };
-use winshell::{transferencia::{png, por, Aberta}, ui::{imagem::wic, Pixels}};
+use winshell::{transferencia::{png, por, Aberta}, ui::{imagem::{wic, LADO_MAXIMO}, Pixels}};
 pub use winshell::transferencia::{copiar_imagem, ParaCopiar};
 
-use crate::ler::{abrir_memoria, nunca};
+use crate::{cores::{self, Cores}, gravar::redimensionar, ler::{abrir_memoria, nunca, reduzida, transparente}, miolo};
 
-pub enum Colado { Arquivos(Vec<PathBuf>), Imagem(Pixels), Nada }
-
+/// O que estava na área de transferência, ainda como veio: decodificar fica para depois de soltá-la.
+pub enum Cru { Arquivos(Vec<PathBuf>), Png(Vec<u8>), Imagem(Pixels), Nada }
+pub enum Colado { Arquivos(Vec<PathBuf>), Imagem(Box<Nova>), Nada }
+/// Uma imagem que veio de outro programa, com tudo o que a janela precisa dela já calculado.
+pub struct Nova { pub cheia: Arc<Pixels>, /// A mesma, ou uma redução quando um lado passa do que a placa de vídeo aceita.
+    pub tela: Arc<Pixels>, pub alfa: bool, pub cores: Cores, /// Onde guardar uma cópia, se a pessoa não escolher outro lugar.
+    pub pasta: Option<PathBuf> }
+impl Nova {
+    fn de(px: Pixels, pasta: Option<PathBuf>) -> Option<Nova> {
+        let (m, cheia) = ((px.l, px.a), Arc::new(px));
+        let tela = if m.0.max(m.1) <= LADO_MAXIMO { cheia.clone() } else { Arc::new(redimensionar((*cheia).clone(), reduzida(m, LADO_MAXIMO), true).ok()?) };
+        Some(Nova { alfa: transparente(&tela), cores: cores::tirar(&tela), cheia, tela, pasta })
+    }
+}
+impl Cru {
+    /// Pode demorar com uma imagem grande: chame fora da linha da janela. `pasta` é onde uma cópia dela seria guardada.
+    pub fn abrir(self, pasta: Option<PathBuf>) -> Colado {
+        let px = match self { Cru::Arquivos(v) => return Colado::Arquivos(v), Cru::Png(b) => de_png(&b), Cru::Imagem(p) => Some(p), Cru::Nada => None };
+        px.and_then(|p| Nova::de(p, pasta)).map_or(Colado::Nada, |n| Colado::Imagem(Box::new(n)))
+    }
+}
+/// A pasta Imagens da pessoa, onde quer que o OneDrive ou ela a tenham posto.
+pub fn pasta_de_imagens() -> Option<PathBuf> { winshell::sistema::pasta(&FOLDERID_Pictures).map(PathBuf::from) }
 
 /// Copia um bloco de memória global.
 fn bloco(h: HGLOBAL) -> Option<Vec<u8>> {
@@ -37,12 +58,14 @@ fn arquivos(h: HDROP) -> Vec<PathBuf> { unsafe {
     }).collect()
 } }
 
-pub fn colar(h: HWND) -> Colado { unsafe {
-    let Some(_a) = Aberta::nova(h) else { return Colado::Nada };
-    if let Ok(d) = GetClipboardData(CF_HDROP.0 as u32) { let v = arquivos(HDROP(d.0)); if !v.is_empty() { return Colado::Arquivos(v); } }
-    if let Some(p) = GetClipboardData(png()).ok().and_then(|d| bloco(HGLOBAL(d.0))).and_then(|b| de_png(&b)) { return Colado::Imagem(p); }
-    if let Ok(d) = GetClipboardData(CF_BITMAP.0 as u32) { if let Some(p) = de_bitmap(HBITMAP(d.0)) { return Colado::Imagem(p); } }
-    Colado::Nada
+pub fn colar(h: HWND) -> Cru { unsafe {
+    let Some(_a) = Aberta::nova(h) else { return Cru::Nada };
+    if let Ok(d) = GetClipboardData(CF_HDROP.0 as u32) { let v = arquivos(HDROP(d.0)); if !v.is_empty() { return Cru::Arquivos(v); } }
+    // Um PNG pela metade não serve: o bitmap que costuma vir junto, sim.
+    let inteiro = |b: &Vec<u8>| b.starts_with(b"\x89PNG") && miolo::inteiro(b);
+    if let Some(b) = GetClipboardData(png()).ok().and_then(|d| bloco(HGLOBAL(d.0))).filter(inteiro) { return Cru::Png(b); }
+    if let Ok(d) = GetClipboardData(CF_BITMAP.0 as u32) { if let Some(p) = de_bitmap(HBITMAP(d.0)) { return Cru::Imagem(p); } }
+    Cru::Nada
 } }
 fn de_png(b: &[u8]) -> Option<Pixels> { abrir_memoria(b, None).ok()?.para_tela(None, &nunca).ok().map(|r| r.px) }
 /// Muitos programas deixam a transparência zerada sem querer: aqui ela é ignorada.

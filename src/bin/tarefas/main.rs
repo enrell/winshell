@@ -12,6 +12,8 @@ mod modelo;
 mod monitor;
 mod motor;
 mod painel;
+#[cfg(all(test, debug_assertions))]
+mod provas;
 use modelo::*;
 use motor::{Motor, Novidade};
 use std::{
@@ -193,21 +195,29 @@ impl Tarefas {
     fn remontar(&mut self, manter: bool) {
         let Some(am) = self.am.clone().filter(|_| self.vista != Vista::Monitor) else { return };
         let f = simples(self.busca.texto().trim());
-        let novas = montar(&am, &self.servicos, &modelo::Pedido { vista: self.vista, ordem: self.ordem, filtro: &f, abertos: &self.abertos });
+        let ver = |f: &str| montar(&am, &self.servicos, &modelo::Pedido { vista: self.vista, ordem: self.ordem, filtro: f, abertos: &self.abertos });
+        let novas = ver(&f);
+        // A busca só esconde a linha: o painel continua dela enquanto o programa existir.
+        let marcada = self.marcada.as_ref().and_then(|m| {
+            let minha = |v: &[Linha]| v.iter().find(|l| l.chave == *m).cloned();
+            minha(&novas).or_else(|| if f.is_empty() { None } else { minha(&ver("")) })
+        });
         self.linhas = if manter { manter_ordem(novas, &self.linhas) } else { novas };
         if self.vista != Vista::Servicos {
-            if let Some(l) = self.linha().cloned() {
-                self.no_painel = Some(l);
-            } else if f.is_empty() {
-                self.marcada = None; // terminou
+            match marcada {
+                Some(l) => self.no_painel = Some(l),
+                None => self.marcada = None, // terminou
             }
         } else if let Some(s) = self.servico() {
             self.servico_painel = Some(s);
+        } else if !self.servicos.is_empty() {
+            self.marcada = None; // foi removido do Windows
         }
     }
+    /// A escolhida, à vista ou não.
     fn linha(&self) -> Option<&Linha> {
         let m = self.marcada.as_ref()?;
-        self.linhas.iter().find(|l| l.chave == *m)
+        self.linhas.iter().chain(&self.no_painel).find(|l| l.chave == *m)
     }
     fn servico(&self) -> Option<Servico> {
         let n = self.marcada.as_ref()?.strip_prefix("s:")?;
@@ -298,7 +308,7 @@ impl Tarefas {
     fn itens(&self, l: &Linha) -> Vec<ItemMenu<Fazer>> {
         let mut v = vec![ItemMenu::novo(t!("End"), Fazer::Encerrar(false)).atalho("Del").icone(ic::FECHAR)];
         v.push(ItemMenu::novo(t!("Force close"), Fazer::Forcar).atalho("Ctrl+Del"));
-        if self.com_filhos(l).len() > l.ids.len() {
+        if self.am.as_ref().is_some_and(|a| a_encerrar(&a.processos, &l.ids, true, std::process::id()).len() > l.ids.len()) {
             v.push(ItemMenu::novo(t!("End with everything it opened"), Fazer::Encerrar(true)).atalho("Shift+Del"));
         }
         if !l.janelas.is_empty() {
@@ -337,9 +347,14 @@ impl Tarefas {
     }
     fn itens_servico(&self, s: &Servico) -> Vec<ItemMenu<Fazer>> {
         use servicos::{Inicio, Pedido::*, Situacao};
-        let (roda, parado) = (s.situacao == Situacao::Rodando, s.situacao == Situacao::Parado);
+        let (pausado, parado) = (s.situacao == Situacao::Pausado, s.situacao == Situacao::Parado);
+        let roda = pausado || s.situacao == Situacao::Rodando;
         let mut v = vec![
-            ItemMenu::novo(t!("Start"), Fazer::Servico(Iniciar)).icone(ic::TOCAR).apagado(!parado || s.inicio == Inicio::Desativado),
+            if pausado {
+                ItemMenu::novo(t!("Continue"), Fazer::Servico(Continuar)).icone(ic::TOCAR)
+            } else {
+                ItemMenu::novo(t!("Start"), Fazer::Servico(Iniciar)).icone(ic::TOCAR).apagado(!parado || s.inicio == Inicio::Desativado)
+            },
             ItemMenu::novo(t!("Stop"), Fazer::Servico(Parar)).icone(ic::FECHAR).apagado(!roda),
             ItemMenu::novo(t!("Restart"), Fazer::Servico(Reiniciar)).icone(ic::ATUALIZAR).apagado(!roda),
             ItemMenu::separador(),
@@ -358,17 +373,6 @@ impl Tarefas {
             ItemMenu::com_sub(t!("Charts"), [(60, t!("Last minute")), (300, t!("Last 5 minutes")), (600, t!("Last 10 minutes"))].map(|(s, n)| ItemMenu::novo(n, Fazer::Janela(s)).marcado(s == self.janela_s)).to_vec()),
             ItemMenu::novo(t!("Always on top"), Fazer::PorCima).marcado(self.por_cima),
         ]
-    }
-    /// Os processos da linha e tudo que eles abriram.
-    fn com_filhos(&self, l: &Linha) -> Vec<Id> {
-        let Some(am) = &self.am else { return l.ids.clone() };
-        let mut v: Vec<Id> = vec![];
-        for i in l.ids.iter().flat_map(|i| arvore(&am.processos, *i)) {
-            if !v.contains(&i) {
-                v.push(i);
-            }
-        }
-        v
     }
     /// Quem ficou preso ainda tem memória de vídeo, ou outro já está preso assim: o mais provável é o driver da placa.
     fn no_video(&self, ids: &[Id]) -> bool {
@@ -395,7 +399,7 @@ impl Tarefas {
     }
     fn encerrar(&mut self, com_tudo: bool, forcar: bool) {
         let Some(l) = self.linha().cloned() else { return };
-        let ids = if com_tudo { self.com_filhos(&l) } else { l.ids.clone() };
+        let ids = a_encerrar(self.am.as_ref().map_or(&[], |a| &a.processos), &l.ids, com_tudo, std::process::id());
         let n = ids.len();
         let sim = Fazer::Agora(if forcar { Acao::Forcar } else { Acao::Encerrar }, ids, l.nome.clone(), Some(l.caminho.clone()).filter(|_| l.sessao != 0));
         let aviso = match l.arquivo.to_ascii_lowercase().as_str() {
@@ -446,10 +450,7 @@ impl Tarefas {
             Fazer::Trazer(h) => q.depois("ir para a janela", move |_| motor::trazer(h)),
             Fazer::Mostrar(c) => q.depois("mostrar na pasta", move |_| motor::mostrar_na_pasta(&c)),
             Fazer::Propriedades(c) => q.depois("propriedades", move |p| motor::propriedades(p, &c)),
-            Fazer::Copiar(t, aviso) => {
-                q.depois("copiar", move |_| copiar(&t));
-                self.dizer(q.agora, aviso, None);
-            }
+            Fazer::Copiar(t, aviso) => self.dizer(q.agora, if copiar(&t) { aviso } else { t!("Couldn't copy") }, None),
             Fazer::Servico(p) => {
                 let Some(s) = self.servico() else { return };
                 let sim = Fazer::ServicoAgora(s.nome, s.titulo.clone(), p);
@@ -784,7 +785,10 @@ fn main() -> windows::core::Result<()> {
         return Ok(());
     }
     winshell::ui::adiantar();
-    let o = Opcoes {
+    rodar(opcoes(), Tarefas::novo(exemplo))
+}
+fn opcoes() -> Opcoes {
+    Opcoes {
         classe: CLASSE,
         titulo: t!("Tasks"),
         l: 1120.0,
@@ -793,8 +797,7 @@ fn main() -> windows::core::Result<()> {
         lembrar: Some("Tarefas"),
         marca: Some((MARCA, VERDE)),
         ..Default::default()
-    };
-    rodar(o, Tarefas::novo(exemplo))
+    }
 }
 /// Uma linha que pulsa.
 const MARCA: &str = "M3 12h4l3-7 4 14 3-7h4";

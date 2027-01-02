@@ -11,6 +11,14 @@ impl Estado {
         }
         self.janelas = l;
         self.montar();
+        // Era a última janela dele, fechada pela própria prévia: não sobrou o que mostrar, e uma prévia esquecida segura a barra à mostra.
+        if self.previa.aberta && self.previa.rotulo.is_none() && self.vaga(&self.previa.chave).is_none() {
+            self.previa = Previa::default();
+            self.mudou = true;
+        }
+        if self.painel == Some(Painel::Iniciar) {
+            self.juntar_busca();
+        }
         true
     }
     /// Junta fixados e janelas abertas. Cada programa guarda o lugar em que apareceu.

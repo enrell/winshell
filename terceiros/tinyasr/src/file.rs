@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 
 use crate::model::Token;
 
-use crate::session::{CAP, FR, PAD, SR, close, compress, longest_pause, open_end};
+use crate::session::{CAP, FR, PAD, SR, TAIL, close, compress, longest_pause, open_end};
 use crate::text::{W, balance_quotes, cap, end_mark, heard_until, is_end, show_quotes, spans, trim_trail, units, words};
 use crate::vad::{CHUNK, VadState};
 use crate::{Models, Word};
@@ -23,6 +23,17 @@ use crate::{Models, Word};
 const LONG: usize = 75;
 /// Maximum left context frames a subsequent piece may request (4 s).
 const MAX_CTX: usize = (4 * SR / FR) as usize;
+
+/// The turn the end-of-turn head reads (30 s).
+const TURN: usize = 750;
+/// Amostras do maior trecho que uma passada completa recebe daqui: a placa de vídeo reserva lugar para ele (`gpu/zip.rs`).
+pub(crate) const LONGEST: usize = {
+    // A prévia: o contexto, uma pausa (`compress` encolhe as de mais de 1,6 s), a fala até o limite, o que chega enquanto o fim dela não se
+    // confirma e o silêncio do fim.
+    let open = (MAX_CTX as i64 + 40 + CAP / FR + PAD + SR / FR) * FR + TAIL as i64;
+    let turn = (TURN as i64 + PAD) * FR;
+    if open > turn { open as usize } else { turn as usize }
+};
 
 /// Recognition of a recording fed in chunks; pull decoded pieces with [`Self::next`] (or `Iterator`).
 pub struct Transcription<'m> {
@@ -338,7 +349,7 @@ impl Transcription<'_> {
                             }
                             p
                         } else {
-                            let from = self.open0.max(b.saturating_sub(750));
+                            let from = self.open0.max(b.saturating_sub(TURN));
                             self.m.eou(self.audio_slice(from, b), self.lang)
                         };
                         if p.is_some_and(|p| p > 0.5) {
@@ -391,7 +402,7 @@ impl Transcription<'_> {
                     // the audio ends inside the sentence, with no mark or a plain full stop: the end-of-turn head (as
                     // live, on the turn with at least 0.24 s of silence after it) gives a full stop if the speaker had
                     // finished, "..." if not
-                    let from = self.open0.max(b.saturating_sub(750));
+                    let from = self.open0.max(b.saturating_sub(TURN));
                     let mut turn = self.audio_slice(from, b).to_vec();
                     turn.resize(turn.len() + (PAD as usize - quiet.min(PAD as usize)) * FR as usize, 0.0);
                     if let (Some(p), Some(w)) = (self.m.eou(&turn, self.lang), ws.last_mut()) {
@@ -432,4 +443,36 @@ impl Transcription<'_> {
 /// Frame halfway between word j and j + 1.
 fn cut(ws: &[W], j: usize) -> usize {
     ((ws[j].te + ws[j + 1].t) / 2.0 / 0.04 + 0.5) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nenhuma prévia passa de `LONGEST`, por mais comprida que seja a pausa antes da fala e por mais que se fale sem parar.
+    #[test]
+    fn longest_stretch() {
+        let mut s = 1u32;
+        let mut rnd = |n: u32| {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            s % n
+        };
+        let (cap, tail) = ((CAP / FR) as usize, (PAD + SR / FR) as usize);
+        let mut most = 0;
+        for i in 0..400 {
+            let pause = if i < 100 { i } else { rnd(2000) as usize };
+            let mut v = vec![true; MAX_CTX];
+            v.resize(MAX_CTX + pause, false);
+            // de fala corrida a fala entrecortada
+            let gaps = [0, 1, 3][i % 3];
+            v.extend((0..cap + tail).map(|k| k == 0 || rnd(10) >= gaps));
+            let (x, map) = compress(&vec![0.0; v.len() * FR as usize], &v, 0);
+            assert!(x.len() <= LONGEST && map.len() * FR as usize + TAIL == x.len(), "pausa de {pause}: {}", x.len());
+            most = most.max(x.len());
+        }
+        // e o pior caso acontece mesmo: não é folga inventada
+        assert_eq!(most, (MAX_CTX + 40 + cap + tail) * FR as usize + TAIL);
+    }
 }

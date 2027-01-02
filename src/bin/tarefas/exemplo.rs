@@ -9,6 +9,7 @@ pub fn servicos() -> Vec<Servico> {
         s("BFE", "Base Filtering Engine", 1300, Situacao::Rodando, Inicio::Automatico),
         s("Spooler", "Print Spooler", 0, Situacao::Parado, Inicio::Manual),
         s("Fax", "Fax", 0, Situacao::Parado, Inicio::Desativado),
+        s("backupsvc", "Backup copies", 4400, Situacao::Pausado, Inicio::Automatico),
         s("wuauserv", "Windows Update", 0, Situacao::Mudando, Inicio::Manual),
     ]
 }

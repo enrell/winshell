@@ -98,13 +98,40 @@ pub fn por_na_frente(h: HWND) {
         }
         SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
         if !SetForegroundWindow(h).as_bool() {
+            let frente = GetForegroundWindow();
+            // Ligados, os dois programas andam juntos: o da frente, se travou, travaria este.
+            if !responde(frente) {
+                return;
+            }
             let eu = GetCurrentThreadId();
-            let outro = GetWindowThreadProcessId(GetForegroundWindow(), None);
+            let outro = GetWindowThreadProcessId(frente, None);
             let _ = AttachThreadInput(eu, outro, true);
             let _ = SetForegroundWindow(h);
             let _ = AttachThreadInput(eu, outro, false);
         }
     }
+}
+/// Aberta como administrador: não obedece a um programa que não é.
+pub fn de_administrador(h: isize) -> bool {
+    let nada = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | SWP_NOSENDCHANGING;
+    unsafe { SetWindowPos(HWND(h as _), None, 0, 0, 0, 0, nada) }.is_err_and(|e| e.code() == E_ACCESSDENIED)
+}
+/// Uma das ordens do menu do título: `SC_RESTORE`, `SC_MINIMIZE` ou `SC_CLOSE`. Uma janela de administrador recusa qualquer outro pedido de um programa
+/// que não é; estas o Windows deixa passar, e a barra dele também depende disso.
+pub fn pedir(h: isize, ordem: u32, administrador: bool) {
+    unsafe {
+        let h = HWND(h as _);
+        let _ = match ordem {
+            _ if administrador => PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(ordem as usize), LPARAM(0)),
+            SC_CLOSE => PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)),
+            SC_MINIMIZE => ShowWindowAsync(h, SW_MINIMIZE).ok(),
+            _ => ShowWindowAsync(h, SW_RESTORE).ok(),
+        };
+    }
+}
+/// Responde agora? O Windows só dá uma janela como parada depois de 5 segundos.
+fn responde(h: HWND) -> bool {
+    unsafe { SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 100, None) }.0 != 0
 }
 
 /// Mensagem que o Windows manda sobre o espaço reservado.
@@ -149,6 +176,38 @@ pub fn no_topo((l, _): (f32, f32), alto: f32) -> Ret {
 #[cfg(test)]
 mod testes {
     use super::*;
+    /// Quem parou há menos de 5 segundos ainda não é marcado pelo Windows, mas já travaria quem se ligasse a ele.
+    #[test]
+    fn sabe_na_hora_quem_nao_responde() {
+        use std::sync::mpsc::channel;
+        let (tx, rx) = channel();
+        let (acordar, dormindo) = channel::<()>();
+        let programa = std::thread::spawn(move || unsafe {
+            let h = CreateWindowExW(WS_EX_NOACTIVATE, windows::core::w!("STATIC"), None, WS_POPUP, -20000, 0, 10, 10, None, None, None, None).unwrap();
+            tx.send(h.0 as isize).unwrap();
+            let mut g = MSG::default();
+            while GetMessageW(&mut g, None, 0, 0).as_bool() {
+                if g.message == WM_APP {
+                    tx.send(0).unwrap();
+                    dormindo.recv().unwrap();
+                }
+            }
+            let _ = DestroyWindow(h);
+        });
+        let h = HWND(rx.recv().unwrap() as _);
+        // Num PC ocupado a resposta pode demorar; só não pode nunca vir.
+        let volta = || (0..100).any(|_| responde(h));
+        assert!(volta());
+        unsafe { PostMessageW(Some(h), WM_APP, WPARAM(0), LPARAM(0)) }.unwrap();
+        rx.recv().unwrap();
+        assert!(!responde(h) && !unsafe { IsHungAppWindow(h) }.as_bool());
+        acordar.send(()).unwrap();
+        assert!(volta());
+        unsafe { PostMessageW(Some(h), WM_QUIT, WPARAM(0), LPARAM(0)) }.unwrap();
+        programa.join().unwrap();
+        // Uma que já fechou, ou nenhuma na frente.
+        assert!(!responde(h) && !responde(HWND::default()));
+    }
     #[test]
     fn contas_com_escala() {
         let t = Tela { monitor: 0, r: RECT { left: -1920, top: 100, right: 0, bottom: 1180 }, dpi: 144 };

@@ -123,7 +123,8 @@ pub fn fazer(k: &Chave) -> Result<Pixels> {
         let _ = DeleteObject(b.into());
         r
     };
-    let r = do_shell();
+    // O Windows guarda as miniaturas que faz; as dos testes não ficam no PC de ninguém.
+    let r = if cfg!(test) { Err(Error::empty()) } else { do_shell() };
     // Formatos que o Windows abre, mas para os quais ninguém registrou miniatura.
     if r.is_err() && !k.icone && Tipo::de_nome(&k.caminho.to_string_lossy()) == Tipo::Imagem {
         return imagem::abrir_arquivo(&caminho, Some(k.lado));
@@ -137,5 +138,31 @@ mod testes {
     #[test]
     fn degraus() {
         assert_eq!([degrau(20.0), degrau(52.0), degrau(54.0), degrau(430.0), degrau(5000.0)], [48, 48, 96, 768, 768]);
+    }
+    /// Cheio, sai primeiro o que não aparece há mais tempo, e nunca o que está na tela. A conta do que está guardado tem de bater sempre.
+    #[test]
+    fn cheio_esquece_o_que_nao_aparece() {
+        let mut m = Miniaturas { fila: Fila::nova(), prontas: HashMap::new(), bytes: 0, quadro: 0, querem: vec![] };
+        let chave = |k: usize| Chave { caminho: format!(r"C:\{k}.jpg").into(), modif: 0, lado: 96, icone: false };
+        let pesada = || Some(Pixels { l: 1, a: 1, dados: vec![0; 4 << 20] });
+        for k in 0..60 {
+            m.comecar();
+            m.pegar(chave(0));
+            m.receber(chave(k), pesada());
+            // A mesma de novo troca a de antes, e uma que não deu certo quase não pesa.
+            m.receber(chave(k), pesada());
+            m.receber(chave(1000 + k), None);
+            assert_eq!(m.bytes, m.prontas.values().map(|g| g.bytes).sum::<usize>());
+            assert!(m.bytes <= TETO && m.prontas.contains_key(&chave(0)) && m.prontas.contains_key(&chave(k)), "{k}");
+        }
+        assert!(!m.prontas.contains_key(&chave(1)) && m.bytes > TETO / 2);
+        // Enquanto a maior não chega serve a menor, e a maior fica pedida.
+        m.comecar();
+        let maior = Chave { lado: 384, ..chave(59) };
+        m.pegar(maior.clone());
+        m.pegar(chave(59));
+        assert_eq!(m.querem, [maior]);
+        m.limpar();
+        assert!(m.bytes == 0 && m.prontas.is_empty());
     }
 }

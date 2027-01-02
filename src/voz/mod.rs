@@ -212,6 +212,7 @@ mod testes {
     }
     #[test]
     fn vai_e_volta() {
+        crate::tela::preferencias_de_teste();
         let antes = Voz::ler();
         let v = Voz { ligado: true, pacote: Some("fr-de".into()), lingua: Some("fr".into()), onde: Onde::Placa, microfone: Some("m".into()), espera: 0 };
         v.gravar();

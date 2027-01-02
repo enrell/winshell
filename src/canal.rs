@@ -6,7 +6,7 @@ use std::{
     ffi::OsString,
     fs::File,
     os::windows::{ffi::OsStringExt, fs::OpenOptionsExt},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering::*},
     time::Duration,
 };
@@ -132,6 +132,16 @@ unsafe fn minha_conta() -> Result<String> {
     let _ = LocalFree(Some(HLOCAL(p.0 as _)));
     Ok(s)
 }
+/// O mesmo caminho com os nomes por extenso. Quem é aberto por um nome curto do DOS (`C:\Users\FULANO~1`, comum na pasta temporária) se apresenta por
+/// ele. Só troca cada nome pelo seu, no lugar: atalhos de pasta não são seguidos, porque quem chama poderia apontar um deles para cá.
+fn por_extenso(c: &Path) -> PathBuf {
+    let c16 = HSTRING::from(c.as_os_str());
+    let mut b = vec![0u16; 1024];
+    match unsafe { GetLongPathNameW(&c16, Some(&mut b)) } as usize {
+        n if n > 0 && n < b.len() => PathBuf::from(OsString::from_wide(&b[..n])),
+        _ => c.to_path_buf(),
+    }
+}
 unsafe fn e_ele(canal: HANDLE, clientes: &[&str]) -> bool {
     let mut pid = 0;
     if GetNamedPipeClientProcessId(canal, &mut pid).is_err() {
@@ -141,15 +151,40 @@ unsafe fn e_ele(canal: HANDLE, clientes: &[&str]) -> bool {
     let (mut b, mut n) = ([0u16; 1024], 1024);
     let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
     let _ = CloseHandle(h);
-    let quem = PathBuf::from(OsString::from_wide(&b[..n as usize]));
-    let Ok(eu) = std::env::current_exe() else { return false };
-    r.is_ok() && clientes.iter().any(|c| quem.as_os_str().eq_ignore_ascii_case(eu.with_file_name(c)))
+    if r.is_err() {
+        return false;
+    }
+    let quem = por_extenso(Path::new(&OsString::from_wide(&b[..n as usize])));
+    let Ok(eu) = std::env::current_exe().map(|e| por_extenso(&e)) else { return false };
+    clientes.iter().any(|c| quem.as_os_str().eq_ignore_ascii_case(eu.with_file_name(c)))
 }
 
 #[cfg(test)]
 mod testes {
     use super::*;
     use std::io::{Read, Write};
+    #[test]
+    fn nome_curto_e_o_mesmo_lugar() {
+        let d = std::env::temp_dir().join(format!("winshell canal comprido {}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("Programa com nome comprido.exe");
+        std::fs::write(&p, b"x").unwrap();
+        let p = por_extenso(&p);
+        let mut b = [0u16; 1024];
+        let n = unsafe { GetShortPathNameW(&HSTRING::from(p.as_os_str()), Some(&mut b)) } as usize;
+        let curto = PathBuf::from(OsString::from_wide(&b[..n]));
+        // Há discos sem nomes curtos; neles os dois já são iguais.
+        assert_eq!(por_extenso(&curto), p, "{}", curto.display());
+        // O que não existe fica como veio.
+        assert_eq!(por_extenso(&d.join("nao ha.exe")), d.join("nao ha.exe"));
+        // Um atalho de pasta não leva a comparação para outro lugar.
+        let desvio = d.with_extension("desvio");
+        if std::os::windows::fs::symlink_dir(&d, &desvio).is_ok() {
+            assert_ne!(por_extenso(&desvio.join("Programa com nome comprido.exe")), p);
+            std::fs::remove_dir(&desvio).unwrap();
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
     /// Um canal de verdade, neste processo: o programa certo entra; um com outro nome é recusado.
     #[test]
     fn so_entra_quem_e_esperado() {

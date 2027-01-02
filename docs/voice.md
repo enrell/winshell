@@ -5,11 +5,11 @@ There are two ways to speak, and both work at the same time:
 - **Hold** `Ctrl` `Space`, speak, release.
 - **Tap** the right `Alt`, speak, tap it again. Nothing to hold, so it suits longer texts.
 
-Either way the text goes where the cursor is, in any program, when you finish. `Esc` throws it away. A strip at the bottom of the screen shows what it's hearing.
+Either way the text goes where the cursor is, in any program, when you finish. `Esc` throws it away. A strip at the bottom of the screen shows what it's hearing. A wireless headset can take a second to open its microphone: the strip only says it's listening once it is.
 
 If you only want one of them, leave the other without a shortcut in Settings.
 
-On keyboards where the right `Alt` is `AltGr`, it still types its characters: a tap only counts when no other key is pressed and it's shorter than 0.4 s. `Esc` belongs to winshell only while it's listening. After a minute without a new word, or 15 minutes in all, it finishes by itself and writes what it heard, so a forgotten microphone doesn't stay open.
+On keyboards where the right `Alt` is `AltGr`, it still types its characters: a tap only counts when no other key is pressed and it's shorter than 0.4 s. `Esc` belongs to winshell only while it's listening. After a minute without a new word, or 15 minutes in all, it finishes by itself and writes what it heard, so a forgotten microphone doesn't stay open. Holding the keys, the limit is 5 minutes: nobody holds them that long, so they must have got stuck.
 
 Turn it on in Settings, **Voice typing**. The first time, it downloads a voice model of about 40 MB. The keys, the languages, the microphone and what runs it can be changed there.
 
@@ -23,7 +23,7 @@ One phrase is in one language: mixing two in the same phrase doesn't work.
 
 ## Privacy
 
-What you say is recognized on this PC and never saved. The microphone is open only while the strip is listening, and Windows shows its icon meanwhile. The only connection is the download of the model, from [Hugging Face](https://huggingface.co/TelegramMessenger/TinyASR), always the same revision and checked against a SHA-256 in the code. The text is typed, not pasted: what you had copied stays there.
+What you say is recognized on this PC and never saved. The microphone is open only while the strip is listening, and Windows shows its icon meanwhile. The only connection is the download of the model, from [Hugging Face](https://huggingface.co/TelegramMessenger/TinyASR), always the same revision and checked against a SHA-256 in the code. The text is typed, not pasted: what you had copied stays there. Only when there is nowhere to type it does it go to the clipboard, marked to stay out of the clipboard history, winshell's and Windows' own.
 
 ## What runs it
 

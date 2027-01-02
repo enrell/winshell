@@ -35,6 +35,7 @@ To change your choices or remove it, go to Windows Settings, **Apps**, **Install
 | `Win` `V` | What you copied |
 | Hold `Ctrl` `Space`, or tap the right `Alt` | Type with your voice, once turned on in Settings |
 | `Print Screen`, or `Win` `Shift` `S` | Capture part of the screen; with `Win` `Print Screen`, all of it |
+| `Win` `Shift` `R` | Record the screen; again to stop |
 | `Win` `A` / `Win` `N` | Quick settings / notifications |
 | `Win` `Tab` | See every open window at once |
 | `Win` `W` | Close the window in use |
@@ -135,6 +136,10 @@ The screen freezes, you pick an area, a window or everything, then crop, draw, w
 
 ![Screen capture](docs/images/capture.png)
 
+Switch to **Video** at the top, or press `Win` `Shift` `R`, to record instead: a piece of the screen, a window or the whole monitor, with the PC's sound and your microphone if you like. A small bar pauses and stops it. The video is saved in **Videos\Screen Recordings** and already copied, ready to paste into WhatsApp or Telegram, and in a format Instagram and X accept: MP4 with H.264 and AAC, 30 frames a second, up to 1920 pixels on the long side.
+
+![Screen recording](docs/images/record.png)
+
 ### And the rest
 **Images** views and edits photos, **Notes** is a text editor that keeps a file's encoding and line endings, and **Startup** lists everything that starts with the PC, without changing anything.
 
@@ -142,12 +147,12 @@ The screen freezes, you pick an area, a window or everything, then crop, draw, w
 
 ## Good to know
 
-- This is an early release. It runs every day on its author's PC, on one monitor. Only the main monitor gets the bar, the Dock and arranged windows.
+- This is an early release. It runs every day on its author's PC, on one monitor. Only the main monitor gets the bar, the Dock and arranged windows. On the others windows stay loose: drag one there, or keep moving it sideways with Win + Shift + arrow.
 - Explorer still runs, hidden, taking care of the desktop, notifications and startup programs. If winshell ever crashes, the Windows bar comes back by itself.
 - The macOS layout can't move other programs' menus to the top bar, change their buttons, or group windows like Stage Manager.
 - The *Open file* dialog in other programs belongs to Windows and can't be replaced.
 - The player uses the decoders Windows has. A format Windows doesn't know won't play, and picture-based subtitles (Blu-ray, DVD) don't show. Text subtitles lose their special styling.
-- Screen capture takes pictures, not video.
+- Recording covers one monitor at a time. The N editions of Windows need Microsoft's Media Feature Pack for it. If the privacy settings don't let programs remove it, and on Windows Server, Windows draws a yellow frame around the monitor being recorded; it isn't part of the video.
 - winshell itself never runs as administrator. Two tiny helpers do, only when needed: one moves administrator windows, the other reads temperatures. [Why, and what they can't do](docs/architecture.md#administrator).
 - Processor temperature needs an Intel CPU and the [PawnIO](https://pawnio.eu) driver, which you install separately, or MSI Afterburner open.
 

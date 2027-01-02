@@ -71,6 +71,7 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, r: Ret) {
             }
         }
         q.soltar();
+        super::seguir_foco(q, e, k, d, y0);
         q.barra_rolagem(k, d);
         return;
     }
@@ -104,5 +105,28 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, r: Ret) {
         q.d.fim_transformar();
         clique_bandeja(e, k, &s);
         q.dica(&s, &dica);
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    /// O que se lê em cada ícone: a dica dele; sem ela, o programa; sem nada, uma frase nossa.
+    #[test]
+    fn todo_icone_tem_nome() {
+        let mut e = Estado::novo(false, true);
+        crate::amostra::por(&mut e);
+        for (dica, chave, diz) in [
+            ("Volume: 38%\nSpeakers", r"c:\x\som.exe|1", "Volume: 38%"),
+            ("  Espaços  ", "", "Espaços"),
+            ("\n", r"c:\programas\meu programa\nuvem.exe|{guid}", "nuvem"),
+            ("", "nuvem.exe|7", "nuvem"),
+            ("", r"c:\pasta\|7", "Ícone sem nome"),
+            ("", "|", "Ícone sem nome"),
+            ("", "", "Ícone sem nome"),
+        ] {
+            (e.bandeja.icones[0].dica, e.bandeja.icones[0].chave) = (dica.into(), chave.into());
+            assert_eq!(nome(&e, 0), diz, "{dica:?} {chave:?}");
+        }
     }
 }

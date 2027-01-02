@@ -30,11 +30,36 @@ unsafe fn preferencias_de_prova() {
     let ok = RegLoadAppKeyW(&HSTRING::from(a.as_os_str()), &mut k, KEY_ALL_ACCESS.0, 0, None).is_ok() && RegOverridePredefKey(HKEY_CURRENT_USER, Some(k)).is_ok();
     assert!(ok, "preferências de prova");
 }
+/// Para os testes automáticos: as preferências deste processo passam a ficar em um arquivo temporário só dele, e não no registro de quem roda.
+/// SAFETY: a chave fica aberta até o processo acabar, e nunca é fechada aqui.
+#[cfg(debug_assertions)]
+pub fn preferencias_de_teste() {
+    RAIZ_DE_TESTE.get_or_init(|| {
+        let pasta = std::env::temp_dir().join("winshell-testes");
+        let _ = std::fs::create_dir_all(&pasta);
+        // Sobras de processos que já acabaram; as de quem ainda roda o Windows não deixa apagar.
+        for a in std::fs::read_dir(&pasta).into_iter().flatten().flatten() { let _ = std::fs::remove_file(a.path()); }
+        let mut k = HKEY::default();
+        let r = unsafe { RegLoadAppKeyW(&HSTRING::from(pasta.join(format!("{}.hiv", std::process::id())).as_os_str()), &mut k, KEY_ALL_ACCESS.0, 0, None) };
+        assert!(r.is_ok(), "preferências de teste: {r:?}");
+        k.0 as isize
+    });
+}
+#[cfg(debug_assertions)]
+static RAIZ_DE_TESTE: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+/// Onde as preferências ficam: a sua conta, ou o arquivo dos testes.
+fn raiz() -> HKEY {
+    #[cfg(debug_assertions)]
+    if let Some(k) = RAIZ_DE_TESTE.get() { return HKEY(*k as _); }
+    HKEY_CURRENT_USER
+}
 /// Primeira chamada de cada programa: nenhuma DLL é procurada na pasta do programa nem na pasta atual.
 pub fn iniciar() -> Result<HINSTANCE> { unsafe {
     #[cfg(debug_assertions)]
     preferencias_de_prova();
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)?; let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    // Perguntar por um leitor de cartão vazio devolve um erro em vez de abrir a janela "Insira um disco".
+    { use windows::Win32::System::Diagnostics::Debug::*; SetErrorMode(SetErrorMode(SEM_FAILCRITICALERRORS) | SEM_FAILCRITICALERRORS); }
     let _ = InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES });
     // O Windows ainda não documenta menus escuros; sem esta função eles só ficam claros. 1 = seguir o tema do sistema.
     if let Ok(u) = LoadLibraryW(w!("uxtheme.dll")) { if let Some(f) = GetProcAddress(u, PCSTR(135 as _)) { let f: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(f); f(1); } }
@@ -78,7 +103,7 @@ pub fn menu_escuro(h: HWND, m: u32, w: WPARAM, l: LPARAM, c: Cores) -> Option<LR
 /// Preferências do próprio programa, em `HKCU\Software\winshell\<nome>`. Nada fora dessa chave é gravado.
 pub struct Preferencias(HKEY);
 impl Preferencias {
-    pub fn abrir(nome: &str) -> Option<Self> { /* Compilações de teste guardam à parte: não mexem no que você escolheu. */ let teste; let nome = if cfg!(debug_assertions) { teste = format!("Teste\\{nome}"); teste.as_str() } else { nome }; let mut k = HKEY::default(); unsafe { RegCreateKeyExW(HKEY_CURRENT_USER, &HSTRING::from(format!(r"Software\winshell\{nome}")), None, None, REG_OPTION_NON_VOLATILE, KEY_QUERY_VALUE | KEY_SET_VALUE, None, &mut k, None) }.is_ok().then_some(Self(k)) }
+    pub fn abrir(nome: &str) -> Option<Self> { /* Compilações de teste guardam à parte: não mexem no que você escolheu. */ let teste; let nome = if cfg!(debug_assertions) { teste = format!("Teste\\{nome}"); teste.as_str() } else { nome }; let mut k = HKEY::default(); unsafe { RegCreateKeyExW(raiz(), &HSTRING::from(format!(r"Software\winshell\{nome}")), None, None, REG_OPTION_NON_VOLATILE, KEY_QUERY_VALUE | KEY_SET_VALUE, None, &mut k, None) }.is_ok().then_some(Self(k)) }
     pub fn ler(&self, n: &str) -> Option<Vec<u8>> { unsafe { let n = HSTRING::from(n); let mut t = 0; RegQueryValueExW(self.0, &n, None, None, None, Some(&mut t)).ok().ok()?; if t > 65536 { return None; } let mut b = vec![0; t as usize]; RegQueryValueExW(self.0, &n, None, None, Some(b.as_mut_ptr()), Some(&mut t)).ok().ok()?; b.truncate(t as usize); Some(b) } }
     pub fn numero(&self, n: &str) -> Option<u32> { Some(u32::from_le_bytes(self.ler(n)?.try_into().ok()?)) }
     pub fn texto(&self, n: &str) -> Option<String> { let b = self.ler(n)?; Some(String::from_utf16(&b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect::<Vec<_>>()).ok()?) }
@@ -87,10 +112,25 @@ impl Preferencias {
     pub fn gravar_numero(&self, n: &str, v: u32) { self.gravar(n, REG_DWORD, &v.to_le_bytes()); }
     pub fn gravar_texto(&self, n: &str, v: &str) { self.gravar(n, REG_SZ, &largo(v).iter().flat_map(|c| c.to_le_bytes()).collect::<Vec<_>>()); }
     /// O Windows traz de volta para a tela uma posição que não existe mais.
-    pub fn gravar_janela(&self, h: HWND) { unsafe { let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() }; if GetWindowPlacement(h, &mut p).is_ok() { self.gravar("Janela", REG_BINARY, std::slice::from_raw_parts(&p as *const _ as *const u8, size_of::<WINDOWPLACEMENT>())); } } }
+    pub fn gravar_janela(&self, h: HWND) { let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() }; if unsafe { GetWindowPlacement(h, &mut p) }.is_ok() { self.gravar_lugar(&p); } }
+    /// Para uma janela em tela cheia, que volta ao lugar de antes dela.
+    pub fn gravar_lugar(&self, p: &WINDOWPLACEMENT) { self.gravar("Janela", REG_BINARY, unsafe { std::slice::from_raw_parts(p as *const _ as *const u8, size_of::<WINDOWPLACEMENT>()) }); }
     /// Põe a janela, ainda escondida, no lugar guardado. Devolve se ela estava maximizada. Quem chama decide como mostrar.
     pub fn lugar_da_janela(&self, h: HWND) -> bool { unsafe { let Some(b) = self.ler("Janela").filter(|b| b.len() == size_of::<WINDOWPLACEMENT>()) else { return false }; let mut p: WINDOWPLACEMENT = std::ptr::read_unaligned(b.as_ptr() as _); p.length = b.len() as u32; let m = p.showCmd == SW_SHOWMAXIMIZED.0 as u32 || p.flags.contains(WPF_RESTORETOMAXIMIZED) && p.showCmd == SW_SHOWMINIMIZED.0 as u32; p.showCmd = SW_HIDE.0 as u32; let _ = SetWindowPlacement(h, &p); m } }
     pub fn por_janela(&self, h: HWND) { unsafe { if let Some(b) = self.ler("Janela").filter(|b| b.len() == size_of::<WINDOWPLACEMENT>()) { let mut p: WINDOWPLACEMENT = std::ptr::read_unaligned(b.as_ptr() as _); p.length = b.len() as u32; if p.showCmd != SW_SHOWMAXIMIZED.0 as u32 { p.showCmd = SW_HIDE.0 as u32; } let _ = SetWindowPlacement(h, &p); } } }
+    /// A mesma chave, só se ela já existir.
+    pub fn existente(nome: &str) -> Option<Self> { let teste = if cfg!(debug_assertions) { r"Teste\" } else { "" }; let mut k = HKEY::default(); unsafe { RegOpenKeyExW(raiz(), &HSTRING::from(format!(r"Software\winshell\{teste}{nome}")), None, KEY_QUERY_VALUE, &mut k) }.is_ok().then_some(Self(k)) }
+    /// Copia para cá os valores de outra chave que ainda não existem nesta: o que já foi escolhido aqui vale mais.
+    pub fn trazer(&self, de: &Self) { unsafe {
+        let (mut nome, mut dados) = (vec![0u16; 16384], vec![0u8; 65536]);
+        for i in 0.. {
+            let (mut n, mut tam, mut tipo) = (nome.len() as u32, dados.len() as u32, 0);
+            let r = RegEnumValueW(de.0, i, Some(PWSTR(nome.as_mut_ptr())), &mut n, None, Some(&mut tipo), Some(dados.as_mut_ptr()), Some(&mut tam));
+            if r == ERROR_MORE_DATA { continue; } if r.is_err() { break; }
+            if RegQueryValueExW(self.0, PCWSTR(nome.as_ptr()), None, None, None, None).is_ok() { continue; }
+            let _ = RegSetValueExW(self.0, PCWSTR(nome.as_ptr()), None, REG_VALUE_TYPE(tipo), Some(&dados[..tam as usize]));
+        }
+    } }
 }
 impl Drop for Preferencias { fn drop(&mut self) { unsafe { let _ = RegCloseKey(self.0); } } }
 
@@ -136,3 +176,53 @@ pub fn elevado_a_toa() -> bool { unsafe {
     if elevado(GetCurrentProcess()) != Some(true) { return false; } let mut pid = 0; GetWindowThreadProcessId(GetShellWindow(), Some(&mut pid)); if pid == 0 { return false; }
     let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false }; let e = elevado(p); let _ = CloseHandle(p); e == Some(false)
 } }
+
+/// O nome que só um programa de cada tem. Vale enquanto existir.
+pub struct Unico(HANDLE);
+impl Drop for Unico { fn drop(&mut self) { unsafe { let _ = CloseHandle(self.0); } } }
+/// `None`: outro igual está de pé e ficou com o pedido. Ele pode estar nascendo, ainda sem janela para ouvir, ou de saída: por uns instantes se
+/// insiste, e quem chega fica com o lugar do que saiu.
+pub fn unico(nome: PCWSTR, entregar: impl Fn() -> bool) -> Option<Unico> {
+    for _ in 0..40 {
+        let (u, outro) = unsafe {
+            // Sem o nome não há como saber: melhor abrir dois do que nenhum.
+            let Ok(m) = CreateMutexW(None, false, nome) else { return Some(Unico(HANDLE::default())) };
+            let outro = GetLastError() == ERROR_ALREADY_EXISTS; (Unico(m), outro)
+        };
+        if !outro { return Some(u); }
+        drop(u);
+        if entregar() { return None; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    None
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+    #[test]
+    fn trazer_so_completa_o_que_falta() {
+        preferencias_de_teste();
+        let chave = |n: &str| Preferencias::abrir(&format!("{n} {:?}", std::thread::current().id())).unwrap();
+        let (velha, nova) = (chave("antes"), chave("depois"));
+        velha.gravar_numero("Painel", 0); velha.gravar_numero("Ocultos", 1); velha.gravar_texto("Colunas", "1;2");
+        nova.gravar_numero("Painel", 1); nova.gravar_texto("Fixadas", "");
+        nova.trazer(&velha);
+        assert_eq!((nova.numero("Painel"), nova.numero("Ocultos"), nova.texto("Colunas")), (Some(1), Some(1), Some("1;2".into())));
+        assert_eq!(nova.texto("Fixadas"), Some(String::new()));
+    }
+    #[test]
+    fn um_programa_de_cada() {
+        let nome = HSTRING::from(format!("Local\\winshell-teste-{}", std::process::id())); let n = PCWSTR(nome.as_ptr());
+        let primeiro = unico(n, || panic!("não há a quem entregar"));
+        assert!(primeiro.is_some());
+        // O segundo insiste até a janela do primeiro ouvir, e sai.
+        let vezes = Cell::new(0);
+        assert!(unico(n, || { vezes.set(vezes.get() + 1); vezes.get() == 3 }).is_none()); assert_eq!(vezes.get(), 3);
+        // Quem estava de saída larga o nome: o que chegou fica com ele, e o próximo volta a encontrar alguém.
+        let saindo = RefCell::new(primeiro);
+        let segundo = unico(n, || { saindo.borrow_mut().take(); false });
+        assert!(segundo.is_some()); assert!(unico(n, || true).is_none());
+    }
+}

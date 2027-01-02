@@ -1,15 +1,22 @@
 //! Cria e abre arquivos .zip, inclusive com mais de 4 GB e com acentos nos nomes. Nomes de dentro do .zip são tratados
 //! como suspeitos: nada é gravado fora da pasta de destino, e a marca de "veio da internet" passa para cada arquivo.
 use winshell::deflate::*;
-use super::{enderecos::nome_livre, fundo::*, itens::*, listar};
+use super::{
+    enderecos::{nome_livre, numerar},
+    fundo::*,
+    itens::*,
+    listar,
+    operacoes::{renomear_sem_trocar, EM_USO, JA_EXISTE},
+};
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
 use windows::Win32::{
-    Foundation::FILETIME,
+    Foundation::{E_ACCESSDENIED, FILETIME},
     Globalization::{MultiByteToWideChar, CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS},
     Storage::FileSystem::{FileTimeToLocalFileTime, GetDiskFreeSpaceExW, LocalFileTimeToFileTime},
     System::WindowsProgramming::{DosDateTimeToFileTime, FileTimeToDosDateTime},
@@ -80,27 +87,48 @@ fn guardar_puro(n: &str) -> bool {
                 .contains(&e.to_ascii_lowercase().as_str())
         })
 }
-/// Põe arquivos e pastas em um .zip novo. Devolve quantos arquivos entraram. Se parar no meio, não deixa resto.
-pub fn compactar(itens: &[PathBuf], zip: &Path, passo: Passo) -> Result<usize, Erro> {
+/// Põe arquivos e pastas em um .zip novo. Devolve quantos arquivos entraram e onde ele ficou. Se parar no meio, não deixa resto.
+pub fn compactar(itens: &[PathBuf], zip: &Path, parar: &Parar, passo: Passo) -> Result<(usize, PathBuf), Erro> {
     let mut lista: Vec<(PathBuf, String, Item)> = vec![];
+    // Da busca vêm itens de pastas diferentes com o mesmo nome: um ganha um número, que não toma o nome de nenhum outro.
+    let trazidos: HashSet<String> = itens.iter().filter_map(|p| Some(p.file_name()?.to_string_lossy().to_lowercase())).collect();
+    let mut dados = HashSet::new();
     for p in itens {
         let i = Item::de_caminho(p).map_err(|e| falha(&p.to_string_lossy(), e))?;
-        let nome = i.nome.clone();
-        juntar(p, nome, i, &mut lista, 0)?;
-        if !passo(0, 0, "") {
-            return Err(Erro::Cancelado);
-        }
+        let nome = numerar(&i.nome, i.pasta, |n| {
+            let c = n.to_lowercase();
+            dados.contains(&c) || (n != i.nome && trazidos.contains(&c))
+        });
+        dados.insert(nome.to_lowercase());
+        juntar(p, nome, i, parar, &mut lista, 0)?;
     }
     let total: u64 = lista.iter().map(|x| x.2.tam).sum();
-    let nome_zip = zip.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let f = fs::OpenOptions::new().write(true).create_new(true).open(longo(zip)).map_err(|e| falha(&nome_zip, e))?;
-    let r = escrever(f, &lista, total, passo);
+    let (onde, nome) = (zip.parent().unwrap_or(zip), zip.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    // Só vira .zip quando está inteiro: se o PC desligar no meio, ninguém confia no que sobrou.
+    let meio = onde.join(nome_livre(onde, &format!("{nome}.tmp"), false));
+    let f = fs::OpenOptions::new().write(true).create_new(true).open(longo(&meio)).map_err(|e| falha(&nome, e))?;
+    let r = escrever(f, &lista, total, passo).and_then(|n| Ok((n, dar_nome(&meio, onde, &nome)?)));
     if r.is_err() {
-        let _ = fs::remove_file(longo(zip));
+        let _ = fs::remove_file(longo(&meio));
     }
     r
 }
-fn juntar(p: &Path, nome: String, i: Item, v: &mut Vec<(PathBuf, String, Item)>, nivel: u32) -> Result<(), Erro> {
+/// O nome de verdade, ou o próximo livre, se outro programa o tomou enquanto isso.
+fn dar_nome(meio: &Path, onde: &Path, nome: &str) -> Result<PathBuf, Erro> {
+    let desde = Instant::now();
+    loop {
+        let z = onde.join(nome_livre(onde, nome, false));
+        match renomear_sem_trocar(meio, &z) {
+            Ok(()) => return Ok(z),
+            // O antivírus costuma abrir o que acabou de ser gravado, e solta logo.
+            Err(e) if [JA_EXISTE, EM_USO, E_ACCESSDENIED].contains(&e.code()) && desde.elapsed() < Duration::from_secs(3) => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(Erro::Falha(nome.into(), texto_do_erro(&e).to_lowercase())),
+        }
+    }
+}
+fn juntar(p: &Path, nome: String, i: Item, parar: &Parar, v: &mut Vec<(PathBuf, String, Item)>, nivel: u32) -> Result<(), Erro> {
     let pasta = i.pasta;
     v.push((p.into(), nome.clone(), i));
     // Atalhos de pasta podem dar voltas; 128 níveis passam de qualquer pasta de verdade.
@@ -108,17 +136,19 @@ fn juntar(p: &Path, nome: String, i: Item, v: &mut Vec<(PathBuf, String, Item)>,
         return Ok(());
     }
     let mut filhos = vec![];
-    listar::pasta(p, &Parar::default(), &mut |i| {
+    listar::pasta(p, parar, &mut |i| {
         filhos.push(i);
         true
     })
     .map_err(|e| Erro::Falha(nome.clone(), texto_do_erro(&e).to_lowercase()))?;
+    if parar.parou() {
+        return Err(Erro::Cancelado);
+    }
     for f in filhos {
-        let ponte = f.atrib & windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT.0 != 0;
-        if f.pasta && ponte {
+        if f.pasta && f.ponte {
             continue;
         }
-        juntar(&p.join(&f.nome), format!("{nome}/{}", f.nome), f, v, nivel + 1)?;
+        juntar(&p.join(&f.nome), format!("{nome}/{}", f.nome), f, parar, v, nivel + 1)?;
     }
     Ok(())
 }
@@ -128,6 +158,10 @@ fn escrever(f: File, lista: &[(PathBuf, String, Item)], total: u64, passo: Passo
     let mut feito = 0u64;
     for (p, nome, i) in lista {
         let e = |e| falha(&i.nome, e);
+        // Pastas e arquivos vazios não passam pelo aviso de dentro da leitura.
+        if !passo(feito, total, &i.nome) {
+            return Err(Erro::Cancelado);
+        }
         let mut n = nome.replace('\\', "/").into_bytes();
         if i.pasta {
             n.push(b'/');
@@ -308,11 +342,15 @@ fn indice(f: &mut File) -> io::Result<Vec<Achada>> {
     f.seek(SeekFrom::Start(tam - cauda))?;
     let mut b = vec![];
     f.take(cauda).read_to_end(&mut b)?;
-    let i = (0..b.len().saturating_sub(21))
-        .rev()
-        .find(|i| b[*i..].starts_with(b"PK\x05\x06"))
+    // O comentário do fim pode ter dentro dele até esta marca: a certa é a que fecha a conta.
+    let marcas = || (0..b.len().saturating_sub(21)).rev().filter(|i| b[*i..].starts_with(b"PK\x05\x06"));
+    let i = marcas()
+        .find(|i| n16(&b, i + 20).is_ok_and(|c| i + 22 + c as usize == b.len()))
+        .or_else(|| marcas().next())
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, t!("it isn't a .zip file")))?;
     let (mut n, mut t, mut onde) = (n16(&b, i + 10)?, n32(&b, i + 12)?, n32(&b, i + 16)?);
+    // Nem todo programa passa para 64 bits quando precisa: aí a contagem dá a volta, e só o resto dela vale.
+    let mut volta = 1 << 16;
     if i >= 20 && b[i - 20..].starts_with(b"PK\x06\x07") {
         f.seek(SeekFrom::Start(n64(&b, i - 12)?))?;
         let mut c = [0u8; 56];
@@ -320,7 +358,7 @@ fn indice(f: &mut File) -> io::Result<Vec<Achada>> {
         if !c.starts_with(b"PK\x06\x06") {
             return Err(estragado());
         }
-        (n, t, onde) = (n64(&c, 32)?, n64(&c, 40)?, n64(&c, 48)?);
+        (n, t, onde, volta) = (n64(&c, 32)?, n64(&c, 40)?, n64(&c, 48)?, u64::MAX);
     }
     if onde.checked_add(t).is_none_or(|f| f > tam) {
         return Err(estragado());
@@ -330,10 +368,7 @@ fn indice(f: &mut File) -> io::Result<Vec<Achada>> {
     f.take(t).read_to_end(&mut c)?;
     let mut v = Vec::with_capacity(n.min(100_000) as usize);
     let mut i = 0;
-    while (v.len() as u64) < n {
-        if c.get(i..i + 4) != Some(b"PK\x01\x02") {
-            return Err(estragado());
-        }
+    while c.get(i..i + 4) == Some(b"PK\x01\x02") {
         let (ln, lx, lc) = (n16(&c, i + 28)? as usize, n16(&c, i + 30)? as usize, n16(&c, i + 32)? as usize);
         let bruto = c.get(i + 46..i + 46 + ln).ok_or_else(estragado)?;
         let marcas = n16(&c, i + 8)? as u16;
@@ -367,6 +402,9 @@ fn indice(f: &mut File) -> io::Result<Vec<Achada>> {
         v.push(e);
         i += 46 + ln + lx + lc;
     }
+    if v.len() as u64 % volta != n {
+        return Err(estragado());
+    }
     Ok(v)
 }
 /// Programas antigos gravam o nome na página de código do DOS.
@@ -381,7 +419,7 @@ fn nome_de(b: &[u8], utf8: bool) -> String {
         }
     }
 }
-/// O caminho de dentro do .zip, só se ficar mesmo dentro do destino.
+/// O caminho de dentro do .zip, só se ficar mesmo dentro do destino. Vazio é o próprio destino.
 fn seguro(nome: &str) -> Option<PathBuf> {
     let mut p = PathBuf::new();
     if nome.starts_with(['/', '\\']) {
@@ -404,7 +442,7 @@ fn seguro(nome: &str) -> Option<PathBuf> {
         }
         p.push(s);
     }
-    (p.components().count() > 0).then_some(p)
+    Some(p)
 }
 /// Não deixa um arquivo escrever mais do que prometeu: é assim que as "bombas" enchem o disco.
 struct Teto<'a> {
@@ -451,12 +489,26 @@ pub fn extrair(zip: &Path, para: &Path, passo: Passo) -> Result<usize, Erro> {
     if total > livre {
         return Err(diz(&tf!("it needs {} free on the disk"; tamanho(total))));
     }
+    let mut itens = vec![];
+    for x in v {
+        let Some(p) = seguro(&x.nome) else { return Err(Erro::Falha(x.nome, t!("it points outside the folder; nothing was extracted").into())) };
+        if !x.pasta && p.as_os_str().is_empty() {
+            return Err(e(estragado()));
+        }
+        itens.push((p, x));
+    }
     // Quando tudo já está em uma pasta com o mesmo nome, não cria uma dentro da outra.
     let raiz = zip.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let tira = v.iter().all(|e| e.nome.split(['/', '\\']).next().is_some_and(|p| p.to_lowercase() == raiz) && (e.pasta || e.nome.contains(['/', '\\'])));
+    let nela = |p: &Path, pasta: bool| {
+        let mut c = p.components();
+        c.next().is_none_or(|c| c.as_os_str().to_string_lossy().to_lowercase() == raiz) && (pasta || c.next().is_some())
+    };
+    if itens.iter().all(|(p, x)| nela(p, x.pasta)) {
+        itens.iter_mut().for_each(|(p, _)| *p = p.components().skip(1).collect());
+    }
     let zona = fs::read(fluxo(zip)).ok();
     fs::create_dir(longo(para)).map_err(e)?;
-    let r = tirar_todos(&mut f, &v, para, tira, total, zona.as_deref(), passo);
+    let r = tirar_todos(&mut f, &itens, para, total, zona.as_deref(), passo);
     if r.is_err() {
         let _ = fs::remove_dir_all(longo(para));
     }
@@ -467,15 +519,14 @@ fn fluxo(p: &Path) -> PathBuf {
     c.push(":Zone.Identifier");
     c.into()
 }
-fn tirar_todos(f: &mut File, v: &[Achada], para: &Path, tira: bool, total: u64, zona: Option<&[u8]>, passo: Passo) -> Result<usize, Erro> {
+fn tirar_todos(f: &mut File, v: &[(PathBuf, Achada)], para: &Path, total: u64, zona: Option<&[u8]>, passo: Passo) -> Result<usize, Erro> {
     let (mut feito, mut n) = (0, 0);
-    for x in v {
-        let Some(mut p) = seguro(&x.nome) else { return Err(Erro::Falha(x.nome.clone(), t!("it points outside the folder; nothing was extracted").into())) };
-        if tira {
-            p = p.components().skip(1).collect();
+    for (p, x) in v {
+        if !passo(feito, total, &x.nome) {
+            return Err(Erro::Cancelado);
         }
         let e = |e| falha(&x.nome, e);
-        let alvo = para.join(&p);
+        let alvo = para.join(p);
         if x.pasta {
             fs::create_dir_all(longo(&alvo)).map_err(e)?;
             continue;
@@ -507,15 +558,15 @@ fn tirar_todos(f: &mut File, v: &[Achada], para: &Path, tira: bool, total: u64, 
         if w.crc.valor() != x.crc || w.resta != 0 {
             return Err(e(estragado()));
         }
+        // A data por último: gravar a marca da internet conta como mexer no arquivo.
+        if let Some(z) = zona {
+            let _ = fs::write(fluxo(&alvo), z);
+        }
         if let Some(t) = hora_de(x.hora) {
             let _ = w.w.get_ref().set_modified(t);
         }
         feito += w.n;
         n += 1;
-        drop(w);
-        if let Some(z) = zona {
-            let _ = fs::write(fluxo(&alvo), z);
-        }
     }
     Ok(n)
 }
@@ -532,6 +583,7 @@ fn hora_de(h: u32) -> Option<SystemTime> {
 #[cfg(test)]
 mod testes {
     use super::*;
+    use crate::operacoes::provas::Mesa;
     fn base(n: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("winshell-zip-{n}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
@@ -546,7 +598,7 @@ mod testes {
     fn vai_e_volta() {
         let d = base("volta");
         let z = d.join("coisas.zip");
-        assert_eq!(compactar(&[d.join("coisas"), d.join("solto.md")], &z, &mut |_, _, _| true), Ok(3));
+        assert_eq!(compactar(&[d.join("coisas"), d.join("solto.md")], &z, &Parar::default(), &mut |_, _, _| true), Ok((3, z.clone())));
         assert!(z.metadata().unwrap().len() < 2000);
         fs::write(fluxo(&z), "[ZoneTransfer]\nZoneId=3\n").unwrap();
         assert_eq!(extrair(&z, &d.join("saida"), &mut |_, _, _| true), Ok(3));
@@ -557,7 +609,7 @@ mod testes {
         assert!(dif("coisas/foto.jpg", "saida/coisas/foto.jpg") <= 2 * SEGUNDO);
         // Uma pasta só, com o nome do .zip: não repete.
         fs::remove_file(&z).unwrap();
-        compactar(&[d.join("coisas")], &z, &mut |_, _, _| true).unwrap();
+        compactar(&[d.join("coisas")], &z, &Parar::default(), &mut |_, _, _| true).unwrap();
         extrair(&z, &d.join("de novo"), &mut |_, _, _| true).unwrap();
         assert!(d.join("de novo/foto.jpg").exists());
         fs::remove_dir_all(d).unwrap();
@@ -566,9 +618,9 @@ mod testes {
     fn cancelar_nao_deixa_resto() {
         let d = base("cancela");
         let z = d.join("a.zip");
-        assert_eq!(compactar(&[d.join("coisas")], &z, &mut |f, _, _| f == 0), Err(Erro::Cancelado));
+        assert_eq!(compactar(&[d.join("coisas")], &z, &Parar::default(), &mut |f, _, _| f == 0), Err(Erro::Cancelado));
         assert!(!z.exists());
-        compactar(&[d.join("coisas")], &z, &mut |_, _, _| true).unwrap();
+        compactar(&[d.join("coisas")], &z, &Parar::default(), &mut |_, _, _| true).unwrap();
         assert_eq!(extrair(&z, &d.join("s"), &mut |f, _, _| f == 0), Err(Erro::Cancelado));
         assert!(!d.join("s").exists());
         // Um byte trocado no meio dos dados é percebido.
@@ -583,9 +635,247 @@ mod testes {
         assert!(matches!(extrair(&z, &d.join("s"), &mut |_, _, _| true), Err(Erro::Falha(_, m)) if m.contains("não é")));
         fs::remove_dir_all(d).unwrap();
     }
+    fn por_no_zip(m: &Mesa, v: &[&str]) -> Result<usize, Erro> {
+        let v: Vec<PathBuf> = v.iter().map(|n| m.join(n)).collect();
+        compactar(&v, &m.join("x.zip"), &Parar::default(), &mut |_, _, _| true).map(|x| x.0)
+    }
+    fn tirar(m: &Mesa) -> Result<usize, Erro> {
+        extrair(&m.join("x.zip"), &m.join("saida"), &mut |_, _, _| true)
+    }
+    /// Um arquivo de um .zip montado à mão, para mentir onde for preciso.
+    #[derive(Clone)]
+    struct Mao {
+        nome: Vec<u8>,
+        dados: Vec<u8>,
+        marcas: u16,
+        metodo: u16,
+        fora: u32,
+        crc: u32,
+        elo: bool,
+    }
+    fn mao(nome: &str, dados: &str) -> Mao {
+        let mut crc = Crc::novo();
+        crc.somar(dados.as_bytes());
+        Mao { nome: nome.into(), dados: dados.into(), marcas: 1 << 11, metodo: 0, fora: dados.len() as u32, crc: crc.valor(), elo: false }
+    }
+    /// Tudo de 1º de janeiro de 2024. `conta` é quantos o fim diz que são.
+    fn a_mao(z: &Path, v: &[Mao], conta: u16, comentario: &[u8]) {
+        let (mut b, mut c) = (vec![], vec![]);
+        for x in v {
+            let onde = b.len() as u32;
+            let mut meio: Vec<u8> = [20, x.marcas, x.metodo].into_iter().flat_map(u16::to_le_bytes).collect();
+            meio.extend([0x5821_0000, x.crc, x.dados.len() as u32, x.fora, x.nome.len() as u32].into_iter().flat_map(u32::to_le_bytes));
+            b.extend([b"PK\x03\x04", &meio[..], &x.nome, &x.dados].concat());
+            let (feito, atributos) = if x.elo { (3, 0xa1ff_0000) } else { (0, 0x20) };
+            c.extend([b"PK\x01\x02\x14", &[feito][..], &meio, &[0; 6], &u32::to_le_bytes(atributos), &onde.to_le_bytes(), &x.nome].concat());
+        }
+        let fim = [c.len() as u32, b.len() as u32].into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>();
+        let (conta, sobra) = (conta.to_le_bytes(), (comentario.len() as u16).to_le_bytes());
+        fs::write(z, [&b[..], &c, b"PK\x05\x06\0\0\0\0", &conta, &conta, &fim, &sobra, comentario].concat()).unwrap();
+    }
+    /// Sem ZIP64, a contagem do fim só tem 16 bits: 65.543 arquivos aparecem como 7, e só 7 eram extraídos, sem aviso.
+    #[test]
+    fn mais_arquivos_do_que_a_contagem_diz() {
+        let m = Mesa::nova("zip conta", &[]);
+        let z = m.join("x.zip");
+        a_mao(&z, &vec![mao("a.txt", "x"); 65_543], 7, b"");
+        assert_eq!(indice(&mut File::open(&z).unwrap()).unwrap().len(), 65_543);
+        for conta in [2, 4] {
+            a_mao(&z, &[mao("a.txt", "1"), mao("b.txt", "2"), mao("c.txt", "3")], conta, b"");
+            assert!(matches!(tirar(&m), Err(Erro::Falha(..))), "{conta}");
+            assert!(!m.join("saida").exists());
+        }
+    }
+    #[test]
+    fn comentario_com_a_marca_do_fim() {
+        let m = Mesa::nova("zip comentario", &[]);
+        a_mao(&m.join("x.zip"), &[mao("a.txt", "1")], 1, b"feito por mim PK\x05\x06 com 22 letras depois da marca");
+        assert_eq!(tirar(&m), Ok(1));
+        // Com lixo depois do fim, ainda abre.
+        a_mao(&m.join("x.zip"), &[mao("a.txt", "1")], 1, b"");
+        let b = fs::read(m.join("x.zip")).unwrap();
+        fs::write(m.join("x.zip"), [&b[..], b"\r\n"].concat()).unwrap();
+        fs::remove_dir_all(m.join("saida")).unwrap();
+        assert_eq!(tirar(&m), Ok(1));
+    }
+    /// Da busca vêm itens de pastas diferentes com o mesmo nome. Os dois iam com o mesmo nome, e um cobria o outro ao extrair.
+    #[test]
+    fn dois_itens_de_mesmo_nome_no_zip() {
+        let m = Mesa::nova(
+            "zip nomes",
+            &[("a/nota.txt", "de a"), ("b/NOTA.txt", "de b"), ("c/nota (2).txt", "de c"), ("a/fotos/1.txt", "fotos de a"), ("b/fotos/1.txt", "fotos de b")],
+        );
+        assert_eq!(por_no_zip(&m, &["a/nota.txt", "b/NOTA.txt", "c/nota (2).txt", "a/fotos", "b/fotos"]), Ok(5));
+        let mut f = File::open(m.join("x.zip")).unwrap();
+        let mut nomes: Vec<String> = indice(&mut f).unwrap().into_iter().map(|x| x.nome.to_lowercase()).collect();
+        nomes.sort();
+        nomes.dedup();
+        assert_eq!(nomes.len(), 7, "{nomes:?}");
+        assert_eq!(tirar(&m), Ok(5));
+        let mut v: Vec<String> = m.ver().iter().filter(|l| l.starts_with("saida")).filter_map(|l| Some(l.split_once('=')?.1.to_string())).collect();
+        v.sort();
+        assert_eq!(v, ["de a", "de b", "de c", "fotos de a", "fotos de b"]);
+    }
+    /// `tar -a -cf x.zip .` põe um "./" na frente de tudo.
+    #[test]
+    fn zip_que_comeca_em_ponto_barra() {
+        let m = Mesa::nova("zip ponto", &[]);
+        a_mao(&m.join("x.zip"), &[mao("./", ""), mao("./a.txt", "1"), mao("./sub/", ""), mao("./sub/b.txt", "2")], 4, b"");
+        assert_eq!(tirar(&m), Ok(2));
+        assert_eq!(fs::read_to_string(m.join("saida/a.txt")).unwrap() + &fs::read_to_string(m.join("saida/sub/b.txt")).unwrap(), "12");
+        // Mesmo assim, a pasta com o nome do .zip não se repete.
+        fs::remove_dir_all(m.join("saida")).unwrap();
+        a_mao(&m.join("x.zip"), &[mao("./", ""), mao("./X/", ""), mao("./X/a.txt", "1")], 3, b"");
+        assert_eq!(tirar(&m), Ok(1));
+        assert!(m.join("saida/a.txt").exists());
+        // Um arquivo sem nome não tem para onde ir: melhor avisar.
+        fs::remove_dir_all(m.join("saida")).unwrap();
+        a_mao(&m.join("x.zip"), &[mao("a.txt", "1"), mao(".", "2")], 2, b"");
+        assert!(tirar(&m).is_err() && !m.join("saida").exists());
+    }
+    /// A marca de "veio da internet" mexe na data do arquivo: gravada por último, tudo parecia de hoje.
+    #[test]
+    fn a_data_de_dentro_do_zip_vale() {
+        let m = Mesa::nova("zip data", &[]);
+        a_mao(&m.join("x.zip"), &[mao("a.txt", "1")], 1, b"");
+        for (zona, para) in [(false, "sem"), (true, "com")] {
+            if zona {
+                fs::write(fluxo(&m.join("x.zip")), "[ZoneTransfer]\nZoneId=3\n").unwrap();
+            }
+            extrair(&m.join("x.zip"), &m.join(para), &mut |_, _, _| true).unwrap();
+            let a = m.join(para).join("a.txt");
+            let quando = fs::metadata(&a).unwrap().modified().unwrap().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
+            // 2024-01-01, com um dia de folga para o fuso.
+            assert!(quando.abs_diff(1_704_067_200) <= 86_400, "{para}: {quando}");
+            assert_eq!(fs::read_to_string(fluxo(&a)).is_ok(), zona);
+        }
+    }
+    #[test]
+    fn o_que_nao_se_pode_abrir_nao_deixa_nada() {
+        let m = Mesa::nova("zip recusa", &[]);
+        let bom = mao("bom.txt", "bom");
+        let casos = [
+            ("senha", Mao { marcas: 1, ..mao("a.txt", "1") }),
+            ("método", Mao { metodo: 12, ..mao("a.txt", "1") }),
+            ("promete menos", Mao { fora: 2, ..mao("a.txt", "12345") }),
+            ("promete mais", Mao { fora: 9, ..mao("a.txt", "12345") }),
+            ("soma", Mao { crc: 1, ..mao("a.txt", "1") }),
+            ("para fora", mao("../fora.txt", "1")),
+            ("para fora pelo meio", mao("a/../../fora.txt", "1")),
+            ("dados que não abrem", Mao { metodo: 8, ..mao("a.txt", "isto não é deflate") }),
+        ];
+        for (qual, x) in casos {
+            a_mao(&m.join("x.zip"), &[bom.clone(), x], 2, b"");
+            assert!(matches!(tirar(&m), Err(Erro::Falha(..))), "{qual}");
+            assert_eq!(fs::read_dir(&*m).unwrap().count(), 1, "{qual}");
+            assert!(!m.parent().unwrap().join("fora.txt").exists());
+        }
+        // Atalhos de Linux ficam de fora, e maiúsculas não fazem um cobrir o outro.
+        a_mao(&m.join("x.zip"), &[mao("A.txt", "1"), mao("a.txt", "2"), Mao { elo: true, ..mao("elo", "/etc") }], 3, b"");
+        assert_eq!(tirar(&m), Ok(2));
+        assert_eq!(fs::read_to_string(m.join("saida/a (2).txt")).unwrap(), "2");
+    }
+    /// Mais de 65.535 itens pedem o fim de 64 bits.
+    #[test]
+    fn contagem_de_64_bits() {
+        let m = Mesa::nova("zip 64", &[]);
+        let z = m.join("x.zip");
+        let pasta = Item { pasta: true, ..Default::default() };
+        let lista: Vec<_> = (0..65_600).map(|n| (PathBuf::new(), format!("p{n}"), pasta.clone())).collect();
+        escrever(File::create(&z).unwrap(), &lista, 0, &mut |_, _, _| true).unwrap();
+        let v = indice(&mut File::open(&z).unwrap()).unwrap();
+        assert!(v.len() == 65_600 && v.iter().all(|x| x.pasta) && v[65_599].nome == "p65599/");
+    }
+    /// Enquanto não está pronto, o .zip não tem o nome de um .zip: se o PC desligar no meio, ninguém acha que está inteiro.
+    #[test]
+    fn so_ganha_o_nome_quando_esta_pronto() {
+        let m = Mesa::nova("zip nome", &[("a.txt", "1"), ("b.txt", "2")]);
+        let z = m.join("x.zip");
+        let mut vistos = 0;
+        let r = compactar(&[m.join("a.txt"), m.join("b.txt")], &z, &Parar::default(), &mut |_, _, _| {
+            vistos += 1;
+            assert!(!z.exists());
+            true
+        });
+        assert!(r == Ok((2, z.clone())) && vistos > 0);
+        // Outro programa fez um arquivo com esse nome enquanto isso: os dois ficam.
+        fs::remove_file(&z).unwrap();
+        let r = compactar(&[m.join("a.txt")], &z, &Parar::default(), &mut |_, _, _| fs::write(&z, "de outro").is_ok());
+        assert_eq!(r, Ok((1, m.join("x (2).zip"))));
+        assert_eq!(fs::read_to_string(&z).unwrap(), "de outro");
+        assert_eq!(fs::read_dir(&*m).unwrap().count(), 4);
+    }
+    #[test]
+    fn cancelar_enquanto_ainda_olha_as_pastas() {
+        let m = Mesa::nova("zip cancela", &[("raiz/a.txt", "1"), ("raiz/sub/b.txt", "2")]);
+        let p = Parar::default();
+        p.parar();
+        let mut passos = 0;
+        let r = compactar(&[m.join("raiz")], &m.join("x.zip"), &p, &mut |_, _, _| {
+            passos += 1;
+            true
+        });
+        assert_eq!((r, passos), (Err(Erro::Cancelado), 0));
+        assert!(!m.join("x.zip").exists());
+    }
+    /// Um nome qualquer nunca sai do destino, e sempre é um nome que o Windows aceita.
+    #[test]
+    fn nomes_ao_acaso_ficam_dentro() {
+        let pedacos = ["..", ".", "/", "\\", "a", " ", "...", "C:", "con", "nul.txt", ":", "é", "\0", "x.", "*", "aux", "~", "\u{202e}", "\n"];
+        let mut n = 7u64;
+        for _ in 0..20_000 {
+            let mut nome = String::new();
+            for _ in 0..=n >> 40 & 7 {
+                n = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                nome += pedacos[(n >> 33) as usize % pedacos.len()];
+            }
+            n = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let Some(p) = seguro(&nome) else { continue };
+            for c in p.components() {
+                let std::path::Component::Normal(c) = c else { panic!("{nome:?} virou {p:?}") };
+                let c = c.to_string_lossy();
+                assert!(super::super::enderecos::nome_invalido(&c).is_none() && !c.ends_with(['.', ' ']) && !c.contains(|c| c < ' '), "{nome:?} virou {p:?}");
+            }
+        }
+    }
+    /// Bytes trocados ao acaso: ou abre, ou avisa sem deixar nada; nunca trava nem grava fora.
+    #[test]
+    fn estragado_de_qualquer_jeito() {
+        let m = Mesa::nova("zip ao acaso", &[("raiz/a.txt", "um texto que se repete, que se repete, que se repete"), ("raiz/sub/b.txt", "outro")]);
+        por_no_zip(&m, &["raiz"]).unwrap();
+        let certo = fs::read(m.join("x.zip")).unwrap();
+        let mut n = 11u64;
+        for volta in 0..120 {
+            let mut b = certo.clone();
+            for _ in 0..=volta % 4 {
+                n = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let i = (n >> 33) as usize % b.len();
+                b[i] = (n >> 25) as u8;
+            }
+            if volta % 9 == 0 {
+                b.truncate((n >> 33) as usize % certo.len());
+            }
+            fs::write(m.join("x.zip"), b).unwrap();
+            if tirar(&m).is_ok() {
+                fs::remove_dir_all(m.join("saida")).unwrap();
+            }
+            let mut v: Vec<_> = fs::read_dir(&*m).unwrap().flatten().map(|e| e.file_name()).collect();
+            v.sort();
+            assert_eq!(v, ["raiz", "x.zip"], "volta {volta}");
+        }
+    }
+    /// As pastas do OneDrive têm a mesma marca de um atalho de pasta, e ficavam de fora sem ninguém avisar.
+    #[test]
+    fn pastas_do_onedrive_entram() {
+        let m = crate::operacoes::provas::com_onedrive("zip onedrive");
+        assert_eq!(por_no_zip(&m, &["raiz"]), Ok(3));
+        assert_eq!(extrair(&m.join("x.zip"), &m.join("saida"), &mut |_, _, _| true), Ok(3));
+        assert_eq!(fs::read_to_string(m.join("saida/raiz/Documentos/2026/nota.txt")).unwrap(), "6789");
+        assert!(m.join("saida/raiz/Documentos").is_dir() && !m.join("saida/raiz/Documentos/volta").exists());
+    }
     #[test]
     fn nomes_perigosos() {
-        for n in ["../x", "a/../../x", "/x", "\\\\casa\\x", "a\\..\\..\\b", "", "/", "."] {
+        for n in ["../x", "a/../../x", "/x", "\\\\casa\\x", "a\\..\\..\\b", "./../x", "//", ".."] {
             assert_eq!(seguro(n), None, "{n}");
         }
         assert_eq!(seguro("C:/Windows/x"), Some(PathBuf::from("C_\\Windows\\x")));

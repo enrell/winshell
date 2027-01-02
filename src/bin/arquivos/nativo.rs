@@ -1,15 +1,16 @@
 //! O que pedimos ao próprio Windows: abrir, "abrir com", propriedades, o menu completo do botão direito, ejetar.
 //! `unsafe` aqui: objetos do shell e um menu nativo. O menu em uso fica guardado só enquanto está aberto.
-use super::{enderecos::*, fundo::*, itens::*, operacoes::*, transferencia};
+use super::{enderecos::*, fundo::*, itens::*, operacoes::*, transferencia, vigia};
 use std::{
     cell::RefCell,
+    ffi::OsStr,
     path::{Path, PathBuf},
 };
 use windows::{
     core::*,
     Win32::{
         Foundation::*,
-        System::Com::*,
+        System::{Com::*, Shutdown::*},
         UI::{Shell::*, WindowsAndMessaging::*},
     },
 };
@@ -119,8 +120,20 @@ unsafe fn executar(dono: HWND, verbo: PCWSTR, arquivo: &HSTRING, parametros: PCW
     };
     ShellExecuteExW(&mut e)
 }
+/// Nos testes e nas fotos nada sai daqui para outro programa. As provas anotam o que sairia.
+pub fn de_mentira(_o_que: impl FnOnce() -> String) -> bool {
+    #[cfg(test)]
+    super::provas::anotar(_o_que());
+    transferencia::em_teste()
+}
+fn nomes(v: &[Alvo]) -> String {
+    v.iter().map(|i| i.nome.as_str()).collect::<Vec<_>>().join(", ")
+}
 /// Abre com o programa padrão, fora da linha da janela: alguns programas demoram a responder.
 pub fn abrir(itens: Vec<Alvo>, dono: isize, canal: Canal) {
+    if de_mentira(|| format!("abrir {}", nomes(&itens))) {
+        return;
+    }
     trabalhar("abrir", move || {
         for i in itens {
             if winshell::padroes::abrir(&i.caminho) {
@@ -156,10 +169,15 @@ pub struct Programa {
     pub nome: String,
     chave: String,
 }
+/// O que decide os programas de um arquivo: o que vem depois do último ponto, mesmo que o nome comece por ele, como em `.gitignore`.
+pub fn terminacao(p: &Path) -> String {
+    let n = p.file_name().unwrap_or_default().to_string_lossy();
+    n.rsplit_once('.').map(|e| e.1.to_lowercase()).unwrap_or_default()
+}
 fn com_programas<T>(p: &Path, mut f: impl FnMut(&IAssocHandler, Programa) -> Option<T>) -> Option<T> {
-    let e = p.extension()?;
+    let e = Some(terminacao(p)).filter(|e| !e.is_empty())?;
     unsafe {
-        let l = SHAssocEnumHandlers(&HSTRING::from(format!(".{}", e.to_string_lossy())), ASSOC_FILTER_RECOMMENDED).ok()?;
+        let l = SHAssocEnumHandlers(&HSTRING::from(format!(".{e}")), ASSOC_FILTER_RECOMMENDED).ok()?;
         loop {
             let mut h = [None];
             let mut n = 0;
@@ -180,6 +198,11 @@ fn com_programas<T>(p: &Path, mut f: impl FnMut(&IAssocHandler, Programa) -> Opt
 pub fn programas(p: PathBuf, canal: Canal) {
     trabalhar("programas", move || {
         let mut v: Vec<Programa> = vec![];
+        if cfg!(test) {
+            // Os de verdade são os que a pessoa instalou.
+            canal.mandar(Novidade::Programas(p, vec![Programa { nome: "Leitor".into(), chave: "leitor".into() }]));
+            return;
+        }
         com_programas(&p, |_, g| {
             if v.len() < 10 && !v.iter().any(|x| x.nome == g.nome) {
                 v.push(g);
@@ -190,6 +213,9 @@ pub fn programas(p: PathBuf, canal: Canal) {
     });
 }
 pub fn abrir_com(itens: Vec<Alvo>, qual: Programa, canal: Canal) {
+    if de_mentira(|| format!("abrir {} com {}", nomes(&itens), qual.nome)) {
+        return;
+    }
     trabalhar("abrir com", move || {
         let Some(i) = itens.first() else { return };
         let r = com_programas(&i.caminho, |h, g| (g.chave == qual.chave).then(|| transferencia::dados(&itens).and_then(|d| unsafe { h.Invoke(&d) })));
@@ -208,16 +234,33 @@ pub fn propriedades(p: Punho, itens: &[Alvo]) -> Result<()> {
         SHMultiFileProperties(&transferencia::dados(itens)?, 0)
     }
 }
-/// Windows Terminal, se houver, ou o PowerShell, já na pasta. O caminho vai como pasta de trabalho, nunca como texto de comando.
+/// O Windows Terminal, onde a Loja o põe ou no PATH, e por último o PowerShell. Sempre com o caminho inteiro: só com o nome, o Windows procura
+/// primeiro na pasta aberta, e um `wt.exe` baixado ali rodaria.
+fn terminais(path: &OsStr) -> Vec<(PathBuf, PCWSTR)> {
+    let da_loja = pasta_conhecida(&FOLDERID_LocalAppData).map(|p| p.join(r"Microsoft\WindowsApps"));
+    let onde = da_loja.into_iter().chain(std::env::split_paths(path)).filter(|p| p.is_absolute());
+    // O da Loja é um atalho especial, que só se lê sem seguir.
+    let wt = onde.map(|p| p.join("wt.exe")).filter(|p| p.symlink_metadata().is_ok()).map(|p| (p, w!("-d .")));
+    let ps = pasta_conhecida(&FOLDERID_System).map(|p| (p.join(r"WindowsPowerShell\v1.0\powershell.exe"), w!("-NoExit")));
+    wt.chain(ps).collect()
+}
+/// Abre um terminal já na pasta. O caminho vai como pasta de trabalho, nunca como texto de comando.
 pub fn terminal(pasta: &Path) -> Result<()> {
     let em = HSTRING::from(pasta);
-    unsafe {
-        let r = executar(HWND::default(), PCWSTR::null(), &HSTRING::from("wt.exe"), w!("-d ."), PCWSTR(em.as_ptr()), None, 0);
-        r.or_else(|_| executar(HWND::default(), PCWSTR::null(), &HSTRING::from("powershell.exe"), w!("-NoExit"), PCWSTR(em.as_ptr()), None, 0))
+    let mut r = Err(ERROR_FILE_NOT_FOUND.to_hresult().into());
+    for (quem, como) in terminais(&std::env::var_os("PATH").unwrap_or_default()) {
+        r = unsafe { executar(HWND::default(), PCWSTR::null(), &HSTRING::from(quem.as_path()), como, PCWSTR(em.as_ptr()), None, 0) };
+        if r.is_ok() {
+            break;
+        }
     }
+    r
 }
 /// Abre no Explorer do Windows, que sabe pedir a permissão que falta.
 pub fn no_explorer(alvo: &str) -> Result<()> {
+    if de_mentira(|| format!("abrir no Explorer {alvo}")) {
+        return Ok(());
+    }
     let mut b = [0u16; 260];
     let n = unsafe { windows::Win32::System::SystemInformation::GetWindowsDirectoryW(Some(&mut b)) } as usize;
     let mut c = std::process::Command::new(format!(r"{}\explorer.exe", String::from_utf16_lossy(&b[..n.min(260)])));
@@ -225,7 +268,12 @@ pub fn no_explorer(alvo: &str) -> Result<()> {
 }
 /// Pede ao Windows para soltar o disco e confere se ele saiu mesmo.
 pub fn ejetar(raiz: String, nome: String, canal: Canal) {
+    if de_mentira(|| format!("ejetar {raiz}")) {
+        return;
+    }
     trabalhar("ejetar", move || {
+        // Uma aba aberta no disco seguraria ele.
+        let _licenca = vigia::dar_licenca(vec![PathBuf::from(&raiz)]);
         let r = unsafe {
             (|| {
                 let i = item_shell(&raiz, None)?;
@@ -268,24 +316,50 @@ pub fn ejetar(raiz: String, nome: String, canal: Canal) {
         }));
     });
 }
-/// Cria um atalho para cada item dentro da pasta. Devolve o que nasceu.
-pub fn atalhos(itens: &[Alvo], pasta: &Path) -> Result<Vec<PathBuf>> {
-    let mut v = vec![];
-    for i in itens {
-        let n = &i.nome[..if i.pasta { i.nome.len() } else { tamanho_base(&i.nome) }];
-        let p = pasta.join(nome_livre(pasta, &format!("{n}.lnk"), false));
-        unsafe {
-            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-            l.SetPath(&HSTRING::from(i.caminho.as_path()))?;
-            l.cast::<IPersistFile>()?.Save(&HSTRING::from(p.as_path()), true)?;
-        }
-        v.push(p);
+/// Cria um atalho para o item dentro da pasta. Devolve o que nasceu.
+pub fn atalho(i: &Alvo, pasta: &Path) -> Result<PathBuf> {
+    let n = &i.nome[..if i.pasta { i.nome.len() } else { tamanho_base(&i.nome) }];
+    let p = pasta.join(nome_livre(pasta, &format!("{n}.lnk"), false));
+    unsafe {
+        let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        l.SetPath(&HSTRING::from(i.caminho.as_path()))?;
+        l.cast::<IPersistFile>()?.Save(&HSTRING::from(p.as_path()), true)?;
     }
-    Ok(v)
+    Ok(p)
 }
 
 /// Mensagem com que o Windows conta que um disco entrou ou saiu, ou que a Lixeira mudou.
 pub const MUDOU: u32 = WM_APP + 0x20;
+/// O relógio que espera o fim das operações para a janela sair. Os quadros não servem: minimizada, ela não tem nenhum.
+pub const SAIR: usize = 0x5a1;
+pub fn relogio_de_saida(p: Punho, sim: bool) {
+    if p.existe() {
+        unsafe {
+            if sim {
+                SetTimer(Some(p.h), SAIR, 100, None);
+            } else {
+                let _ = KillTimer(Some(p.h), SAIR);
+            }
+        }
+    }
+}
+/// O motivo que o Windows mostra a quem manda desligar com algo no meio. `None` tira.
+pub fn segurar_desligamento(p: Punho, motivo: Option<&str>) {
+    unsafe {
+        let _ = match motivo {
+            Some(m) => ShutdownBlockReasonCreate(p.h, &HSTRING::from(m)),
+            None => ShutdownBlockReasonDestroy(p.h),
+        };
+    }
+}
+/// Minimizada, a janela faria a pergunta a ninguém.
+pub fn levantar(p: Punho) {
+    unsafe {
+        if IsIconic(p.h).as_bool() {
+            let _ = ShowWindow(p.h, SW_RESTORE);
+        }
+    }
+}
 pub fn ouvir(p: Punho) -> u32 {
     if !p.existe() {
         return 0;
@@ -321,13 +395,33 @@ pub fn lixeira() -> Option<(u64, u64)> {
 mod testes {
     use super::*;
     #[test]
+    fn terminacoes() {
+        for (n, t) in [("a.TXT", "txt"), (".gitignore", "gitignore"), (".env.local", "local"), ("sem", ""), ("a.b.c", "c"), ("ponto.", ""), ("É.ÇÃ", "çã")] {
+            assert_eq!(terminacao(&Path::new(r"C:\v1.2").join(n)), t, "{n}");
+        }
+        assert_eq!(terminacao(Path::new(r"C:\")), "");
+    }
+    #[test]
     fn atalho_aponta_para_o_alvo() {
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         let d = std::env::temp_dir().join(format!("winshell-lnk-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        let v = atalhos(&[Alvo::de(Path::new(r"C:\Windows\win.ini"))], &d).unwrap();
-        assert_eq!(v, [d.join("win.lnk")]);
-        assert!(mesmo(&super::super::listar::alvo_do_atalho(&v[0]).unwrap(), Path::new(r"C:\Windows\win.ini")));
+        let p = atalho(&Alvo::de(Path::new(r"C:\Windows\win.ini")), &d).unwrap();
+        assert_eq!(p, d.join("win.lnk"));
+        assert!(mesmo(&super::super::listar::alvo_do_atalho(&p).unwrap(), Path::new(r"C:\Windows\win.ini")));
         std::fs::remove_dir_all(d).unwrap();
+    }
+    /// Só com o nome, o Windows procura primeiro na pasta aberta: um `wt.exe` baixado ali rodaria no lugar do terminal.
+    #[test]
+    fn o_terminal_nunca_vem_da_pasta_aberta() {
+        let m = provas::Mesa::nova("terminal", &[("baixados/wt.exe", ""), ("baixados/powershell.exe", ""), ("do PATH/wt.exe", ""), ("sem nada/", "")]);
+        let (daqui, path) = (m.caminho("baixados"), m.caminho("do PATH"));
+        let busca = [PathBuf::new(), ".".into(), "baixados".into(), m.caminho("sem nada"), path.clone()];
+        let v = terminais(&std::env::join_paths(busca).unwrap());
+        assert!(v.iter().all(|(p, _)| p.is_absolute() && !dentro(&daqui, p) && p.symlink_metadata().is_ok()), "{v:?}");
+        // Um terminal posto no PATH pela pessoa continua valendo, e o PowerShell do Windows é o último recurso.
+        assert!(v.iter().any(|(p, _)| *p == path.join("wt.exe")), "{v:?}");
+        let (ultimo, _) = v.last().unwrap();
+        assert!(ultimo.to_string_lossy().to_lowercase().ends_with(r"\system32\windowspowershell\v1.0\powershell.exe") && ultimo.is_file(), "{v:?}");
     }
 }

@@ -7,18 +7,51 @@ use winshell::{
     voz::{self, nome_da_lingua, nomes, pacotes, Onde, Situacao, Voz, ESPERAS},
 };
 
+/// Uma coisa só que muda. Ela vale sobre a configuração de agora: um menu pode ficar aberto enquanto o resto muda por outro lado.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Muda {
+    Ligado(bool),
+    /// `None`: descobre sozinho.
+    Lingua(Option<String>),
+    /// `None`: o do Windows.
+    Microfone(Option<String>),
+    Onde(Onde),
+    Espera(u32),
+}
+impl Muda {
+    fn em(self, c: &mut Voz) {
+        match self {
+            Muda::Ligado(x) => c.ligado = x,
+            Muda::Lingua(x) => c.lingua = x,
+            Muda::Microfone(x) => c.microfone = x,
+            Muda::Onde(x) => c.onde = x,
+            Muda::Espera(x) => c.espera = x,
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pedido {
-    Por(Box<Voz>),
+    Mudar(Muda),
     /// `None`: o pacote em uso.
     Baixar(Option<String>),
     Apagar,
 }
-/// O que a linha de execução do download conta.
+/// O que a linha de execução do download, ou a que apaga, conta.
 pub enum Passo {
     Baixando(f32),
     /// O pacote pedido, ou por que não deu.
     Fim(Option<String>, Result<(), String>),
+    Apagou(Result<(), String>),
+}
+/// Tenta de novo por um tempo: o serviço de voz ainda segura o modelo até saber que foi desligado.
+fn insistir(vezes: u32, pausa: std::time::Duration, mut f: impl FnMut() -> std::io::Result<()>) -> Result<(), String> {
+    for _ in 1..vezes {
+        if f().is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(pausa);
+    }
+    f().map_err(|e| e.to_string())
 }
 pub struct Mesa {
     pub cfg: Voz,
@@ -27,10 +60,11 @@ pub struct Mesa {
     falta: usize,
     ocupa: u64,
     pub baixando: Option<f32>,
+    apagando: bool,
 }
 impl Default for Mesa {
     fn default() -> Self {
-        let mut m = Mesa { cfg: Voz::ler(), situacao: Situacao::ler(), pronto: false, falta: 0, ocupa: 0, baixando: None };
+        let mut m = Mesa { cfg: Voz::ler(), situacao: Situacao::ler(), pronto: false, falta: 0, ocupa: 0, baixando: None, apagando: false };
         m.conferir();
         m
     }
@@ -43,7 +77,11 @@ impl Mesa {
         let cfg = Voz { ligado: !novo, pacote: Some("en-es-it-pt".into()), ..Default::default() };
         let falhou = (caso == "erro").then(|| "1".to_string());
         let placa = falhou.is_none().then(|| "Intel(R) UHD Graphics 770".to_string());
-        Mesa { cfg, situacao: Situacao { placa, driver: None, falhou }, pronto: !novo, falta: 38_016_698, ocupa: 44_155_000, baixando: (caso == "baixando").then_some(0.42) }
+        Mesa { cfg, situacao: Situacao { placa, driver: None, falhou }, pronto: !novo, falta: 38_016_698, ocupa: 44_155_000, baixando: (caso == "baixando").then_some(0.42), apagando: false }
+    }
+    #[cfg(test)]
+    pub fn de_teste(&mut self, ligado: bool, pronto: bool) {
+        (self.cfg.ligado, self.pronto) = (ligado, pronto);
     }
     fn conferir(&mut self) {
         let (d, p) = (voz::pasta(), self.cfg.pacote().0);
@@ -74,7 +112,7 @@ impl Ajustes {
     /// O disco e o registro são lidos ao entrar na página e ao voltar para a janela, não a cada quadro.
     pub fn ler_voz(&mut self) {
         if self.modo == Modo::Real {
-            self.voz = Mesa { baixando: self.voz.baixando, ..Default::default() };
+            self.voz = Mesa { baixando: self.voz.baixando, apagando: self.voz.apagando, ..Default::default() };
         }
     }
     fn gravar_voz(&mut self, q: &mut Quadro) {
@@ -90,17 +128,18 @@ impl Ajustes {
     }
     pub fn fazer_voz(&mut self, q: &mut Quadro, p: Pedido) {
         match p {
-            Pedido::Por(c) => {
+            Pedido::Mudar(m) => {
                 // Pedir a placa é dizer "tenta de novo".
-                if c.onde == Onde::Placa && self.voz.cfg.onde != Onde::Placa && self.voz.situacao.falhou.take().is_some() && self.modo == Modo::Real {
+                if m == Muda::Onde(Onde::Placa) && self.voz.cfg.onde != Onde::Placa && self.voz.situacao.falhou.take().is_some() && self.modo == Modo::Real {
                     let s = self.voz.situacao.clone();
                     q.depois("esquecer a falha", move |_| s.gravar());
                 }
-                self.voz.cfg = *c;
+                m.em(&mut self.voz.cfg);
                 self.gravar_voz(q);
             }
             Pedido::Baixar(nome) => {
-                if self.voz.baixando.is_some() {
+                // O grupo que já está em uso não é um pedido.
+                if self.voz.baixando.is_some() || self.voz.apagando || nome.as_deref() == Some(self.voz.cfg.pacote().0.nome) {
                     return;
                 }
                 self.voz.baixando = Some(0.0);
@@ -120,13 +159,15 @@ impl Ajustes {
             Pedido::Apagar => {
                 self.voz.cfg.ligado = false;
                 self.gravar_voz(q);
-                if self.modo == Modo::Real && escrita::permitido().is_ok() {
-                    if let Err(e) = voz::apagar() {
-                        return self.dizer(q.agora, e.to_string(), None);
+                match self.motor.as_ref().filter(|_| self.modo == Modo::Real && escrita::permitido().is_ok()) {
+                    Some(m) => {
+                        self.voz.apagando = true;
+                        m.canal.rodar(|c| {
+                            c.mandar(Novidade::Voz(Passo::Apagou(insistir(12, std::time::Duration::from_millis(250), voz::apagar))));
+                        });
                     }
-                    self.voz.conferir();
+                    None => self.passo_da_voz(q, Passo::Apagou(Ok(()))),
                 }
-                self.dizer(q.agora, t!("The voice model was removed"), None);
             }
         }
     }
@@ -139,18 +180,40 @@ impl Ajustes {
                     self.voz.conferir();
                     return self.dizer(q.agora, e, None);
                 }
+                // Trocar as línguas não liga quem estava desligado de propósito. O primeiro download é para usar.
+                let liga = nome.is_none() || self.voz.cfg.ligado || !self.voz.pronto;
                 if nome.is_some() {
                     self.voz.cfg.pacote = nome;
                     self.voz.cfg.lingua = None;
                 }
-                self.voz.cfg.ligado = true;
+                self.voz.cfg.ligado = liga;
                 self.gravar_voz(q);
+                if self.modo != Modo::Real {
+                    self.voz.pronto = true;
+                }
+                if !liga {
+                    return self.dizer(q.agora, t!("The languages are ready. Turn voice typing on to use them"), None);
+                }
                 let como = match self.teclas_da_voz() {
                     (Some(c), _) => tf!("Voice typing is on: hold {c} and speak", c = c.nome()),
                     (None, Some(c)) => tf!("Voice typing is on: tap {c} and speak", c = c.nome()),
                     (None, None) => t!("Voice typing is on. Choose the keys below").into(),
                 };
                 self.dizer(q.agora, como, None);
+            }
+            Passo::Apagou(r) => {
+                self.voz.apagando = false;
+                // Mesmo sem conseguir, parte do modelo pode ter saído: o que a página mostra vem do disco.
+                if self.modo == Modo::Real {
+                    self.voz.conferir();
+                } else {
+                    (self.voz.pronto, self.voz.ocupa) = (false, 0);
+                }
+                let t = match r {
+                    Ok(()) => t!("The voice model was removed").to_string(),
+                    Err(e) => tf!("Couldn't remove the voice model: {e}", e),
+                };
+                self.dizer(q.agora, t, None);
             }
         }
     }
@@ -241,16 +304,14 @@ impl Ajustes {
     // Linhas ---------------------------------------------------------------------------------------------------------
     pub fn linhas_voz(&mut self, q: &mut Quadro, l: &mut Linhas) {
         let c = self.voz.cfg.clone();
-        let mudar = |f: &dyn Fn(&mut Voz)| {
-            let mut n = c.clone();
-            f(&mut n);
-            Acao::Voz(Pedido::Por(Box::new(n)))
-        };
+        let mudar = |m: Muda| Acao::Voz(Pedido::Mudar(m));
         let (pacote, minha) = c.pacote();
 
         // Ligar, ou baixar antes.
         let nome = t!("Voice typing");
-        if let Some(v) = self.voz.baixando {
+        if self.voz.apagando {
+            l.linha(q, "ligar", nome, t!("Removing the voice model…"), 0.0);
+        } else if let Some(v) = self.voz.baixando {
             let li = l.linha(q, "ligar", nome, &tf!("Downloading the voice model: {}%. You can keep using the PC"; (v * 100.0) as u32), 180.0);
             if let Some(v) = l.vista() {
                 v.foca = 0;
@@ -266,7 +327,7 @@ impl Ajustes {
             };
             let li = l.linha(q, "ligar", nome, &como, 54.0);
             if l.chave(q, &li, nome, c.ligado) {
-                self.pedir(mudar(&|v| v.ligado = !v.ligado));
+                self.pedir(mudar(Muda::Ligado(!c.ligado)));
             }
         } else {
             let b = tf!("Download {} MB"; mega(self.voz.falta));
@@ -289,8 +350,7 @@ impl Ajustes {
             m.sort_by_key(|x| (x.1 != do_windows, x.0.to_lowercase()));
             let i = |(n, p): (String, &pacotes::Pacote)| {
                 let n = if n.chars().count() > 60 { tf!("{} and {} more"; nome_da_lingua(p.linguas[0]), p.linguas.len() - 1) } else { n };
-                let a = if p == pacote { mudar(&|_| {}) } else { Acao::Voz(Pedido::Baixar(Some(p.nome.into()))) };
-                ItemMenu::novo(&n, a).marcado(p == pacote)
+                ItemMenu::novo(&n, Acao::Voz(Pedido::Baixar(Some(p.nome.into())))).marcado(p == pacote)
             };
             self.menu = Some(Menu::de_botao(m.into_iter().map(i).collect(), li.ctl.centro(li.ctl.l, 40.0)));
         }
@@ -302,8 +362,8 @@ impl Ajustes {
             let sub = if fixa.is_some() { t!("Only this one. It gets short phrases right more often").to_string() } else { tf!("{auto}: it finds out which one you're speaking", auto) };
             let li = l.linha(q, "lingua", t!("Language you speak"), &sub, w);
             if l.seletor(q, &li, t!("Language you speak"), &v) {
-                let mut m = vec![ItemMenu::novo(&tf!("Automatic: {auto}", auto), mudar(&|v| v.lingua = None)).marcado(fixa.is_none())];
-                m.extend(pacote.linguas.iter().map(|x| ItemMenu::novo(&nome_da_lingua(x), mudar(&|v| v.lingua = Some(x.to_string()))).marcado(fixa == Some(*x))));
+                let mut m = vec![ItemMenu::novo(&tf!("Automatic: {auto}", auto), mudar(Muda::Lingua(None))).marcado(fixa.is_none())];
+                m.extend(pacote.linguas.iter().map(|x| ItemMenu::novo(&nome_da_lingua(x), mudar(Muda::Lingua(Some(x.to_string())))).marcado(fixa == Some(*x))));
                 self.menu = Some(Menu::de_botao(m, li.ctl.centro(li.ctl.l, 40.0)));
             }
         }
@@ -313,8 +373,8 @@ impl Ajustes {
         let w = q.largura_seletor(&v);
         let li = l.linha(q, "microfone", t!("Microphone"), t!("Open only while it's listening"), w);
         if l.seletor(q, &li, t!("Microphone"), &v) {
-            let mut m = vec![ItemMenu::novo(t!("Same as Windows"), mudar(&|v| v.microfone = None)).marcado(escolhida.is_none())];
-            m.extend(entradas.iter().map(|a| ItemMenu::novo(&a.nome, mudar(&|v| v.microfone = Some(a.id.clone()))).marcado(escolhida.is_some_and(|e| e.id == a.id))));
+            let mut m = vec![ItemMenu::novo(t!("Same as Windows"), mudar(Muda::Microfone(None))).marcado(escolhida.is_none())];
+            m.extend(entradas.iter().map(|a| ItemMenu::novo(&a.nome, mudar(Muda::Microfone(Some(a.id.clone())))).marcado(escolhida.is_some_and(|e| e.id == a.id))));
             self.menu = Some(Menu::de_botao(m, li.ctl.centro(li.ctl.l, 40.0)));
         }
 
@@ -336,21 +396,43 @@ impl Ajustes {
         let w = q.largura_segmentos(&o);
         let li = l.por(q, "onde", Ficha { titulo: t!("Where it runs"), sub: &sub, controle: w, erro: falhou, ..Default::default() });
         if let Some(i) = l.segmentos(q, &li, &o, c.onde as usize) {
-            self.pedir(mudar(&|v| v.onde = [Onde::Automatico, Onde::Placa, Onde::Processador][i]));
+            self.pedir(mudar(Muda::Onde([Onde::Automatico, Onde::Placa, Onde::Processador][i])));
         }
         let o = ESPERAS.map(|n| if n == 0 { t!("Never").to_string() } else { tf!("{n} min", n) });
         let o: Vec<&str> = o.iter().map(String::as_str).collect();
         let w = q.largura_segmentos(&o);
         let li = l.linha(q, "espera", t!("Free the memory after"), t!("The model takes about 100 MB while loaded. It comes back as you start to speak"), w);
         if let Some(i) = l.segmentos(q, &li, &o, ESPERAS.iter().position(|n| *n == c.espera).unwrap_or(1)) {
-            self.pedir(mudar(&|v| v.espera = ESPERAS[i]));
+            self.pedir(mudar(Muda::Espera(ESPERAS[i])));
         }
-        if self.voz.ocupa > 0 && self.voz.baixando.is_none() {
+        if self.voz.ocupa > 0 && self.voz.baixando.is_none() && !self.voz.apagando {
             let w = q.largura_botao(t!("Remove"));
             let li = l.linha(q, "apagar", t!("Voice model"), &tf!("{} on this PC. You can download it again"; tamanho(self.voz.ocupa as f64)), w);
             if l.botao(q, &li, t!("Remove")) {
                 self.pedir(Acao::Voz(Pedido::Apagar));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use std::{cell::Cell, io, time::Duration};
+    /// O serviço solta o modelo um instante depois de saber que foi desligado: a primeira recusa não é o fim.
+    #[test]
+    fn insiste_ate_o_modelo_ser_solto() {
+        let n = Cell::new(0);
+        let preso = |ate: u32| {
+            n.set(0);
+            let n = &n;
+            move || {
+                n.set(n.get() + 1);
+                if n.get() > ate { Ok(()) } else { Err(io::Error::from(io::ErrorKind::PermissionDenied)) }
+            }
+        };
+        assert!(insistir(5, Duration::ZERO, preso(0)).is_ok() && n.get() == 1);
+        assert!(insistir(5, Duration::ZERO, preso(4)).is_ok() && n.get() == 5);
+        assert!(insistir(5, Duration::ZERO, preso(5)).is_err_and(|e| !e.is_empty()) && n.get() == 5);
     }
 }

@@ -35,23 +35,26 @@ pub struct Historia {
     depois: Vec<Folha>,
     /// Quantos passos havia no último salvamento. `None` se ele se perdeu.
     salvo: Option<usize>,
+    /// O mesmo para o que está sendo gravado agora: enquanto isso, dá para continuar desenhando.
+    gravando: Option<usize>,
 }
 const PASSOS: usize = 200;
 impl Historia {
     pub fn nova(l: u32, a: u32) -> Historia {
-        Historia { folha: Folha { corte: ret(0.0, 0.0, l as f32, a as f32), marcas: vec![] }, antes: vec![], depois: vec![], salvo: Some(0) }
+        Historia { folha: Folha { corte: ret(0.0, 0.0, l as f32, a as f32), marcas: vec![] }, antes: vec![], depois: vec![], salvo: Some(0), gravando: None }
     }
     /// Chame antes de mudar a folha.
     pub fn guardar(&mut self) {
-        // Refazer some: se o que foi salvo estava lá, não há mais como voltar a ele.
-        if self.salvo.is_some_and(|s| s > self.antes.len()) {
-            self.salvo = None;
-        }
+        let n = self.antes.len();
         self.depois.clear();
         self.antes.push(self.folha.clone());
-        if self.antes.len() > PASSOS {
+        let cheia = self.antes.len() > PASSOS;
+        if cheia {
             self.antes.remove(0);
-            self.salvo = self.salvo.and_then(|s| s.checked_sub(1));
+        }
+        for s in [&mut self.salvo, &mut self.gravando] {
+            // Refazer some: se o que foi salvo estava lá, não há mais como voltar a ele.
+            *s = s.filter(|s| *s <= n).and_then(|s| if cheia { s.checked_sub(1) } else { Some(s) });
         }
     }
     pub fn desfazer(&mut self) -> bool {
@@ -70,7 +73,16 @@ impl Historia {
     pub fn mudou(&self) -> bool {
         self.salvo != Some(self.antes.len())
     }
+    /// A folha deste momento foi para a gravação.
+    pub fn gravar(&mut self) {
+        self.gravando = Some(self.antes.len());
+    }
+    /// A gravação acabou bem. O que foi feito depois que ela começou continua por salvar.
     pub fn salvei(&mut self) {
+        self.salvo = self.gravando.take();
+    }
+    /// As mudanças não interessam mais.
+    pub fn esquecer(&mut self) {
         self.salvo = Some(self.antes.len());
     }
     /// Joga fora o último passo, que não mudou nada.
@@ -307,6 +319,7 @@ mod testes {
         h.guardar();
         h.folha.marcas.push(m(Forma::Seta, (0.0, 0.0), (9.0, 9.0)));
         assert!(h.mudou());
+        h.gravar();
         h.salvei();
         h.guardar();
         h.folha.corte = ret(0.0, 0.0, 20.0, 20.0);
@@ -323,6 +336,39 @@ mod testes {
             h.guardar();
         }
         assert_eq!(h.antes.len(), PASSOS);
+    }
+    /// Gravar leva um instante, e dá para continuar desenhando: só o que já estava lá conta como salvo.
+    #[test]
+    fn o_que_vem_depois_de_gravar_nao_esta_salvo() {
+        let risca = |h: &mut Historia| {
+            h.guardar();
+            h.folha.marcas.push(m(Forma::Seta, (0.0, 0.0), (9.0, 9.0)));
+        };
+        let mut h = Historia::nova(100, 50);
+        risca(&mut h);
+        h.gravar();
+        risca(&mut h);
+        h.salvei();
+        assert!(h.mudou(), "a segunda seta não foi gravada");
+        assert!(h.desfazer() && !h.mudou(), "a primeira foi");
+        // Voltou atrás e seguiu por outro caminho enquanto gravava: o arquivo já não é nenhum dos passos.
+        h.refazer();
+        h.gravar();
+        h.desfazer();
+        risca(&mut h);
+        h.salvei();
+        assert!(h.mudou() && h.desfazer() && h.mudou());
+        // Com a lista cheia, os passos antigos saem e a conta acompanha.
+        for _ in 0..PASSOS {
+            risca(&mut h);
+        }
+        h.gravar();
+        risca(&mut h);
+        h.salvei();
+        assert!(h.mudou() && h.desfazer() && !h.mudou());
+        h.guardar();
+        h.esquecer();
+        assert!(!h.mudou());
     }
     #[test]
     fn gestos() {

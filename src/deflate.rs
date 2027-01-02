@@ -607,6 +607,100 @@ mod testes {
         c.somar(b"123456789");
         assert_eq!(c.valor(), 0xcbf4_3926);
     }
+    /// O começo da "Canção do exílio", comprimido pelo zlib em um bloco com códigos próprios.
+    #[test]
+    fn bloco_dinamico_de_outro_programa() {
+        let z = "95903d6ec3300c85779de21d40f0053275e8e874e80918854d5458624c4a1e7c9a1a9d9a6be8628552a3e8da85e0cfc7f7088e315f0985557b4cb8d194382a9977\
+                 2ff9cc08940b41f04aa7d8b6837b32d0c2e6315706cd35e222face919277c7f629bf258224c1d4b6c1b9a3980942fbaa0f8f44d1c05694a7eed3a76458daa62b93\
+                 a1b4fbcebc4da2bc13623889cd95ff024b3cd32ef0c87fba94fadae0dc73428896483d4cd698afe2d13e902516f66eecec4d696505e720b9a8806bbff9e0c67ffd\
+                 6570df";
+        let z: Vec<u8> = (0..z.len() / 2).map(|i| u8::from_str_radix(&z[2 * i..2 * i + 2], 16).unwrap()).collect();
+        let t = "Minha terra tem palmeiras,\nOnde canta o Sabiá;\nAs aves, que aqui gorjeiam,\nNão gorjeiam como lá.\n\n\
+                 Nosso céu tem mais estrelas,\nNossas várzeas têm mais flores,\nNossos bosques têm mais vida,\nNossa vida mais amores.\n\n\
+                 Em cismar, sozinho, à noite,\nMais prazer encontro eu lá;\nMinha terra tem palmeiras,\nOnde canta o Sabiá.\n";
+        let mut v = vec![];
+        inflar(&z[..], &mut v).unwrap();
+        assert_eq!(String::from_utf8(v).unwrap(), t);
+    }
+    /// Escreve um bloco fixo bit a bit, como a RFC 1951 manda, sem usar nada do compressor daqui.
+    #[derive(Default)]
+    struct Mao {
+        z: Vec<u8>,
+        bits: u32,
+    }
+    impl Mao {
+        fn por(&mut self, v: u32, n: u32) {
+            for i in 0..n {
+                if self.bits % 8 == 0 {
+                    self.z.push(0);
+                }
+                *self.z.last_mut().unwrap() |= ((v >> i & 1) as u8) << (self.bits % 8);
+                self.bits += 1;
+            }
+        }
+        /// Os códigos vão do bit mais alto para o mais baixo.
+        fn codigo(&mut self, v: u32, n: u32) {
+            (0..n).rev().for_each(|i| self.por(v >> i & 1, 1));
+        }
+        fn simbolo(&mut self, s: u32) {
+            match s {
+                0..=143 => self.codigo(0x30 + s, 8),
+                144..=255 => self.codigo(0x190 + s - 144, 9),
+                256..=279 => self.codigo(s - 256, 7),
+                _ => self.codigo(0xc0 + s - 280, 8),
+            }
+        }
+        fn repetir(&mut self, tam: usize, dist: usize) {
+            let faixa = |base: &[u16], v: usize| base.iter().rposition(|b| *b as usize <= v).unwrap();
+            let i = faixa(&BASE_TAM, tam);
+            self.simbolo(257 + i as u32);
+            self.por(tam as u32 - BASE_TAM[i] as u32, EXTRA_TAM[i] as u32);
+            let i = faixa(&BASE_DIST, dist);
+            self.codigo(i as u32, 5);
+            self.por((dist - BASE_DIST[i] as usize) as u32, EXTRA_DIST[i] as u32);
+        }
+    }
+    /// Um pedaço pode repetir o que passou há até 32 KB, e o que já foi escrito no disco não pode fazer falta.
+    #[test]
+    fn repete_de_ate_32_kb_atras() {
+        let (mut m, mut certo, mut s) = (Mao::default(), vec![], 7u32);
+        let mut dado = |n: usize| {
+            s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (s >> 8) as usize % n
+        };
+        m.por(0b011, 3);
+        while certo.len() < 1 << 20 {
+            for _ in 0..dado(40) + 1 {
+                let b = dado(256) as u8;
+                m.simbolo(b as u32);
+                certo.push(b);
+            }
+            let (longe, tam) = (certo.len().min(32 * 1024), dado(256) + 3);
+            let dist = match dado(4) {
+                0 => longe,
+                1 => longe - dado(longe.min(300)),
+                2 => dado(longe.min(8)) + 1,
+                _ => dado(longe) + 1,
+            };
+            m.repetir(tam, dist);
+            for _ in 0..tam {
+                certo.push(certo[certo.len() - dist]);
+            }
+        }
+        m.simbolo(256);
+        let mut v = vec![];
+        inflar(&m.z[..], &mut v).unwrap();
+        assert!(v == certo);
+        // Antes do começo não há nada para repetir.
+        for dist in [2, 4, 32 * 1024] {
+            let mut m = Mao::default();
+            m.por(0b011, 3);
+            m.simbolo(b'a' as u32);
+            m.repetir(3, dist);
+            m.simbolo(256);
+            assert!(inflar(&m.z[..], &mut vec![]).is_err(), "{dist}");
+        }
+    }
     #[test]
     fn estragado_da_erro() {
         let mut z = vec![];

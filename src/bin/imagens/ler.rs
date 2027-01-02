@@ -4,7 +4,7 @@
 #![allow(non_upper_case_globals)]
 use std::{collections::HashSet, io::Read, path::Path, sync::OnceLock};
 use windows::{core::*, Win32::{Foundation::*, Graphics::Imaging::*}};
-use winshell::ui::{imagem::wic, Pixels};
+use winshell::{nomes::largo, ui::{imagem::wic, Pixels}};
 
 use crate::edicao::Giro;
 
@@ -54,6 +54,8 @@ impl Falha {
             Falha::Outra(t) => t.clone(),
         }
     }
+    /// Pode passar sem o arquivo mudar: outro programa o solta, o disco volta, a extensão é instalada.
+    pub fn passageira(&self) -> bool { !matches!(self, Falha::Corrompido | Falha::NaoEImagem | Falha::Grande | Falha::Vazio) }
     pub fn de_io(e: &std::io::Error) -> Falha {
         match (e.kind(), e.raw_os_error()) {
             (std::io::ErrorKind::NotFound, _) | (_, Some(3 | 21 | 53 | 67 | 1167)) => Falha::Sumiu,
@@ -158,6 +160,7 @@ pub struct Aberta {
     /// O formato dos pixels aceita transparência.
     pub alfa: bool,
     pub bits: u32,
+    pub tons: u32,
     /// Cores que precisam de conversão para a tela.
     pub perfil: Option<IWICColorContext>,
     codec: Option<Codec>,
@@ -173,12 +176,19 @@ pub fn abrir(p: &Path, pagina: Option<u32>) -> std::result::Result<Aberta, Falha
     drop(f);
     let ext = extensao(p);
     let codec = match farejar(&b[..n], &ext) { Miolo::Vazio => return Err(Falha::Vazio), Miolo::Codec(c) => Some(c), _ => None };
-    let dec = unsafe { wic().and_then(|w| w.CreateDecoderFromFilename(&HSTRING::from(p), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)) };
+    let dec = unsafe { wic().and_then(|w| w.CreateDecoderFromFilename(&largo(p), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)) };
     let dec = dec.map_err(|e| match Falha::de_wic(&e, codec) { Falha::Corrompido if !extensoes().contains(&ext) => Falha::NaoEImagem, f => f })?;
     quadro_de(dec, pagina, codec)
 }
+/// O mesmo arquivo, a partir do que já foi lido dele. Os leitores que vêm em extensões (RAW, HEIC) às vezes são escolhidos pelo nome: esses voltam ao
+/// disco. `bytes` precisa continuar vivo enquanto a imagem estiver em uso.
+pub fn abrir_lido(p: &Path, bytes: &[u8], pagina: Option<u32>) -> std::result::Result<Aberta, Falha> {
+    if farejar(&bytes[..bytes.len().min(40)], &extensao(p)) == Miolo::Imagem { abrir_memoria(bytes, pagina) } else { abrir(p, pagina) }
+}
 /// O mesmo, com o conteúdo já na memória. `bytes` precisa continuar vivo enquanto a imagem estiver em uso.
 pub fn abrir_memoria(bytes: &[u8], pagina: Option<u32>) -> std::result::Result<Aberta, Falha> { unsafe {
+    // O Windows conta o tamanho em 32 bits.
+    if bytes.len() > u32::MAX as usize { return Err(Falha::Grande); }
     let f = || -> Result<IWICBitmapDecoder> {
         let w = wic()?;
         let s = w.CreateStream()?;
@@ -197,8 +207,8 @@ fn quadro_de(dec: IWICBitmapDecoder, pagina: Option<u32>, codec: Option<Codec>) 
     quadro.GetSize(&mut l, &mut a).map_err(|e| w(e, codec))?;
     if l == 0 || a == 0 { return Err(Falha::Corrompido); }
     let giro = Giro::de_exif(winshell::ui::imagem::orientacao(&quadro));
-    let (alfa, bits) = formato_do_pixel(&quadro);
-    Ok(Aberta { medida: giro.medida((l, a)), crua: (l, a), giro, quadros, pagina, formato, alfa, bits, perfil: perfil_de(&quadro), dec, quadro, codec })
+    let (alfa, bits, tons) = formato_do_pixel(&quadro);
+    Ok(Aberta { medida: giro.medida((l, a)), crua: (l, a), giro, quadros, pagina, formato, alfa, bits, tons, perfil: perfil_de(&quadro), dec, quadro, codec })
 } }
 /// Em um arquivo .ico, a versão de maior área e, entre iguais, a de mais cores.
 fn maior_icone(dec: &IWICBitmapDecoder, n: u32) -> u32 { unsafe {
@@ -210,16 +220,20 @@ fn maior_icone(dec: &IWICBitmapDecoder, n: u32) -> u32 { unsafe {
     };
     (0..n).rev().max_by_key(|i| valor(*i)).unwrap_or(0)
 } }
-/// Se tem transparência e quantos bits por pixel.
-fn formato_do_pixel(q: &IWICBitmapFrameDecode) -> (bool, u32) { unsafe {
-    let f = || -> Result<(bool, u32)> {
+/// Se tem transparência, quantos bits por pixel e quantos deles são da cor que tem mais.
+fn formato_do_pixel(q: &IWICBitmapFrameDecode) -> (bool, u32, u32) { unsafe {
+    let f = || -> Result<(bool, u32, u32)> {
         let w = wic()?;
         let i: IWICPixelFormatInfo2 = w.CreateComponentInfo(&q.GetPixelFormat()?)?.cast()?;
         let paleta = || -> Result<bool> { let p = w.CreatePalette()?; q.CopyPalette(&p)?; Ok(p.HasAlpha()?.as_bool()) };
         let bits = i.GetBitsPerPixel()?;
-        Ok((i.SupportsTransparency()?.as_bool() || (bits <= 8 && paleta().unwrap_or(false)), bits))
+        // Pela máscara de cada cor: dividir o total por elas erra quando sobra um byte sem uso, como nos BMP de 32 bits.
+        let da_cor = |c| { let (mut m, mut n) = ([0u8; 32], 0); i.GetChannelMask(c, &mut m, &mut n).map(|_| m.iter().map(|b| b.count_ones()).sum::<u32>()) };
+        let cores = i.GetChannelCount()?.max(1);
+        let tons = (0..cores).filter_map(|c| da_cor(c).ok()).max().unwrap_or(bits / cores);
+        Ok((i.SupportsTransparency()?.as_bool() || (bits <= 8 && paleta().unwrap_or(false)), bits, tons))
     };
-    f().unwrap_or((true, 32))
+    f().unwrap_or((true, 32, 8))
 } }
 
 /// Todos os perfis de cor gravados na página.
@@ -301,25 +315,32 @@ impl Aberta {
         if !self.giro.nenhum() { r.px = self.giro.aplicar(&r.px); }
         Ok(r)
     }
-    /// Os pixels originais, sem converter cores nem aplicar a transparência: para gravar. Já na posição certa.
-    pub fn para_gravar(&self, parar: &dyn Fn() -> bool) -> std::result::Result<Pixels, Falha> {
+    /// Os pixels originais, sem aplicar a transparência: para gravar. Já na posição certa. As cores ficam como estão no arquivo, a não ser que o novo
+    /// não tenha como levar o perfil delas: nesse caso vêm `em_srgb`, como aparecem na tela.
+    pub fn para_gravar(&self, em_srgb: bool, parar: &dyn Fn() -> bool) -> std::result::Result<Lida, Falha> {
         let c = |e| w(e, self.codec);
-        let fonte = self.quadro.cast().and_then(|q| converter(&q, &GUID_WICPixelFormat32bppBGRA)).map_err(c)?;
-        let r = self.copiar(&fonte, self.crua.0, self.crua.1, parar)?;
-        Ok(if self.giro.nenhum() { r.px } else { self.giro.aplicar(&r.px) })
+        let fonte = self.quadro.cast().and_then(|q| match em_srgb {
+            true => unsafe { self.converter_cores(&q, &GUID_WICPixelFormat32bppBGRA) },
+            false => converter(&q, &GUID_WICPixelFormat32bppBGRA)
+        }).map_err(c)?;
+        let mut r = self.copiar(&fonte, self.crua.0, self.crua.1, parar)?;
+        if !self.giro.nenhum() { r.px = self.giro.aplicar(&r.px); }
+        Ok(r)
     }
+    /// Tem mais tons por cor do que o que gravamos (16 bits, por exemplo): refazer o arquivo jogaria os outros fora.
+    pub fn tons_a_mais(&self) -> bool { self.tons > 8 }
     unsafe fn fonte_de_tela(&self, l: u32, a: u32) -> Result<IWICBitmapSource> {
         let w = wic()?;
         let mut f: IWICBitmapSource = self.quadro.cast()?;
         // Com transparência ou paleta, reduzir antes de converter mancharia as bordas. Sem elas, reduzir primeiro deixa
         // o decodificador de JPEG pular a maior parte do trabalho.
         let antes = self.alfa || self.bits <= 8;
-        if antes { f = self.converter_cores(&f)?; }
+        if antes { f = self.converter_cores(&f, &GUID_WICPixelFormat32bppPBGRA)?; }
         if (l, a) != self.crua { let r = w.CreateBitmapScaler()?; r.Initialize(&f, l, a, WICBitmapInterpolationModeFant)?; f = r.cast()?; }
-        if !antes { f = self.converter_cores(&f)?; }
+        if !antes { f = self.converter_cores(&f, &GUID_WICPixelFormat32bppPBGRA)?; }
         Ok(f)
     }
-    unsafe fn converter_cores(&self, f: &IWICBitmapSource) -> Result<IWICBitmapSource> {
+    unsafe fn converter_cores(&self, f: &IWICBitmapSource, para: &GUID) -> Result<IWICBitmapSource> {
         if let Some(p) = &self.perfil {
             // Um perfil estranho não impede a foto de abrir: nesse caso as cores ficam como estão gravadas.
             let g = || -> Result<IWICBitmapSource> {
@@ -328,11 +349,11 @@ impl Aberta {
                 tela.InitializeFromExifColorSpace(1)?;
                 let t = w.CreateColorTransformer()?;
                 t.Initialize(f, p, &tela, &GUID_WICPixelFormat32bppBGRA)?;
-                converter(&t.cast()?, &GUID_WICPixelFormat32bppPBGRA)
+                converter(&t.cast()?, para)
             };
             if let Ok(r) = g() { return Ok(r); }
         }
-        converter(f, &GUID_WICPixelFormat32bppPBGRA)
+        converter(f, para)
     }
     fn copiar(&self, f: &IWICBitmapSource, l: u32, a: u32, parar: &dyn Fn() -> bool) -> std::result::Result<Lida, Falha> {
         let linha = (l as usize).checked_mul(4).ok_or(Falha::Grande)?;
@@ -387,29 +408,10 @@ pub fn transparente(p: &Pixels) -> bool { p.dados.chunks_exact(4).any(|c| c[3] <
 
 pub fn nunca() -> bool { false }
 
-/// O JPEG chega até o fim. O decodificador do Windows pinta de cinza o que falta e não avisa.
-/// Percorre os segmentos em vez de olhar os últimos bytes: celulares guardam vídeo depois da foto.
-pub fn jpeg_inteiro(b: &[u8]) -> bool {
-    if !b.starts_with(&[0xFF, 0xD8]) { return true; }
-    let mut i = 2;
-    loop {
-        // Procura o próximo marcador; dentro dos dados, FF 00 e os reinícios (D0 a D7) não contam.
-        let Some(d) = b.get(i..).and_then(|r| r.iter().position(|x| *x == 0xFF)) else { return false };
-        i += d + 1;
-        let Some(&m) = b.get(i) else { return false };
-        i += 1;
-        match m {
-            0xD9 => return true,
-            0x00 | 0x01 | 0xD0..=0xD8 => {}
-            0xFF => i -= 1,
-            _ => { let Some(t) = b.get(i..i + 2) else { return false }; i += (u16::from_be_bytes([t[0], t[1]]) as usize).max(2); }
-        }
-    }
-}
-
 #[cfg(test)]
 pub mod testes {
     use super::*;
+    use crate::miolo::inteiro;
     use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
     use std::path::PathBuf;
 
@@ -423,8 +425,31 @@ pub mod testes {
             Pasta(p)
         }
     }
-    impl Drop for Pasta { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+    /// Uma janela que acabou de fechar ainda pode ter uma linha terminando de ler um arquivo: insiste, e acusa se algo ficar para trás.
+    impl Drop for Pasta { fn drop(&mut self) {
+        for _ in 0..400 {
+            if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() { return; }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(std::thread::panicking(), "sobrou {}", self.0.display());
+    } }
+    impl Pasta {
+        /// Uma pasta lá dentro cujo caminho passa das 260 letras que muitas funções do Windows aceitam.
+        pub fn funda(&self) -> PathBuf {
+            let mut p = self.0.clone();
+            while p.as_os_str().len() < 280 { p.push("uma pasta de nome comprido"); }
+            std::fs::create_dir_all(&p).unwrap();
+            p
+        }
+    }
 
+    /// Um trecho do arquivo que se recusa a ser lido ou gravado, como um setor ruim. Volta ao normal quando a guarda some.
+    pub fn prender(p: &Path, de: u32, n: u32) -> std::fs::File {
+        use std::os::windows::io::AsRawHandle;
+        let f = std::fs::File::open(p).unwrap();
+        unsafe { windows::Win32::Storage::FileSystem::LockFile(HANDLE(f.as_raw_handle()), de, 0, n, 0) }.unwrap();
+        f
+    }
     /// Grava uma imagem pelo WIC, com metadados.
     pub fn gravar(p: &Path, formato: &GUID, paginas: &[Pixels], meta: &[(&str, PROPVARIANT)]) { unsafe {
         let w = wic().unwrap(); let s = w.CreateStream().unwrap(); s.InitializeFromFilename(&HSTRING::from(p), 0x40000000).unwrap();
@@ -443,6 +468,17 @@ pub mod testes {
             q.Commit().unwrap();
         }
         e.Commit().unwrap();
+    } }
+    /// Grava pelo WIC no formato de pixel pedido, sem converter nada.
+    pub fn gravar_cru(p: &Path, formato: &GUID, pf: GUID, medida: (u32, u32), passo: u32, b: &[u8]) { gravar_com_perfil(p, formato, pf, medida, passo, b, &[]); }
+    /// O mesmo, com um perfil de cor.
+    pub fn gravar_com_perfil(p: &Path, formato: &GUID, pf: GUID, (l, a): (u32, u32), passo: u32, b: &[u8], icc: &[u8]) { unsafe {
+        let w = wic().unwrap(); let s = w.CreateStream().unwrap(); s.InitializeFromFilename(&HSTRING::from(p), 0x40000000).unwrap();
+        let e = w.CreateEncoder(formato, std::ptr::null()).unwrap(); e.Initialize(&s, WICBitmapEncoderNoCache).unwrap();
+        let mut q = None; e.CreateNewFrame(&mut q, std::ptr::null_mut()).unwrap(); let q = q.unwrap(); q.Initialize(None).unwrap(); q.SetSize(l, a).unwrap();
+        let mut f = pf; q.SetPixelFormat(&mut f).unwrap(); assert_eq!(f, pf, "o formato não guarda estes pixels");
+        if !icc.is_empty() { let c = w.CreateColorContext().unwrap(); c.InitializeFromMemory(icc).unwrap(); q.SetColorContexts(&[Some(c)]).unwrap(); }
+        q.WritePixels(a, passo, &b[..(passo * a) as usize]).unwrap(); q.Commit().unwrap(); e.Commit().unwrap();
     } }
     /// Texto como o EXIF guarda, em bytes simples.
     pub fn texto(t: &str) -> PROPVARIANT { unsafe {
@@ -466,15 +502,29 @@ pub mod testes {
     fn perto(a: [u8; 4], b: [u8; 4]) -> bool { a.iter().zip(b).all(|(x, y)| x.abs_diff(y) < 12) }
 
     #[test]
-    fn percebe_jpeg_cortado() {
+    fn percebe_arquivo_cortado() {
         let d = Pasta::nova("cortado");
-        let p = d.0.join("foto.jpg");
-        gravar(&p, &GUID_ContainerFormatJpeg, &[quadrantes(200, 120)], &[("System.Photo.CameraManufacturer", texto("Fujifilm"))]);
-        let mut b = std::fs::read(&p).unwrap();
-        assert!(jpeg_inteiro(&b));
-        for n in [3, 10, 200, b.len() / 2, b.len() - 1] { assert!(!jpeg_inteiro(&b[..n]), "{n}"); }
-        // Um vídeo guardado depois da foto não engana.
-        b.extend([7u8; 5000]); assert!(jpeg_inteiro(&b)); assert!(jpeg_inteiro(b"outro formato"));
+        let p = d.0.join("foto");
+        for (f, meta) in [(GUID_ContainerFormatJpeg, vec![("System.Photo.CameraManufacturer", texto("Fujifilm"))]), (GUID_ContainerFormatPng, vec![])] {
+            gravar(&p, &f, &[quadrantes(200, 120)], &meta);
+            let mut b = std::fs::read(&p).unwrap();
+            assert!(inteiro(&b));
+            for n in [10, 200, b.len() / 2, b.len() - 5] { assert!(!inteiro(&b[..n]), "{n}"); }
+            // Um vídeo guardado depois da foto não engana.
+            b.extend([7u8; 5000]); assert!(inteiro(&b));
+        }
+    }
+    #[test]
+    fn tons_a_mais_do_que_sabemos_gravar() {
+        let d = Pasta::nova("tons"); let p = d.0.join("a");
+        let (rgb, cinza) = ([1u8, 2, 3, 4, 5, 6].repeat(16), [1u8, 2].repeat(16));
+        for (f, pf, l, b, sim) in [
+            (GUID_ContainerFormatPng, GUID_WICPixelFormat48bppRGB, 24, &rgb, true), (GUID_ContainerFormatTiff, GUID_WICPixelFormat48bppRGB, 24, &rgb, true),
+            (GUID_ContainerFormatPng, GUID_WICPixelFormat16bppGray, 8, &cinza, true), (GUID_ContainerFormatPng, GUID_WICPixelFormat24bppBGR, 12, &rgb, false),
+            (GUID_ContainerFormatPng, GUID_WICPixelFormat8bppGray, 4, &cinza, false), (GUID_ContainerFormatBmp, GUID_WICPixelFormat16bppBGR555, 8, &cinza, false),
+            (GUID_ContainerFormatTiff, GUID_WICPixelFormat32bppCMYK, 16, &rgb, false), (GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA, 16, &rgb, false),
+            (GUID_ContainerFormatBmp, GUID_WICPixelFormat32bppBGR, 16, &rgb, false)
+        ] { gravar_cru(&p, &f, pf, (4, 4), l, b); assert_eq!(abrir(&p, None).unwrap().tons_a_mais(), sim, "{pf:?}"); }
     }
     #[test]
     fn abre_reduz_e_gira_como_a_camera_mandou() {
@@ -516,7 +566,7 @@ pub mod testes {
         let r = f.para_tela(None, &nunca).unwrap().px;
         assert_eq!(cor(&r, 0, 0), [0, 0, 128, 128]);
         assert!(transparente(&r));
-        assert_eq!(cor(&f.para_gravar(&nunca).unwrap(), 0, 0), [0, 0, 255, 128]);
+        assert_eq!(cor(&f.para_gravar(false, &nunca).unwrap().px, 0, 0), [0, 0, 255, 128]);
         let t = d.0.join("t.tif"); gravar(&t, &GUID_ContainerFormatTiff, &[quadrantes(10, 10), quadrantes(20, 30)], &[]);
         assert_eq!(abrir(&t, None).unwrap().quadros, 2);
         assert_eq!(abrir(&t, Some(1)).unwrap().medida, (20, 30));

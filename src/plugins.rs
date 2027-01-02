@@ -244,4 +244,44 @@ mod testes {
         assert_eq!(entender(&"x".repeat(500)).texto.len(), 80);
         assert!(json(&("{\"a\":".to_string() + &"[".repeat(50_000))).is_none());
     }
+    /// Com qualquer nome que passe, o arquivo está na pasta dos plugins, e não em outro lugar.
+    #[test]
+    fn a_chave_nunca_sai_da_pasta() {
+        let mut s = 99u32;
+        let mut acaso = |n: usize| {
+            s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+            (s >> 16) as usize % n
+        };
+        let letras = ['a', 'é', '.', ' ', '\\', '/', ':', '|', '\n', '"', 'C', '~'];
+        let pasta = Path::new(r"C:\p");
+        let mut boas = 0;
+        for _ in 0..20_000 {
+            let c: String = (0..acaso(6)).map(|_| letras[acaso(letras.len())]).collect();
+            if chave_boa(&c) {
+                boas += 1;
+                let f = pasta.join(format!("{c}.ini"));
+                assert_eq!((f.parent(), f.file_stem().and_then(|n| n.to_str())), (Some(pasta), Some(c.as_str())));
+            }
+        }
+        assert!(boas > 1000);
+        assert!(chave_boa(&"x".repeat(79)) && !chave_boa(&"x".repeat(80)));
+    }
+    /// O programa da pasta do plugin vale pelo nome, com espaços e tudo; uma linha torta nunca derruba a barra.
+    #[test]
+    fn o_programa_da_pasta() {
+        let d = std::env::temp_dir().join(format!("winshell-plugins-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("cmd")).unwrap();
+        for f in ["meu clima.ps1", "hora.exe"] {
+            std::fs::write(d.join(f), "").unwrap();
+        }
+        let na = |f: &str| d.join(f).to_string_lossy().into_owned();
+        assert_eq!(separar("hora.exe  -1 ", &d), (na("hora.exe"), "-1".into()));
+        assert_eq!(separar(r#""meu clima.ps1" -c "a b""#, &d), ("powershell.exe".into(), format!(r#"-NoProfile -ExecutionPolicy Bypass -File "{}" -c "a b""#, na("meu clima.ps1"))));
+        // Uma pasta com o nome do programa não é o programa.
+        assert_eq!(separar("cmd /c dir", &d), ("cmd".into(), "/c dir".into()));
+        for (torta, exe) in [("", ""), ("   ", ""), ("\"", "\""), ("\"\"", ""), ("\"a b", "\"a"), ("\u{e9}", "\u{e9}"), ("x\ty", "x")] {
+            assert_eq!(separar(torta, &d).0, exe, "{torta:?}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

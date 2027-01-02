@@ -53,7 +53,8 @@ impl Player {
             if q.chave(id("seguir"), b, t!("Play the next one by itself"), self.prefs.seguir) {
                 self.fazer(q, Acao::Seguir);
             }
-            q.d.texto(ret(b.x, b.y, b.l - 64.0, b.a), t!("Play the next one by itself"), &Estilo::novo(14.0), t.texto);
+            // Em uma janela estreita, em duas linhas.
+            q.d.texto(ret(b.x, b.y, b.l - 64.0, b.a), t!("Play the next one by itself"), &Estilo { quebra: true, ..Estilo::novo(14.0) }, t.texto);
         }
         let v = d.recuar_xy(-8.0, 0.0);
         let k = id("fila rola");

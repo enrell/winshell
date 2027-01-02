@@ -35,6 +35,8 @@ impl Campo {
     /// Escreve no lugar da seleção. Quebras de linha viram espaço.
     pub fn inserir(&mut self, t: &str, digitando: bool) { let t: String = t.replace("\r\n", " ").chars().map(|c| if c == '\n' || c == '\t' { ' ' } else { c }).filter(|c| !c.is_control()).collect(); let s = self.selecao(); if t.is_empty() && s.is_empty() { return; } self.guardar(digitando && s.is_empty()); self.texto.replace_range(s.clone(), &t); self.cursor = s.start + t.len(); self.ancora = self.cursor; }
     fn tirar(&mut self, ate: usize) -> bool { if self.selecao().is_empty() { self.ancora = ate; } if self.selecao().is_empty() { return false; } self.inserir("", false); true }
+    /// Copia a seleção e a tira do texto. Sem seleção nada muda, nem o que já estava copiado; e sem conseguir copiar o texto fica, para não se perder.
+    fn recortar(&mut self) -> bool { let s = self.selecao(); !s.is_empty() && janela::copiar(&self.texto[s]) && self.tirar(self.cursor) }
     fn ir(&mut self, i: usize, seleciona: bool) { self.cursor = i; if !seleciona { self.ancora = i; } self.digitou = false; }
     fn desfazer(&mut self, refaz: bool) -> bool { let (de, para) = if refaz { (&mut self.refazer, &mut self.voltar) } else { (&mut self.voltar, &mut self.refazer) }; let Some((t, c)) = de.pop() else { return false }; para.push((std::mem::replace(&mut self.texto, t), self.cursor)); self.cursor = c; self.ancora = c; self.digitou = false; true }
 
@@ -46,11 +48,11 @@ impl Campo {
             Tecla::DIR => { let i = if !s && !sel.is_empty() && !c { sel.end } else if c { palavra_depois(&self.texto, self.cursor) } else { depois(&self.texto, self.cursor) }; self.ir(i, s); }
             Tecla::INICIO => self.ir(0, s), Tecla::FIM => self.ir(self.texto.len(), s),
             Tecla::APAGA => { let i = if c { palavra_antes(&self.texto, self.cursor) } else { antes(&self.texto, self.cursor) }; mudou = self.tirar(i); }
-            Tecla::DELETE if s => { janela::copiar(&self.texto[sel.clone()]); mudou = self.tirar(self.cursor); }
+            Tecla::DELETE if s => mudou = self.recortar(),
             Tecla::DELETE => { let i = if c { palavra_depois(&self.texto, self.cursor) } else { depois(&self.texto, self.cursor) }; mudou = self.tirar(i); }
             _ if c && t == Tecla::de('A') => self.selecionar_tudo(),
             _ if c && (t == Tecla::de('C') || t == Tecla::INSERT) => if !sel.is_empty() { janela::copiar(&self.texto[sel]); },
-            _ if c && t == Tecla::de('X') => if !sel.is_empty() { janela::copiar(&self.texto[sel]); mudou = self.tirar(self.cursor); },
+            _ if c && t == Tecla::de('X') => mudou = self.recortar(),
             _ if (c && t == Tecla::de('V')) || (s && t == Tecla::INSERT) => if let Some(t) = janela::colar() { self.inserir(&t, false); mudou = true; },
             _ if c && t == Tecla::de('Z') => mudou = self.desfazer(s), _ if c && t == Tecla::de('Y') => mudou = self.desfazer(true), _ => return (false, false),
         }

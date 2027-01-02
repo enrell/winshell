@@ -4,9 +4,9 @@ use crate::{
     estado::{ha_quanto, Acao, Estado, Filtro, Icone, Previa},
     servico::{liberar, Jeito, Linha, Pedido, Situacao},
 };
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 use winshell::{
-    copias::permissoes::Regra,
+    copias::permissoes::{chave, Regra},
     programas,
     ui::{chapados, *},
 };
@@ -46,7 +46,7 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, r: Ret) {
     let topo = d.topo(CAMPO);
     let pe = d.baixo(PE);
     let programas = e.vendo_programas && e.situacao == Situacao::Pronta;
-    let digita = !programas && matches!(e.situacao, Situacao::Pronta | Situacao::PrecisaCodigo { .. });
+    let digita = !programas && (e.situacao == Situacao::Pronta || matches!(e.situacao, Situacao::PrecisaCodigo { .. }) && !e.sem_codigo);
     if !e.focou {
         q.focar(if digita { campo() } else { 0 });
         e.focou = true;
@@ -460,15 +460,8 @@ fn vista_programas(q: &mut Quadro, e: &mut Estado, r: Ret) {
     let t = q.t;
     let mut d = r;
     let lado = (r.l >= 660.0).then(|| d.dir(316.0));
-    let (mut col, mut l): (Ret, Vec<(String, Option<Regra>, u32)>) = (d.recuar_xy(8.0, 8.0), vec![]);
-    for (exe, regra) in &e.programas {
-        l.push((exe.clone(), Some(*regra), e.tentaram.get(exe).copied().unwrap_or(0)));
-    }
-    for (exe, n) in &e.tentaram {
-        if l.iter().all(|x| !x.0.eq_ignore_ascii_case(exe)) {
-            l.push((exe.clone(), None, *n));
-        }
-    }
+    let (mut col, mut l) = (d.recuar_xy(8.0, 8.0), quem_le(e));
+    l.retain(|x| x.1.is_some() || x.2 > 0);
     let mut l: Vec<_> = l.into_iter().map(|x| (e.nome_do_programa(&x.0), x)).collect();
     l.sort_by_cached_key(|x| (programas::simples(&x.0), x.1 .0.clone()));
     let nota = col.topo(52.0).recuar_xy(12.0, 0.0);
@@ -488,6 +481,19 @@ fn vista_programas(q: &mut Quadro, e: &mut Estado, r: Ret) {
         opcoes(q, e, b.recuar_xy(20.0, 16.0));
     }
 }
+/// Cada programa, a regra dele e quantas vezes tentou ler. O caminho vazio junta os que não dizem quem são.
+fn quem_le(e: &Estado) -> Vec<(String, Option<Regra>, u32)> {
+    let mut l: Vec<(String, Option<Regra>, u32)> = e.programas.iter().map(|(exe, r)| (exe.clone(), Some(*r), 0)).collect();
+    let mut onde: HashMap<String, usize> = l.iter().enumerate().map(|(i, x)| (chave(&x.0), i)).collect();
+    for (exe, n) in e.tentaram.iter().map(|(x, n)| (x.as_str(), *n)).chain([("", e.sem_nome)]) {
+        let i = *onde.entry(chave(exe)).or_insert_with(|| {
+            l.push((exe.into(), None, 0));
+            l.len() - 1
+        });
+        l[i].2 += n;
+    }
+    l
+}
 #[allow(clippy::type_complexity)]
 fn lista_programas(q: &mut Quadro, e: &mut Estado, r: Ret, l: &[(String, (String, Option<Regra>, u32))]) {
     let t = q.t;
@@ -504,7 +510,13 @@ fn lista_programas(q: &mut Quadro, e: &mut Estado, r: Ret, l: &[(String, (String
         if c.base() < d.y || c.y > d.base() {
             continue;
         }
-        icone(q, e, exe, nome, ret(c.x, c.y + 14.0, 32.0, 32.0));
+        let fig = ret(c.x, c.y + 14.0, 32.0, 32.0);
+        if exe.is_empty() {
+            q.d.caixa(fig, t.raio(8.0), t.campo);
+            q.d.icone(ic::ESCUDO, fig, 18.0, t.fraco);
+        } else {
+            icone(q, e, exe, nome, fig);
+        }
         let livre = matches!(regra, Some(Regra::Permitido | Regra::Monitor));
         let vezes = if *n == 1 { t!("once").to_string() } else { tf!("{} times"; milhar(*n as u64)) };
         let (sub, cs) = match regra {
@@ -517,7 +529,7 @@ fn lista_programas(q: &mut Quadro, e: &mut Estado, r: Ret, l: &[(String, (String
         q.d.texto(x, nome, &Estilo::novo(15.0).forte(), t.texto);
         q.d.texto(ret(x.x, c.y + 31.0, x.l, 18.0), &sub, &Estilo::novo(13.0), cs);
         let s = q.tocar(id(("programa caminho", exe)), ret(c.x, c.y, c.l - 66.0, c.a), Papel::Area, "");
-        q.dica(&s, exe);
+        q.dica(&s, if exe.is_empty() { t!("Vim, scripts and a few others read without telling Windows who they are. Turning this on lets any of them read.") } else { exe });
         if q.chave(id(("programa le", exe)), c, &tf!("{nome} can read on its own", nome), livre) {
             e.pedir(Pedido::Programa(exe.clone(), if livre { Regra::Barrado } else { liberar(exe) }));
         }
@@ -564,8 +576,8 @@ fn opcoes(q: &mut Quadro, e: &mut Estado, r: Ret) {
         }
     }
     let mut avisos = vec![];
-    if e.sem_nome > 0 {
-        avisos.push((tf!("Programs that don't identify themselves were blocked {}."; conta(e.sem_nome as u64, t!("time"), t!("times"))), t.fraco));
+    if e.presos {
+        avisos.push((t!("Another program, maybe the antivirus, is using part of the history. It comes back by itself.").to_string(), t.fraco));
     }
     if e.perdidos > 0 {
         avisos.push((tf!("{} of the history is damaged on disk. The rest opens normally."; tamanho(e.perdidos as u64)), CORAL));
@@ -580,14 +592,19 @@ fn opcoes(q: &mut Quadro, e: &mut Estado, r: Ret) {
 // Quando o histórico não abre --------------------------------------------------------------------------------------------------
 fn parada(q: &mut Quadro, e: &mut Estado, r: Ret) {
     let t = q.t;
-    if !matches!(e.situacao, Situacao::PrecisaCodigo { .. }) {
-        if q.tecla_crua(Tecla::ESC, Mods::NADA) {
+    // Antes do campo do código, que a tomaria para si.
+    if q.tecla_crua(Tecla::ESC, Mods::NADA) {
+        if e.sem_codigo {
+            tenho_o_codigo(e, true);
+        } else {
             sair(e);
         }
     }
     let mut d = r;
     d.baixo(r.a * 0.3);
     let b = ret(r.meio().0 - 110.0, d.meio().1 + 64.0, 220.0, 40.0);
+    // Dois botões, lado a lado.
+    let (b1, b2) = (b.mover(-116.0, 0.0), b.mover(116.0, 0.0));
     match e.situacao.clone() {
         Situacao::EmUso => {
             recado(q, d, t!("guarda-clip is still open"), t!("It owns the history until it's closed. When you switch, it closes and everything you've copied shows up here."), t.texto);
@@ -595,11 +612,23 @@ fn parada(q: &mut Quadro, e: &mut Estado, r: Ret) {
                 e.pedir(Pedido::Assumir);
             }
         }
+        Situacao::PrecisaCodigo { .. } if e.sem_codigo => {
+            recado(q, d, t!("Start a new history?"), t!("The old one isn't deleted: it stays on this PC, locked, in a folder next to the new one. If you find the code, it still opens."), t.texto);
+            if q.botao(id("recomecar"), b1, t!("Start a new history"), Botao::Principal) {
+                e.pedir(Pedido::Recomecar);
+            }
+            if q.botao(id("tenho o codigo"), b2, t!("Back"), Botao::Comum) {
+                tenho_o_codigo(e, true);
+            }
+        }
         Situacao::PrecisaCodigo { errado } => {
             let (a, c) = if errado { (t!("This code doesn't open the history"), CORAL) } else { (t!("The history key no longer works"), t.texto) };
             recado(q, d, a, t!("This happens when the Windows account is rebuilt. Type the code you saved above. Nothing was deleted."), c);
-            if q.botao(id("recuperar"), b, t!("Open with the code"), Botao::Principal) {
+            if q.botao(id("recuperar"), b1, t!("Open with the code"), Botao::Principal) {
                 recuperar(e);
+            }
+            if q.botao(id("sem codigo"), b2, t!("I don't have the code"), Botao::Comum) {
+                tenho_o_codigo(e, false);
             }
         }
         Situacao::Parada(m) => {
@@ -612,15 +641,29 @@ fn parada(q: &mut Quadro, e: &mut Estado, r: Ret) {
     }
 }
 
+fn tenho_o_codigo(e: &mut Estado, sim: bool) {
+    (e.sem_codigo, e.focou) = (!sim, false);
+}
+
+/// O que não deu certo, em até duas linhas. `false`: não há nada a dizer.
+fn aviso(q: &mut Quadro, e: &mut Estado, r: Ret) -> bool {
+    let Some((m, falta)) = e.avisar_falha() else { return false };
+    q.acordar_em(falta + 0.02);
+    let est = Estilo::novo(13.0).forte().linhas();
+    let a = q.d.altura(&m, &est, r.l).min(r.a - 4.0);
+    q.d.texto(ret(r.x, r.meio().1 - a / 2.0, r.l, a + 2.0), &m, &est, CORAL);
+    true
+}
 fn rodape(q: &mut Quadro, e: &mut Estado, r: Ret, programas: bool) {
     let t = q.t;
     q.d.ret(ret(r.x, r.y, r.l, 1.0), t.divisa);
     let mut d = r.recuar_xy(8.0, 0.0);
-    if programas {
-        return q.d.texto(d.recuar_xy(8.0, 0.0), t!("Esc goes back"), &Estilo::novo(12.0).direita(), t.fraco);
-    }
-    if e.situacao != Situacao::Pronta {
-        return q.d.texto(d.recuar_xy(8.0, 0.0), t!("Esc closes"), &Estilo::novo(12.0).direita(), t.fraco);
+    if programas || e.situacao != Situacao::Pronta {
+        let mut d = d.recuar_xy(8.0, 0.0);
+        let dica = if programas || e.sem_codigo { t!("Esc goes back") } else { t!("Esc closes") };
+        q.d.texto(d.dir(160.0), dica, &Estilo::novo(12.0).direita(), t.fraco);
+        aviso(q, e, d);
+        return;
     }
     let est = Estilo::novo(13.0).forte().centro();
     for (f, nome) in FILTROS.map(|(f, n)| (f, t!(n))) {
@@ -651,13 +694,8 @@ fn rodape(q: &mut Quadro, e: &mut Estado, r: Ret, programas: bool) {
         trocar_vista(e, true);
     }
     let d = d.recuar_xy(12.0, 0.0);
-    if let Some((m, quando)) = e.falha.clone() {
-        let falta = 8.0 - (e.agora - quando);
-        if falta > 0.0 {
-            q.acordar_em(falta + 0.02);
-            return q.d.texto(d, &m, &Estilo::novo(13.0).forte(), CORAL);
-        }
-        e.falha = None;
+    if aviso(q, e, d) {
+        return;
     }
     let dica = if e.achados.is_empty() { "" } else { t!("Enter  paste     Ctrl+Enter  text only") };
     if d.l > q.d.largura(dica, &Estilo::novo(12.0)) {

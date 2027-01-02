@@ -31,6 +31,8 @@ Para mudar as escolhas ou remover: Configurações do Windows, **Aplicativos**, 
 | `Win` `E` | Arquivos |
 | `Win` `I` | Ajustes |
 | `Win` `V` | O que você copiou |
+| `Print Screen`, ou `Win` `Shift` `S` | Capturar um pedaço da tela; com `Win` `Print Screen`, tudo |
+| `Win` `Shift` `R` | Gravar a tela; de novo para parar |
 | `Win` `A` / `Win` `N` | Painel rápido / avisos |
 | `Win` `Tab` | Ver todas as janelas de uma vez |
 | `Win` `W` | Fecha a janela em uso |
@@ -103,17 +105,18 @@ No PC de quem o fez, em relação à 0.1.0. A [tabela completa e como rodar as m
 - **Digitar falando:** segure `Ctrl` `Espaço`, fale e solte: o texto entra onde está o cursor, em qualquer programa e sem internet. Ou toque no `Alt` direito para começar e de novo para acabar, sem segurar nada. Segue o idioma do seu Windows e distingue sozinho o seu do inglês. Com o vídeo integrado da Intel, o processador fica quase livre. Vem desligado. [Como funciona, números e limites](docs/voice.md).
 - **Player:** vídeos e músicas, com legendas, faixas de áudio, velocidade, fila feita da pasta e a cena de cada momento na linha do tempo. Continua de onde você parou.
 - **Captura de tela:** a tela congela, você escolhe um pedaço, uma janela ou tudo, e recorta, desenha, escreve, numera ou esconde. Já sai copiada.
+- **Gravação de tela:** escolha **Vídeo** no alto, ou aperte `Win` `Shift` `R`, com o som do PC e o microfone se quiser. O vídeo fica em **Vídeos\Screen Recordings** e já sai copiado, pronto para colar no WhatsApp ou no Telegram, no formato que o Instagram e o X aceitam.
 - **Imagens, Notas e Inicialização:** ver e editar fotos, escrever texto e saber tudo que inicia com o PC.
 
 ![Arquivos](docs/images/files.png)
 
 ## Bom saber
 
-- É uma das primeiras versões. Roda todo dia no PC de quem o fez, com um monitor. Só o monitor principal ganha a barra, o Dock e as janelas arrumadas.
+- É uma das primeiras versões. Roda todo dia no PC de quem o fez, com um monitor. Só o monitor principal ganha a barra, o Dock e as janelas arrumadas. Nos outros, as janelas ficam soltas: arraste uma para lá, ou vá levando-a para o lado com Win + Shift + seta.
 - O jeito macOS não leva os menus dos outros programas para a barra de cima, não muda os botões deles e não agrupa janelas como o Stage Manager.
 - O Explorer continua rodando, escondido, cuidando da área de trabalho e das notificações. Se o winshell cair, a barra do Windows volta sozinha.
 - O player usa os decodificadores que o Windows tem. Formato que o Windows não conhece não toca, e legendas em figura (Blu-ray, DVD) não aparecem.
-- A captura faz fotos da tela, não vídeos.
+- A gravação pega um monitor de cada vez. Nas edições N do Windows, falta instalar o Media Feature Pack da Microsoft. Se a privacidade não deixar os programas tirarem, e no Windows Server, o Windows desenha uma moldura amarela em volta do monitor gravado; ela não sai no vídeo.
 - O winshell nunca roda como administrador. Dois ajudantes pequenos rodam, só quando preciso: um move janelas de administrador e o outro lê temperaturas.
 - A temperatura do processador precisa de um Intel e do driver [PawnIO](https://pawnio.eu), instalado à parte, ou do MSI Afterburner aberto.
 

@@ -13,6 +13,7 @@ mod ensaio;
 mod estado;
 mod microfone;
 mod motor;
+mod mundo;
 mod servidor;
 mod tela;
 

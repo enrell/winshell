@@ -3,7 +3,7 @@
 //! Interface imediata: a cada quadro o programa diz o que quer na tela e já recebe a resposta do mouse e do teclado.
 //! Nada é redesenhado parado; uma janela quieta não usa CPU. Leia `docs/design.md` antes de usar.
 //!
-//! O `unsafe` fica nos módulos que falam com o Windows (`gpu`, `desenho`, `imagem`, `janela`, `acesso`); os outros são só lógica.
+//! O `unsafe` fica nos módulos que falam com o Windows (`gpu`, `desenho`, `imagem`, `janela`, `ponteiro`, `acesso`); os outros são só lógica.
 mod acesso;
 pub mod aparencia;
 pub mod base;
@@ -22,6 +22,7 @@ pub mod mola;
 pub mod painel;
 pub mod parede;
 pub mod pecas;
+mod ponteiro;
 pub mod quadro;
 #[cfg(debug_assertions)]
 pub mod roteiro;

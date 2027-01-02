@@ -1,6 +1,6 @@
 //! A moldura comum: navegação com busca, palco colorido que encolhe ao rolar, linhas, teclado e avisos.
 use crate::{busca::Destino, pecas::*, *};
-use winshell::ui::*;
+use winshell::{atalhos::Fixo, rolagem::Modo as Jeito, ui::*};
 
 const TOPO: f32 = 52.0; // altura do palco quando a página está rolada
 pub fn rolagem() -> Id {
@@ -12,10 +12,17 @@ fn aba(p: Pagina) -> Id {
 fn campo_busca() -> Id {
     id("busca")
 }
+/// Linhas da página Janelas que só existem quando o winshell põe cada janela no lugar.
+fn so_arrumando(linha: &str) -> bool {
+    matches!(linha, "largura" | "vao" | "contorno" | "foco-mouse" | "areas-numeros" | "areas-levar")
+        || linha.strip_prefix("atalho-").is_some_and(|l| Fixo::TODOS.iter().any(|f| f.da_rolagem() && f.chave().eq_ignore_ascii_case(l)))
+}
 
 impl Ajustes {
     /// Vai para uma página e, se pedida, para uma linha dela, com destaque.
     pub fn ir(&mut self, p: Pagina, linha: &str) {
+        let (linha, porque) = self.no_lugar_de(p, linha);
+        self.porque = porque;
         if p != self.pagina {
             self.atras.push(self.pagina);
             if self.atras.len() > 50 {
@@ -32,6 +39,28 @@ impl Ajustes {
             self.som.piscar = true;
             self.rolagens.insert(p, 0.0);
             self.por_rolagem = true;
+        }
+    }
+    /// A linha pedida pode não existir do jeito que o PC está agora. Devolve a que cuida do assunto e, se não for óbvio, por quê.
+    fn no_lugar_de<'a>(&self, p: Pagina, linha: &'a str) -> (&'a str, Option<&'static str>) {
+        let jeito = self.rolagem.cfg.modo;
+        let em_uso = || self.d.rede.as_ref().map(|r| r.em_uso());
+        match (p, linha) {
+            (Pagina::Janelas, "dock-lado" | "dock-amplia" | "dock-esconde") if jeito != Jeito::Mac => ("modo", Some(t!("The Dock is part of the macOS style. Choose that style here first."))),
+            (Pagina::Janelas, "largura") if jeito == Jeito::Lado => ("modo", Some(t!("Only the scrolling style has a width to choose: this one splits the whole screen."))),
+            (Pagina::Janelas, l) if !jeito.arruma() && so_arrumando(l) => ("modo", Some(t!("Only the styles that place the windows for you have this. Choose one of them here first."))),
+            (Pagina::Tela, "principal") if self.d.telas.as_ref().is_some_and(|t| t.len() < 2) => ("varios", None),
+            (Pagina::Tela, "placa-player") if self.d.pc.as_ref().is_some_and(|p| p.placas.len() < 2) => ("placa", None),
+            (Pagina::Rede, "adaptador") if self.d.rede.as_ref().is_some_and(|r| r.adaptadores.is_empty()) => ("conexao", None),
+            (Pagina::Rede, "trafego") if em_uso().is_some_and(|a| a.is_none()) => ("conexao", None),
+            (Pagina::Rede, "endereco") if em_uso().is_some_and(|a| a.is_none_or(|a| a.ipv4.is_empty())) => ("conexao", None),
+            (Pagina::Rede, "roteador") if em_uso().is_some_and(|a| a.is_none_or(|a| a.gateway.is_empty())) => ("conexao", None),
+            // Uma máquina virtual pode não ter placa de vídeo para mostrar.
+            (Pagina::Pc, "video") if self.d.pc.as_ref().is_some_and(|p| p.placas.is_empty()) => ("", None),
+            (Pagina::Pc, "discos") if self.d.pc.as_ref().is_some_and(|p| p.discos.is_empty()) => ("", None),
+            (Pagina::Som, "mic" | "teste") if self.d.som.as_ref().is_some_and(|s| s.entrada.is_none()) => ("entrada", None),
+            (Pagina::Voz, "lingua") if self.voz.cfg.pacote().0.linguas.len() < 2 => ("modelo", None),
+            _ => (linha, None),
         }
     }
     pub fn abrir_pagina(&mut self, p: Pagina) {
@@ -59,6 +88,9 @@ impl Ajustes {
     }
 
     pub fn moldura(&mut self, q: &mut Quadro) {
+        if let Some(t) = self.porque.take() {
+            self.dizer(q.agora, t, None);
+        }
         self.teclado(q);
         let mut r = q.area;
         let nav = r.esq(if r.l >= 900.0 { 292.0 } else { 236.0 });
@@ -141,6 +173,8 @@ impl Ajustes {
             if l.mem.desde == 0.0 {
                 l.mem.desde = q.agora;
             } else if q.agora - l.mem.desde > 8.0 {
+                // Nem o destaque nem o teclado saltam para ela depois.
+                l.mem.focar.take_if(|f| l.mem.ir == Some(*f));
                 l.mem.ir = None;
             }
         }
@@ -244,10 +278,17 @@ impl Ajustes {
         let a = (r.a / Pagina::TODAS.len() as f32).clamp(30.0, 66.0);
         let atual = self.pagina as usize as f32;
         let y = q.mola(id("aba y"), atual, FIRME);
-        q.d.ret(ret(r.x, r.y + y * a, r.l, a), BRANCO);
+        let chave = id("lista de paginas");
+        let s = q.rolar(chave, r, a * Pagina::TODAS.len() as f32);
+        // Andando pelo teclado, a página escolhida fica sempre à vista.
+        if std::mem::replace(&mut self.na_lista, Some(self.pagina)) != Some(self.pagina) {
+            q.mostrar_na_rolagem(chave, atual * a, a);
+        }
+        q.recortar(r);
+        q.d.ret(ret(r.x, r.y + y * a - s, r.l, a), BRANCO);
         let curto = a < 50.0;
         for (i, p) in Pagina::TODAS.into_iter().enumerate() {
-            let l = ret(r.x, r.y + i as f32 * a, r.l, a);
+            let l = ret(r.x, r.y + i as f32 * a - s, r.l, a);
             let resumo = self.resumo(p);
             let s = q.tocar(aba(p), l, Papel::Aba, p.nome());
             q.estado(s.id, Estado::Escolhido(p == self.pagina));
@@ -274,6 +315,8 @@ impl Ajustes {
                 }
             }
         }
+        q.soltar();
+        q.barra_rolagem(chave, r);
     }
     fn resultados(&mut self, q: &mut Quadro, r: Ret, foco: bool) {
         let t = q.t;
@@ -382,7 +425,7 @@ impl Ajustes {
         }
         if let Some(t) = &self.d.telas {
             for m in t {
-                por(&m.nome, Pagina::Tela, "principal".into());
+                por(&m.nome, Pagina::Tela, if t.len() > 1 { "principal".into() } else { String::new() });
             }
         }
         v
@@ -440,7 +483,8 @@ impl Ajustes {
         if q.tecla_crua(Tecla::DIR, Mods::ALT) {
             self.avancar();
         }
-        for (i, p) in Pagina::TODAS.into_iter().enumerate() {
+        // Só as nove primeiras: depois do 9 os códigos já são de outras teclas.
+        for (i, p) in Pagina::TODAS.into_iter().take(9).enumerate() {
             if q.tecla(Tecla(b'1' as u16 + i as u16), Mods::CTRL) {
                 self.ir(p, "");
             }
@@ -499,7 +543,7 @@ impl Ajustes {
             }
         } else if na_lista {
             let k = self.pagina as usize;
-            if q.tecla(Tecla::BAIXO, Mods::NADA) && k + 1 < 8 {
+            if q.tecla(Tecla::BAIXO, Mods::NADA) && k + 1 < Pagina::TODAS.len() {
                 self.ir(Pagina::TODAS[k + 1], "");
                 q.focar(aba(self.pagina));
                 self.foco_meu();

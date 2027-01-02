@@ -56,15 +56,16 @@ pub fn laco(l: &mut dyn Lampadas, rx: &Receiver<Pedido>, canal: &Canal) {
                 }
             }
         }
+        let mut recusou = false;
         for (s, v) in por {
             if let Some(t) = telas.iter().find(|t| t.saida == s) {
                 if let Err(e) = l.por(t, v.min(100)) {
-                    ler = true;
+                    recusou = true;
                     canal.falhou(e);
                 }
             }
         }
-        if ler && !canal.mandar(Novidade::Brilhos(telas.iter().map(|t| (t.saida.clone(), l.ler(t))).collect())) {
+        if (ler || recusou) && !canal.mandar(Novidade::Brilhos(telas.iter().map(|t| (t.saida.clone(), l.ler(t))).collect(), recusou)) {
             return;
         }
     }
@@ -193,6 +194,34 @@ mod testes {
         let (v, n) = rodar(true);
         assert_eq!(v, [40]);
         assert!(n.iter().any(|x| matches!(x, Novidade::Falhou(_))));
-        assert!(matches!(n.last(), Some(Novidade::Brilhos(_))));
+        assert!(matches!(n.last(), Some(Novidade::Brilhos(_, true))), "a janela precisa saber que é a resposta de uma recusa");
+    }
+    /// Um monitor que não responde não atrapalha os outros, e um que saiu da lista é ignorado.
+    #[test]
+    fn cada_monitor_por_si() {
+        struct Duas(HashMap<String, u32>);
+        use std::collections::HashMap;
+        impl Lampadas for Duas {
+            fn ler(&mut self, t: &Tela) -> Brilho {
+                self.0.get(&t.saida).map_or(Brilho::NaoAceita, |v| Brilho::Valor(*v))
+            }
+            fn por(&mut self, t: &Tela, v: u32) -> std::result::Result<(), String> {
+                *self.0.get_mut(&t.saida).ok_or("não")? = v;
+                Ok(())
+            }
+        }
+        let tela = |s: &str| Tela { saida: s.into(), punho: 0, interna: false };
+        let (tx, rx) = mpsc::channel();
+        let (c, r) = crate::nucleo::canal_de_teste();
+        for p in [Pedido::Ler(vec![tela("A"), tela("B")]), Pedido::Por("B".into(), 5), Pedido::Por("sumiu".into(), 5), Pedido::Por("A".into(), 70)] {
+            tx.send(p).unwrap();
+        }
+        drop(tx);
+        laco(&mut Duas(HashMap::from([("A".to_string(), 40)])), &rx, &c);
+        drop(c);
+        let n: Vec<_> = r.iter().collect();
+        assert_eq!(n.iter().filter(|x| matches!(x, Novidade::Falhou(_))).count(), 1, "só o que recusou reclama");
+        let Some(Novidade::Brilhos(v, true)) = n.last() else { panic!() };
+        assert_eq!(*v, [("A".to_string(), Brilho::Valor(70)), ("B".to_string(), Brilho::NaoAceita)]);
     }
 }

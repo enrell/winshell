@@ -63,7 +63,7 @@ impl Fbank {
     }
 
     /// Number of frames for `n` samples once the input is complete.
-    pub fn num_frames(n: usize) -> usize {
+    pub const fn num_frames(n: usize) -> usize {
         (n + SHIFT / 2) / SHIFT
     }
 

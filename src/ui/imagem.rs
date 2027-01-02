@@ -1,8 +1,9 @@
 //! Imagens: decodificar em qualquer linha de execução, mandar para a placa de vídeo só na da janela.
 //! `unsafe` aqui: decodificadores do Windows (WIC) e do shell. Os tamanhos são conferidos antes de reservar memória.
 use std::path::Path;
-use windows::{core::*, Win32::{Foundation::{GENERIC_READ, HANDLE, SIZE, WINCODEC_ERR_BADIMAGE}, Graphics::{Direct2D::{Common::*, *}, Direct3D11::ID3D11Texture2D, Dxgi::IDXGISurface, Gdi::{DeleteObject, HBITMAP, HPALETTE}, Imaging::*}, System::Com::*, UI::{Shell::*, WindowsAndMessaging::{CreateIconFromResourceEx, DestroyIcon, HICON, LR_DEFAULTCOLOR}}}};
+use windows::{core::*, Win32::{Foundation::{GENERIC_READ, HANDLE, SIZE, WINCODEC_ERR_BADIMAGE}, Graphics::{Direct2D::{Common::*, *}, Direct3D11::ID3D11Texture2D, Dxgi::IDXGISurface, Gdi::{DeleteObject, HBITMAP, HPALETTE}, Imaging::*}, System::Com::*, UI::{Shell::*, WindowsAndMessaging::{CreateIconFromResourceEx, DestroyIcon, HCURSOR, HICON, LR_DEFAULTCOLOR}}}};
 use super::gpu;
+use crate::nomes::largo;
 
 /// Imagem na memória comum: BGRA com a transparência já aplicada. Pode passar de uma linha de execução para outra.
 #[derive(Clone, Debug, PartialEq)]
@@ -12,7 +13,7 @@ pub struct Pixels { pub l: u32, pub a: u32, pub dados: Vec<u8> }
 pub struct Imagem { pub(super) b: ID2D1Bitmap1, pub l: f32, pub a: f32, pub(super) geracao: u32 }
 
 /// Maior imagem aceita inteira: 16384 de lado é o limite da placa de vídeo.
-const LADO_MAXIMO: u32 = 16384;
+pub const LADO_MAXIMO: u32 = 16384;
 
 thread_local!(static WIC: std::cell::OnceCell<IWICImagingFactory> = const { std::cell::OnceCell::new() });
 /// O decodificador desta linha de execução.
@@ -28,7 +29,7 @@ pub fn ler_fonte(f: &IWICBitmapSource, max: Option<u32>) -> Result<Pixels> { uns
 } }
 /// Abre um arquivo de imagem já na posição certa (respeita o giro gravado pela câmera).
 pub fn abrir_arquivo(p: &Path, max: Option<u32>) -> Result<Pixels> { unsafe {
-    let w = wic()?; let q = w.CreateDecoderFromFilename(&HSTRING::from(p), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?; let giro = orientacao(&q);
+    let w = wic()?; let q = w.CreateDecoderFromFilename(&largo(p), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?; let giro = orientacao(&q);
     // Reduzir antes de girar custa muito menos que o contrário.
     let px = ler_fonte(&q.cast()?, max)?; if giro <= 1 { return Ok(px); }
     let b = w.CreateBitmapFromMemory(px.l, px.a, &GUID_WICPixelFormat32bppPBGRA, px.l * 4, &px.dados)?; let v = w.CreateBitmapFlipRotator()?;
@@ -91,11 +92,16 @@ pub fn marca_de(partes: &[(&str, super::base::Cor)], fundo: super::base::Cor, la
 
 impl Pixels {
     /// Ícone do Windows com estes pixels. Quem chama é o dono: libere com `DestroyIcon` se não for para a vida toda.
-    pub fn para_hicon(&self) -> Result<HICON> {
-        let (l, a) = (self.l as usize, self.a as usize); let mut v = Vec::with_capacity(40 + l * a * 4 + a * l.div_ceil(32) * 4); for n in [40u32, self.l, self.a * 2, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] { v.extend(n.to_le_bytes()); }
+    pub fn para_hicon(&self) -> Result<HICON> { unsafe { CreateIconFromResourceEx(&self.recurso(vec![]), true, 0x0003_0000, self.l as i32, self.a as i32, LR_DEFAULTCOLOR) } }
+    /// Ponteiro do mouse com estes pixels, que clica no ponto dado. Quem chama é o dono.
+    pub fn para_cursor(&self, x: u32, y: u32) -> Result<HCURSOR> {
+        let v = self.recurso([x as u16, y as u16].iter().flat_map(|n| n.to_le_bytes()).collect()); Ok(HCURSOR(unsafe { CreateIconFromResourceEx(&v, false, 0x0003_0000, self.l as i32, self.a as i32, LR_DEFAULTCOLOR) }?.0))
+    }
+    /// A imagem do jeito que os ícones e os ponteiros são guardados, depois do que já está em `v`.
+    fn recurso(&self, mut v: Vec<u8>) -> Vec<u8> {
+        let (l, a) = (self.l as usize, self.a as usize); v.reserve(40 + l * a * 4 + a * l.div_ceil(32) * 4); for n in [40u32, self.l, self.a * 2, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] { v.extend(n.to_le_bytes()); }
         // Ícones guardam as linhas de baixo para cima e a cor sem a transparência aplicada.
-        for y in (0..a).rev() { for p in self.dados[y * l * 4..(y + 1) * l * 4].chunks_exact(4) { let t = p[3] as u32; let c = |x: u8| if t == 0 { 0 } else { (x as u32 * 255 / t).min(255) as u8 }; v.extend([c(p[0]), c(p[1]), c(p[2]), p[3]]); } } v.resize(v.len() + a * l.div_ceil(32) * 4, 0);
-        unsafe { CreateIconFromResourceEx(&v, true, 0x0003_0000, self.l as i32, self.a as i32, LR_DEFAULTCOLOR) }
+        for y in (0..a).rev() { for p in self.dados[y * l * 4..(y + 1) * l * 4].chunks_exact(4) { let t = p[3] as u32; let c = |x: u8| if t == 0 { 0 } else { (x as u32 * 255 / t).min(255) as u8 }; v.extend([c(p[0]), c(p[1]), c(p[2]), p[3]]); } } v.resize(v.len() + a * l.div_ceil(32) * 4, 0); v
     }
     /// Uma parte, já dentro dos limites.
     pub fn parte(&self, x: u32, y: u32, l: u32, a: u32) -> Pixels {
@@ -118,7 +124,7 @@ impl Pixels {
     }
     /// Grava em PNG.
     pub fn gravar_png(&self, p: &Path) -> Result<()> { unsafe {
-        let w = wic()?; let s = w.CreateStream()?; s.InitializeFromFilename(&HSTRING::from(p), 0x40000000)?; let e = w.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?; e.Initialize(&s, WICBitmapEncoderNoCache)?;
+        let w = wic()?; let s = w.CreateStream()?; s.InitializeFromFilename(&largo(p), 0x40000000)?; let e = w.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?; e.Initialize(&s, WICBitmapEncoderNoCache)?;
         let mut q = None; e.CreateNewFrame(&mut q, std::ptr::null_mut())?; let q = q.ok_or_else(Error::from_thread)?; q.Initialize(None)?; q.SetSize(self.l, self.a)?; let mut f = GUID_WICPixelFormat32bppBGRA; q.SetPixelFormat(&mut f)?;
         let b = w.CreateBitmapFromMemory(self.l, self.a, &GUID_WICPixelFormat32bppPBGRA, self.l * 4, &self.dados)?; q.WriteSource(&b, std::ptr::null())?; q.Commit()?; e.Commit()
     } }

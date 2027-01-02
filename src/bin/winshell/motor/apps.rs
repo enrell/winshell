@@ -144,10 +144,8 @@ pub fn presos_no_windows(catalogo: &[Entrada]) -> Vec<Entrada> {
 // Abrir ----------------------------------------------------------------------------------------------------------------------
 /// Abre a pasta com o item já escolhido.
 pub fn mostrar_na_pasta(caminho: &str) {
-    if let Some(p) = nosso(NOSSOS[0].0) {
-        if let Some(d) = std::path::Path::new(caminho).parent() {
-            return abrir(&p, Some(&format!("\"{}\"", d.display())), false);
-        }
+    if let (Some(p), Some(c)) = (nosso(NOSSOS[0].0), escolhendo(caminho)) {
+        return abrir(&p, Some(&c), false);
     }
     let c = HSTRING::from(caminho);
     std::thread::spawn(move || unsafe {
@@ -159,6 +157,11 @@ pub fn mostrar_na_pasta(caminho: &str) {
         }
         CoUninitialize();
     });
+}
+/// Como se pede ao Explorer, e ao nosso. `None`: não está em pasta nenhuma, como a raiz de uma unidade.
+fn escolhendo(caminho: &str) -> Option<String> {
+    let c = caminho.trim_end_matches('\\');
+    std::path::Path::new(c).parent().map(|_| format!("/select,\"{c}\""))
 }
 /// Página do winshell-ajustes; sem ele, a do Windows que faz o mesmo.
 pub fn ajustes(pagina: &str) {
@@ -220,6 +223,7 @@ pub fn guardar(l: &[Entrada]) {
 #[cfg(test)]
 mod testes {
     use super::*;
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
     #[test]
     fn busca_como_se_digita() {
         assert_eq!((combina("Lan Mouse", "mouse"), combina("Lan Mouse", "lanmouse"), combina("Lan Mouse", "lanm")), (60, 55, 55));
@@ -233,6 +237,32 @@ mod testes {
         for (n, id, alvo) in [("Steam", "x", r"C:\s\steam.exe"), ("Jogo", "steam://rungameid/1", ""), ("Services", r"{1a}\services.msc", ""), ("Universe", "u!App", "")] {
             assert!(!acessorio(&entrada(n.into(), id, alvo)), "{n}");
         }
+    }
+    /// O caminho chega inteiro ao outro programa, com espaços e acentos, e sem a barra do fim, que comeria as aspas.
+    #[test]
+    fn abre_a_pasta_com_o_item_escolhido() {
+        for (c, chega) in [
+            (r"c:\programas\meu éclair\a b.exe", Some(r"/select,c:\programas\meu éclair\a b.exe")),
+            (r"C:\a.exe", Some(r"/select,C:\a.exe")),
+            (r"C:\pasta\", Some(r"/select,C:\pasta")),
+            (r"\\servidor\parte\x.exe", Some(r"/select,\\servidor\parte\x.exe")),
+            (r"C:\", None),
+            ("", None),
+        ] {
+            let l = escolhendo(c).map(|a| unsafe {
+                let mut n = 0;
+                let v = CommandLineToArgvW(&HSTRING::from(format!("x.exe {a}")), &mut n);
+                let l: Vec<String> = std::slice::from_raw_parts(v, n as usize).iter().map(|p| p.to_string().unwrap()).collect();
+                let _ = LocalFree(Some(HLOCAL(v as _)));
+                l
+            });
+            assert_eq!(l, chega.map(|c| vec!["x.exe".to_string(), c.to_string()]), "{c}");
+        }
+    }
+    #[test]
+    fn o_icone_de_cada_chave() {
+        assert_eq!(alvo_da_chave(r"c:\a b\x.exe"), r"c:\a b\x.exe");
+        assert_eq!(alvo_da_chave("loja.app_abc!app"), r"shell:AppsFolder\loja.app_abc!app");
     }
     #[test]
     fn guarda_e_le() {

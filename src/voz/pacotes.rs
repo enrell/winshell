@@ -139,38 +139,48 @@ impl Pacote {
     }
     /// Baixa o que falta, confere e só então põe no lugar. Os outros pacotes saem: fica um só.
     pub fn baixar(&self, pasta: &Path, conta: &dyn Fn(f32)) -> Result<(), String> {
-        let total = self.falta(pasta).max(1) as f32;
-        let mut feito = 0;
-        std::fs::create_dir_all(pasta).map_err(|e| e.to_string())?;
-        let nosso = (format!("{}.tzf", self.nome), self.bytes, self.soma, self.arquivo());
-        let lista = COMUNS.iter().map(|c| (c.0.to_string(), c.1, c.2, c.0.to_string())).chain([nosso]);
-        for (la, bytes, soma, aqui) in lista {
-            let para = pasta.join(&aqui);
-            if para.is_file() {
-                continue;
-            }
-            let r = rede::pedir(SITIO, &format!("{CASA}/{la}.gz"), true, MAXIMO, &|q| conta((feito as f32 + q * bytes as f32) / total))
-                .filter(|r| r.codigo == 200)
-                .ok_or(t!("Couldn't download the voice model. Check your connection and try again."))?;
-            let dados = abrir(&r.corpo, soma).ok_or(t!("The voice model arrived damaged, so it wasn't kept. Try again."))?;
-            gravar(&para, &dados).map_err(|e| e.to_string())?;
-            feito += bytes;
-        }
-        let minha = self.arquivo();
-        for e in std::fs::read_dir(pasta).into_iter().flatten().flatten() {
-            let n = e.file_name().to_string_lossy().into_owned();
-            if n.ends_with(".tzf") && n != minha {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-        conta(1.0);
-        Ok(())
+        let meu = Peca { la: format!("{}.tzf", self.nome), bytes: self.bytes, soma: self.soma, aqui: self.arquivo() };
+        let comuns = COMUNS.iter().map(|c| Peca { la: c.0.into(), bytes: c.1, soma: c.2, aqui: c.0.into() });
+        let rede = |la: &str, conta: &dyn Fn(f32)| rede::pedir(SITIO, &format!("{CASA}/{la}.gz"), true, MAXIMO, conta).filter(|r| r.codigo == 200).map(|r| r.corpo);
+        trazer(pasta, &comuns.chain([meu]).collect::<Vec<_>>(), &rede, conta)
     }
+}
+/// Um arquivo para baixar: o nome lá, o tamanho, a soma e o nome aqui.
+struct Peca<'a> {
+    la: String,
+    bytes: usize,
+    soma: &'a str,
+    aqui: String,
+}
+/// `rede`: o nome lá e quem recebe o andamento. `None`: não veio.
+fn trazer(pasta: &Path, lista: &[Peca], rede: &dyn Fn(&str, &dyn Fn(f32)) -> Option<Vec<u8>>, conta: &dyn Fn(f32)) -> Result<(), String> {
+    std::fs::create_dir_all(pasta).map_err(|e| e.to_string())?;
+    let falta: Vec<&Peca> = lista.iter().filter(|p| !pasta.join(&p.aqui).is_file()).collect();
+    let (total, mut feito) = (falta.iter().map(|p| p.bytes).sum::<usize>() as f32, 0);
+    for p in falta {
+        let gz = rede(&p.la, &|q| conta((feito as f32 + q * p.bytes as f32) / total)).ok_or(t!("Couldn't download the voice model. Check your connection and try again."))?;
+        let dados = abrir(&gz, p.soma).ok_or(t!("The voice model arrived damaged, so it wasn't kept. Try again."))?;
+        gravar(&pasta.join(&p.aqui), &dados).map_err(|e| e.to_string())?;
+        feito += p.bytes;
+    }
+    // Saem os outros pacotes e o que um download interrompido deixou.
+    for e in std::fs::read_dir(pasta).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.ends_with(".novo") || n.ends_with(".tzf") && !lista.iter().any(|p| p.aqui == n) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    conta(1.0);
+    Ok(())
 }
 fn gravar(para: &Path, dados: &[u8]) -> io::Result<()> {
     let novo = para.with_extension("novo");
-    std::fs::write(&novo, dados)?;
-    std::fs::rename(&novo, para)
+    let r = std::fs::write(&novo, dados).and_then(|_| std::fs::rename(&novo, para));
+    if r.is_err() {
+        // São até 40 MB, e o mais comum é ter falhado por falta de espaço.
+        let _ = std::fs::remove_file(&novo);
+    }
+    r
 }
 /// Confere a soma do que chegou e descompacta.
 fn abrir(gz: &[u8], soma: &str) -> Option<Vec<u8>> {
@@ -254,16 +264,23 @@ mod testes {
             assert_eq!(TODOS.iter().filter(|x| x.nome == p.nome).count(), 1);
         }
     }
+    /// Em gzip, com nome no cabeçalho, num bloco sem compressão; e a soma do resultado.
+    fn embrulhar(t: &str) -> (Vec<u8>, String) {
+        let mut c = Crc::novo();
+        c.somar(t.as_bytes());
+        let n = t.len() as u16;
+        let mut g = vec![0x1f, 0x8b, 8, 8, 0, 0, 0, 0, 0, 0, b'x', 0, 1];
+        g.extend([n.to_le_bytes(), (!n).to_le_bytes()].concat());
+        g.extend(t.as_bytes());
+        g.extend(c.valor().to_le_bytes());
+        g.extend((n as u32).to_le_bytes());
+        let soma = sha256(&g).iter().map(|b| format!("{b:02x}")).collect();
+        (g, soma)
+    }
     #[test]
     fn so_abre_o_que_confere() {
-        // "ola" em gzip, com nome no cabeçalho, num bloco sem compressão.
-        let mut c = Crc::novo();
-        c.somar(b"ola");
-        let mut g = vec![0x1f, 0x8b, 8, 8, 0, 0, 0, 0, 0, 0, b'x', 0, 1, 3, 0, 0xfc, 0xff, b'o', b'l', b'a'];
-        g.extend(c.valor().to_le_bytes());
-        g.extend(3u32.to_le_bytes());
+        let (g, soma) = embrulhar("ola");
         assert_eq!(desembrulhar(&g).as_deref(), Some(&b"ola"[..]));
-        let soma: String = sha256(&g).iter().map(|b| format!("{b:02x}")).collect();
         assert!(abrir(&g, &soma).is_some());
         for i in 0..g.len() {
             let mut ruim = g.clone();
@@ -273,6 +290,93 @@ mod testes {
             let _ = desembrulhar(&ruim);
             let _ = desembrulhar(&g[..i]);
         }
+    }
+    struct Pasta(PathBuf);
+    impl Pasta {
+        fn nova(n: &str) -> Pasta {
+            let p = std::env::temp_dir().join(format!("winshell-voz-{n}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Pasta(p)
+        }
+        fn tem(&self) -> Vec<String> {
+            let mut v: Vec<_> = std::fs::read_dir(&self.0).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            v.sort();
+            v
+        }
+    }
+    impl Drop for Pasta {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    #[test]
+    fn o_que_falta_baixar() {
+        let (d, pt) = (Pasta::nova("falta"), achar("en-es-it-pt").unwrap());
+        let comuns: usize = COMUNS.iter().map(|c| c.1).sum();
+        assert_eq!((pt.pronto(&d.0), pt.falta(&d.0)), (false, comuns + pt.bytes));
+        // O mesmo pacote de uma versão antiga, com outra soma, não serve; nem uma pasta com o nome certo.
+        std::fs::write(d.0.join("en-es-it-pt-00000000.tzf"), "x").unwrap();
+        std::fs::create_dir(pt.caminho(&d.0)).unwrap();
+        assert_eq!((pt.pronto(&d.0), pt.falta(&d.0)), (false, comuns + pt.bytes));
+        std::fs::remove_dir(pt.caminho(&d.0)).unwrap();
+        std::fs::write(pt.caminho(&d.0), "x").unwrap();
+        assert_eq!((pt.pronto(&d.0), pt.falta(&d.0)), (false, comuns));
+        for c in COMUNS {
+            assert!(!pt.pronto(&d.0));
+            std::fs::write(d.0.join(c.0), "x").unwrap();
+        }
+        assert_eq!((pt.pronto(&d.0), pt.falta(&d.0)), (true, 0));
+        assert!(!achar("fr-de").unwrap().pronto(&d.0));
+        // A pasta nem existe.
+        assert!(!pt.pronto(&d.0.join("nada")) && pt.falta(&d.0.join("nada")) == comuns + pt.bytes);
+    }
+    #[test]
+    fn baixar_em_uma_rede_de_mentira() {
+        let d = Pasta::nova("rede");
+        let (a, b) = (embrulhar("o que todos usam"), embrulhar("o pacote"));
+        let lista = [Peca { la: "comum".into(), bytes: 100, soma: &a.1, aqui: "comum.onnx".into() }, Peca { la: "p.tzf".into(), bytes: 300, soma: &b.1, aqui: "p-1234.tzf".into() }];
+        let (pedidos, andamento) = (std::cell::RefCell::new(vec![]), std::cell::RefCell::new(vec![]));
+        let baixar = |p: Option<Vec<u8>>| {
+            pedidos.borrow_mut().clear();
+            andamento.borrow_mut().clear();
+            let rede = |la: &str, conta: &dyn Fn(f32)| {
+                pedidos.borrow_mut().push(la.to_string());
+                conta(0.5);
+                if la == "comum" { Some(a.0.clone()) } else { p.clone() }
+            };
+            trazer(&d.0, &lista, &rede, &|q| andamento.borrow_mut().push(q))
+        };
+        // O pacote de antes, um resto de download interrompido e um arquivo que não é nosso.
+        for n in ["outro-9999.tzf", "q-5555.novo", "leia.txt"] {
+            std::fs::write(d.0.join(n), "x").unwrap();
+        }
+        // A rede cai no segundo, ou ele chega estragado: o de antes continua servindo, e nada pela metade fica.
+        for ruim in [None, Some(a.0.clone()), Some(vec![])] {
+            assert!(baixar(ruim).is_err());
+            assert_eq!(d.tem(), ["comum.onnx", "leia.txt", "outro-9999.tzf", "q-5555.novo"]);
+        }
+        // O que já tinha chegado não é pedido de novo.
+        assert_eq!(*pedidos.borrow(), ["p.tzf"]);
+        std::fs::remove_file(d.0.join("comum.onnx")).unwrap();
+        baixar(Some(b.0.clone())).unwrap();
+        assert_eq!((&*pedidos.borrow(), &*andamento.borrow()), (&vec!["comum".to_string(), "p.tzf".into()], &vec![0.125, 0.625, 1.0]));
+        assert_eq!(d.tem(), ["comum.onnx", "leia.txt", "p-1234.tzf"]);
+        assert_eq!(std::fs::read(d.0.join("p-1234.tzf")).unwrap(), b"o pacote");
+        // Com tudo no lugar, nem encosta na rede.
+        baixar(None).unwrap();
+        assert!(pedidos.borrow().is_empty() && *andamento.borrow() == [1.0]);
+    }
+    /// Até 40 MB que ninguém mais tiraria dali.
+    #[test]
+    fn gravar_que_falha_nao_deixa_resto() {
+        let d = Pasta::nova("resto");
+        // Uma pasta no lugar do arquivo: a troca de nome não passa.
+        std::fs::create_dir(d.0.join("p.tzf")).unwrap();
+        assert!(gravar(&d.0.join("p.tzf"), b"modelo").is_err());
+        assert_eq!(d.tem(), ["p.tzf"]);
+        gravar(&d.0.join("q.tzf"), b"modelo").unwrap();
+        assert_eq!(d.tem(), ["p.tzf", "q.tzf"]);
     }
     /// A rede de verdade: `cargo test --lib voz -- --ignored`. Baixa 38 MB para uma pasta temporária.
     #[test]

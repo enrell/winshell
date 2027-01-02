@@ -26,7 +26,9 @@ pub struct Estado {
     pub texto: String,
     /// A língua que ouviu, para mostrar quando ela é descoberta sozinha.
     pub lingua: Option<String>,
-    /// De 0 a 1: o quanto o microfone está ouvindo.
+    /// O microfone já abriu. Antes disso, o que você diz se perde.
+    pub ouve: bool,
+    /// De 0 a 1: o quanto ele está ouvindo.
     pub nivel: f32,
     /// Começou com um toque: nada está sendo segurado, e estas são as teclas que acabam.
     pub solto: Option<String>,
@@ -39,7 +41,7 @@ pub struct Estado {
 }
 impl Default for Estado {
     fn default() -> Self {
-        Estado { fase: Fase::Parado, texto: String::new(), lingua: None, nivel: 0.0, solto: None, mudou: 0.0, desde: 0.0, agora: 0.0, fechando: false, nasceu: Instant::now() }
+        Estado { fase: Fase::Parado, texto: String::new(), lingua: None, ouve: false, nivel: 0.0, solto: None, mudou: 0.0, desde: 0.0, agora: 0.0, fechando: false, nasceu: Instant::now() }
     }
 }
 impl Estado {
@@ -62,7 +64,7 @@ impl Estado {
     }
     pub fn comecar(&mut self, solto: Option<String>) {
         self.entrar(Fase::Ouvindo);
-        (self.solto, self.mudou) = (solto, self.agora);
+        (self.solto, self.mudou, self.ouve) = (solto, self.agora, false);
         self.texto.clear();
         self.lingua = None;
     }
@@ -73,6 +75,10 @@ impl Estado {
             self.entrar(Fase::Escrevendo);
         }
         ok
+    }
+    /// O microfone sumiu: o que já se ouviu vai virar texto.
+    pub fn cortar(&mut self) {
+        self.entrar(Fase::Escrevendo);
     }
     pub fn recado(&mut self, t: impl Into<String>) {
         self.entrar(Fase::Recado(t.into()));
@@ -112,6 +118,34 @@ impl Estado {
             Fase::Recado(t) => (1.2 + t.chars().count() as f64 * 0.045).clamp(1.6, 7.0),
             _ => 0.0,
         }
+    }
+}
+/// Abrir o modelo e, na primeira vez, compilar o programa da placa de vídeo.
+const ABRIR: u32 = 60_000;
+/// Em milissegundos, quanto esperar por uma resposta antes de dar o motor por travado. `segundos`: o som ainda sem texto. `de_novo`: é a
+/// segunda tentativa, só com o processador e com o som inteiro pela frente.
+pub fn prazo(aberto: bool, segundos: f64, de_novo: bool) -> u32 {
+    if !aberto {
+        return ABRIR;
+    }
+    let ms = 15_000.0 + segundos * 250.0;
+    (if de_novo { ms * 2.0 } else { ms }) as u32
+}
+/// O que fazer com um texto pronto.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Destino {
+    Esperar,
+    Escrever,
+    Copiar,
+}
+/// `falta`: você ainda fala, ou outro texto está a caminho. `livre`: nenhuma tecla de atalho está apertada.
+pub fn destino(falta: bool, livre: bool, tem_onde: bool, tentativas: u32) -> Destino {
+    match (livre, tem_onde) {
+        (true, true) => Destino::Escrever,
+        // O aviso tomaria o lugar da faixa que ouve, e uma cópia levaria a outra embora: espera tudo acabar.
+        _ if falta => Destino::Esperar,
+        (false, _) if tentativas > 0 => Destino::Esperar,
+        _ => Destino::Copiar,
     }
 }
 /// O volume de um pedaço de som, de 0 a 1, na escala do ouvido: -60 dB é nada, -12 dB é cheio.
@@ -177,6 +211,32 @@ mod testes {
         assert_eq!((e.texto.as_str(), e.lingua.as_deref()), ("Olá", Some("pt")));
         e.comecar(None);
         assert!(e.texto.is_empty() && e.lingua.is_none());
+    }
+    #[test]
+    fn prazos() {
+        // Enquanto ele abre, o tamanho da fala não importa.
+        assert_eq!((prazo(false, 0.0, false), prazo(false, 900.0, true)), (ABRIR, ABRIR));
+        // O que sempre valeu para uma frase; um texto longo ganha mais.
+        assert!((15_000..18_000).contains(&prazo(true, 10.0, false)));
+        assert_eq!(prazo(true, 60.0, false), 30_000);
+        // Um PC que só consegue o dobro da velocidade da fala dá conta do limite de quinze minutos na segunda tentativa.
+        assert!(prazo(true, 900.0, true) >= 450_000);
+    }
+    #[test]
+    fn onde_o_texto_vai_parar() {
+        use Destino::*;
+        for falta in [false, true] {
+            for n in [0, 1, 500] {
+                assert_eq!(destino(falta, true, true, n), Escrever);
+            }
+        }
+        // Enquanto falta algo nada desiste, por mais que demore.
+        for (livre, onde) in [(false, false), (false, true), (true, false)] {
+            assert_eq!(destino(true, livre, onde, 0), Esperar, "{livre} {onde}");
+        }
+        // Depois, uma tecla presa tem um limite; e sem onde escrever não há o que esperar.
+        assert_eq!((destino(false, false, true, 1), destino(false, false, true, 0)), (Esperar, Copiar));
+        assert_eq!(destino(false, true, false, 500), Copiar);
     }
     #[test]
     fn volumes() {

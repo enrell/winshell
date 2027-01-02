@@ -178,20 +178,20 @@ pub fn por_cima(h: HWND, sim: bool) {
     }
 }
 
-/// "por" e "pt-BR" viram "pt". Arquivos usam as duas formas.
+/// "por", "pt-BR" e "Portuguese.forced" viram "pt". Arquivos usam todas as formas.
 pub fn lingua_curta(l: &str) -> String {
-    let l = l.split(['-', '_']).next().unwrap_or("").to_lowercase();
+    let l = l.split(['-', '_', '.', ' ']).next().unwrap_or("").to_lowercase();
     match l.as_str() {
-        "por" => "pt",
-        "eng" => "en",
-        "spa" => "es",
-        "jpn" => "ja",
-        "fre" | "fra" => "fr",
-        "ger" | "deu" => "de",
-        "ita" => "it",
-        "rus" => "ru",
-        "kor" => "ko",
-        "chi" | "zho" => "zh",
+        "por" | "pob" | "portuguese" => "pt",
+        "eng" | "english" => "en",
+        "spa" | "spanish" => "es",
+        "jpn" | "japanese" => "ja",
+        "fre" | "fra" | "french" => "fr",
+        "ger" | "deu" | "german" => "de",
+        "ita" | "italian" => "it",
+        "rus" | "russian" => "ru",
+        "kor" | "korean" => "ko",
+        "chi" | "zho" | "chinese" => "zh",
         "ara" => "ar",
         "dut" | "nld" => "nl",
         "pol" => "pl",
@@ -205,7 +205,8 @@ pub fn lingua_curta(l: &str) -> String {
 /// "Português", na língua do Windows. Vazio quando não se sabe.
 pub fn nome_da_lingua(l: &str) -> String {
     let c = lingua_curta(l);
-    if c.is_empty() || c.len() > 8 {
+    // As siglas têm duas ou três letras. O que sobra do nome de um arquivo, como "1080p", nem sempre é uma língua.
+    if !matches!(c.len(), 2 | 3) || !c.chars().all(char::is_alphabetic) {
         return String::new();
     }
     // As mais comuns na língua do winshell; as outras, na do Windows.
@@ -234,12 +235,16 @@ pub fn nome_da_lingua(l: &str) -> String {
 }
 
 #[cfg(test)]
-mod testes {
+pub mod testes {
     use super::*;
+    /// A mensagem de outro player com estes caminhos. O texto precisa viver enquanto ela for usada.
+    pub fn nossa(t: &str) -> COPYDATASTRUCT {
+        COPYDATASTRUCT { dwData: MARCA, cbData: t.len() as u32, lpData: t.as_ptr() as _ }
+    }
     #[test]
     fn so_le_as_nossas() {
         let t = r"C:\a b.mp4|relativo.mp3|D:\ç.mkv";
-        let mut d = COPYDATASTRUCT { dwData: MARCA, cbData: t.len() as u32, lpData: t.as_ptr() as _ };
+        let mut d = nossa(t);
         let de = |d: &COPYDATASTRUCT| recebidos(d as *const _ as isize);
         assert_eq!(de(&d), Some(vec![r"C:\a b.mp4".into(), r"D:\ç.mkv".into()]));
         d.cbData = 0;
@@ -254,7 +259,8 @@ mod testes {
     #[test]
     fn linguas() {
         assert_eq!((lingua_curta("por"), lingua_curta("pt-BR"), lingua_curta("und"), lingua_curta("xyz")), ("pt".into(), "pt".into(), "".into(), "xyz".into()));
+        assert_eq!(["Portuguese.forced", "pob", "English (SDH)", "en.sdh"].map(lingua_curta), ["pt", "pt", "en", "en"]);
         assert!(!nome_da_lingua("jpn").is_empty());
-        assert_eq!(nome_da_lingua("und"), "");
+        assert_eq!(["und", "2", "1080p.BluRay", "versão do diretor"].map(nome_da_lingua), [""; 4].map(String::from));
     }
 }

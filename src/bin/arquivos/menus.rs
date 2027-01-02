@@ -45,8 +45,11 @@ impl Arquivos {
             Qual::Mover => self.de_mover(),
             Qual::Ordenar => {
                 let mut v = self.ordens();
-                v.push(I::separador());
-                v.extend(self.grupos());
+                let g = self.grupos();
+                if !g.is_empty() {
+                    v.push(I::separador());
+                    v.extend(g);
+                }
                 v
             }
             Qual::Trilha(t) => t.iter().map(|(n, l)| I::novo(n.clone(), Acao::Ir(l.clone())).icone(ic::PASTA)).collect(),
@@ -83,7 +86,7 @@ impl Arquivos {
         }
     }
     /// Os programas que abrem o arquivo chegaram com o menu já aberto.
-    pub fn programas_no_menu(&mut self, _: &Path) {
+    pub fn programas_no_menu(&mut self) {
         if let Some(m) = self.menu.take_if(|m| m.qual == Qual::Itens) {
             self.montar(m.qual, m.onde);
         }
@@ -127,8 +130,7 @@ impl Arquivos {
             m.push(I::novo(t!("Open in new tab"), Acao::EmAba).icone(ic::MAIS).atalho("Ctrl+Enter"));
         }
         if so_um && !um.pasta {
-            let e = um.nome.rsplit_once('.').map(|e| e.1.to_lowercase()).unwrap_or_default();
-            let mut s: Vec<I> = match self.programas.get(&e) {
+            let mut s: Vec<I> = match self.programas.get(&nativo::terminacao(&v[0].caminho)) {
                 Some(p) => p.iter().map(|p| I::novo(p.nome.clone(), Acao::AbrirCom(p.clone())).icone(ic::APPS)).collect(),
                 None => {
                     nativo::programas(v[0].caminho.clone(), self.canal.clone());
@@ -256,10 +258,22 @@ impl Arquivos {
         v.push(I::novo(b, Acao::Sentido(true)).marcado(d));
         v
     }
+    /// Só os que mudam algo no que está à vista.
     fn grupos(&self) -> Vec<I> {
-        let atual = self.a().jeito.agrupar.unwrap_or(if matches!(self.a().forma(), Forma::Datas | Forma::Fotos) { Agrupar::Data } else { Agrupar::Nada });
+        let forma = self.a().forma();
+        let valem = match forma {
+            Forma::Album | Forma::Videos | Forma::Discos | Forma::Inicio => 0,
+            Forma::Fotos => 2,
+            _ => 4,
+        };
+        let atual = match self.a().jeito.agrupar {
+            None if matches!(forma, Forma::Datas | Forma::Fotos) => Agrupar::Data,
+            Some(Agrupar::Tipo | Agrupar::Tamanho) if forma == Forma::Fotos => Agrupar::Nada,
+            a => a.unwrap_or(Agrupar::Nada),
+        };
         [(Agrupar::Nada, t!("No groups")), (Agrupar::Data, t!("Group by date")), (Agrupar::Tipo, t!("Group by type")), (Agrupar::Tamanho, t!("Group by size"))]
             .into_iter()
+            .take(valem)
             .map(|(g, n)| I::novo(n, Acao::Agrupar(g)).marcado(g == atual))
             .collect()
     }
@@ -285,7 +299,10 @@ impl Arquivos {
                 m.push(I::separador());
             }
             m.push(I::com_sub(t!("Sort by"), self.ordens()).icone(ic::ORDENAR));
-            m.push(I::com_sub(t!("Group"), self.grupos()).icone(ic::LISTA));
+            let g = self.grupos();
+            if !g.is_empty() {
+                m.push(I::com_sub(t!("Group"), g).icone(ic::LISTA));
+            }
         }
         m.push(I::novo(t!("Show hidden files"), Acao::Ocultos).atalho("Ctrl+H").marcado(self.gosto.ocultos));
         m.push(I::novo(t!("Show extensions"), Acao::Extensoes).atalho("Ctrl+Shift+H").marcado(self.gosto.extensoes));

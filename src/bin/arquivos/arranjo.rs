@@ -320,4 +320,57 @@ mod testes {
             assert!(a.ret(2).l <= 90.1 && a.ret(2).y > 0.0, "{c:?}");
         }
     }
+
+    /// As contas rápidas dão o mesmo que olhar item por item, em listas de todo jeito.
+    #[test]
+    fn contas_rapidas_iguais_as_lentas() {
+        let mut s = 0x2545_F491u32;
+        let mut sorte = |n: u32| {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            (s >> 3) % n
+        };
+        let celulas = [Celula::Linha, Celula::Grade, Celula::Foto, Celula::Faixa, Celula::Video, Celula::Disco, Celula::Cartao, Celula::Fixada];
+        for volta in 0..300 {
+            let mut ini = 0;
+            let grupos: Vec<Grupo> = (0..sorte(5))
+                .map(|_| {
+                    let n = 1 + sorte(30) as usize;
+                    ini += n;
+                    g(ini - n, n, celulas[sorte(8) as usize], [Topo::Nada, Topo::Pequeno, Topo::Medio, Topo::Grande][sorte(4) as usize])
+                })
+                .collect();
+            let (l, m) = (60.0 + sorte(1500) as f32, Medidas { tam: sorte(101) as f32 });
+            let a = Arranjo::novo(&grupos, l, &m, |i| 0.3 + (i * 7 % 11) as f32 * 0.35);
+            let todos: Vec<Ret> = (0..ini).map(|p| a.ret(p)).collect();
+            for (p, r) in todos.iter().enumerate() {
+                assert!(r.l > 0.0 && r.a > 0.0 && r.x >= 0.0 && r.direita() <= l + 0.6 && r.base() <= a.altura + 0.1, "{volta} {p} {r:?} em {l}");
+                assert!(todos[..p].iter().all(|o| o.cruza(&r.recuar(0.6)).is_none()), "{volta}: {p} em cima de outro");
+            }
+            assert_eq!(a.ret(ini), Ret::default());
+            for _ in 0..10 {
+                let y = sorte(a.altura as u32 + 50) as f32;
+                let r = ret(sorte(l as u32) as f32, y, 1.0 + sorte(400) as f32, 1.0 + sorte(600) as f32);
+                let certo: Vec<usize> = (0..ini).filter(|p| todos[*p].cruza(&r).is_some()).collect();
+                assert_eq!(a.dentro(r), certo, "{volta} {r:?}");
+                let vistos: Vec<usize> = a.visiveis(r.y, r.base()).into_iter().flat_map(|v| v.1).collect();
+                assert!(certo.iter().all(|p| vistos.contains(p)) && vistos.windows(2).all(|w| w[0] + 1 == w[1]), "{volta} {vistos:?}");
+            }
+            for p in 0..ini {
+                for rumo in [Rumo::Esquerda, Rumo::Direita, Rumo::Cima, Rumo::Baixo] {
+                    let Some(v) = a.vizinho(p, rumo) else { continue };
+                    let (r, o) = (todos[p], todos[v]);
+                    assert!(v < ini && match rumo { Rumo::Cima => o.y < r.y, Rumo::Baixo => o.y > r.y, Rumo::Esquerda => v + 1 == p, Rumo::Direita => v == p + 1 }, "{volta} {p} {v}");
+                }
+                // Uma página anda sempre, menos na beirada, e nunca pula o que não se viu.
+                for desce in [true, false] {
+                    let n = a.pagina(p, 300.0, desce);
+                    let passo = a.vizinho(p, if desce { Rumo::Baixo } else { Rumo::Cima });
+                    assert_eq!(n == p, passo.is_none());
+                    assert!((todos[n].y - todos[p].y).abs() <= 300.0 || Some(n) == passo, "{volta} {p} {n}");
+                }
+            }
+        }
+    }
 }

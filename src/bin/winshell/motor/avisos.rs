@@ -12,12 +12,15 @@ use windows::{
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Aviso {
     pub id: u32,
+    /// O nome de quem mandou.
     pub programa: String,
     /// Para abrir o programa que mandou.
     pub app: String,
     pub titulo: String,
     pub texto: String,
     pub quando: Option<Momento>,
+    /// A hora de `quando` do jeito que você escolheu no Windows, pronta para a tela.
+    pub hora: String,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Acesso {
@@ -54,6 +57,7 @@ fn um(n: &UserNotification) -> Result<(i64, Aviso)> {
         .map(|t| t.to_string_lossy().split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|t| !t.is_empty());
     let t = n.CreationTime()?.universal_time;
+    let quando = tempo::de_filetime(t.max(0) as u64);
     Ok((
         t,
         Aviso {
@@ -62,7 +66,8 @@ fn um(n: &UserNotification) -> Result<(i64, Aviso)> {
             app,
             titulo: linhas.next().unwrap_or_default(),
             texto: linhas.collect::<Vec<_>>().join(" "),
-            quando: tempo::de_filetime(t.max(0) as u64),
+            quando,
+            hora: quando.map(super::sistema::hora_de).unwrap_or_default(),
         },
     ))
 }

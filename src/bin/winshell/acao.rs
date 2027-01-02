@@ -125,7 +125,8 @@ fn aparencia(f: impl FnOnce(&mut Aparencia)) {
     f(&mut a);
     a.gravar();
 }
-pub fn executar(e: &Rc<RefCell<Estado>>, a: Acao, _: Punho) {
+/// `de`: a janela que pediu.
+pub fn executar(e: &Rc<RefCell<Estado>>, a: Acao, de: Punho) {
     // As linhas de trabalho são clonadas antes: nenhuma ação roda com o estado emprestado.
     let Ok(s) = e.try_borrow() else { return };
     if !s.real {
@@ -148,7 +149,13 @@ pub fn executar(e: &Rc<RefCell<Estado>>, a: Acao, _: Punho) {
                 apps::abrir(p.alvo, None, false)
             }
         }
-        Acao::Copiar(t) => winshell::ui::janela::copiar(&t),
+        Acao::Copiar(t) => {
+            let deu = winshell::ui::janela::copiar(&t);
+            if let Ok(mut s) = e.try_borrow_mut() {
+                s.copiou(deu);
+            }
+            de.redesenhar();
+        }
         Acao::Copias => crate::central::copias(),
         Acao::Trazer(h) => janelas::trazer(h),
         Acao::Minimizar(h) => janelas::minimizar(h),

@@ -36,13 +36,20 @@ impl Ajustes {
             return;
         };
         let margem = if r.l < 640.0 { 26.0 } else { 40.0 };
-        let vao = 12.0;
         let dentro = ret(r.x + margem, r.y + 54.0, r.l - 2.0 * margem, r.a - 74.0);
-        let (lc, ac) = ((dentro.l - vao * 5.0) / 6.0, (dentro.a - vao) / 2.0);
+        // Em seis colunas estreitas os nomes viravam "Plan…": em pouco espaço, três colunas de fichas deitadas, cada uma com o nome inteiro.
+        let deitada = dentro.l < 612.0;
+        let (col, vao) = if deitada { (3, 8.0) } else { (6, 12.0) };
+        let lc = (dentro.l - vao * (col - 1) as f32) / col as f32;
+        let ac = if deitada { 32.0 } else { (dentro.a - vao) / 2.0 };
         let mut ir = None;
         let outros = Tipo { chave: "tipos", nome: t!("Others"), app: t!("By extension").into(), ..Default::default() };
         for (i, t) in v.iter().take(11).chain([&outros]).enumerate() {
-            let c = ret(dentro.x + (i % 6) as f32 * (lc + vao), dentro.y + (i / 6) as f32 * (ac + vao), lc, ac);
+            let c = ret(dentro.x + (i % col) as f32 * (lc + vao), dentro.y + (i / col) as f32 * (ac + vao), lc, ac);
+            // Rolando a página, as filas que não cabem saem: as linhas de baixo têm todos.
+            if deitada && c.base() > dentro.base() + 1.0 {
+                break;
+            }
             let (quem, fig) = quem_abre(t);
             let quem = if quem.is_empty() { t!("Nobody yet").into() } else { quem };
             let quem = quem.as_str();
@@ -54,7 +61,19 @@ impl Ajustes {
             let g = q.liga(id((s.id, "g")), s.sobre, SALTO);
             let e = if s.segura { 0.97 } else { 1.0 + 0.03 * g };
             q.d.transformar(c.meio(), e, 0.0, (0.0, 0.0));
-            q.d.caixa(c, q.t.raio(12.0), TINTA);
+            q.d.caixa(c, q.t.raio(if deitada { 9.0 } else { 12.0 }), TINTA);
+            if deitada {
+                let f = ret(c.x + 10.0, c.meio().1 - 9.0, 18.0, 18.0);
+                if !self.figuras.icone(q, &fig, f) {
+                    q.d.icone_em(figura(t.chave), f, 17.0, BRANCO, 2.0, 1.0);
+                }
+                q.d.texto(ret(c.x + 36.0, c.y, c.l - 42.0, c.a), t.nome, &Estilo::novo(14.0).forte(), BRANCO);
+                q.d.fim_transformar();
+                if s.foco && self.por_teclado {
+                    q.d.contorno(c.recuar(-3.0), q.t.raio(11.0), CORAL, 3.0);
+                }
+                continue;
+            }
             let largo = lc > 140.0;
             // Rolando a página o cartão encolhe: primeiro sai o nome do programa, depois o do tipo.
             let (tem_quem, tem_nome) = (ac > 68.0, ac > 46.0);
@@ -105,7 +124,7 @@ impl Ajustes {
         l.grupo(q, t!("Notifications"), "");
         for (k, n, s, u) in [
             ("avisos", t!("App notifications"), t!("Who can notify you, with or without sound"), "ms-settings:notifications"),
-            ("perturbe", t!("Do not disturb"), t!("Windows only lets you turn it on from its own screen, or with Win + N"), "ms-settings:quiethours"),
+            ("perturbe", t!("Do not disturb"), t!("Windows only lets you turn it on from its own screen"), "ms-settings:quiethours"),
         ] {
             let c = q.largura_botao(t!("Open"));
             let li = l.linha(q, k, n, s, c);
@@ -178,18 +197,20 @@ impl Ajustes {
             if quem.is_empty() { tf!("{nome}: Windows asks each time", nome) } else { tf!("{nome} now open in {quem}", nome, quem) },
             Some(Acao::Padrao(chave, antes)),
         );
+        let canal = self.motor.as_ref().map(|m| m.canal.clone());
         q.depois("gravar programa padrão", move |_| {
-            if escrita::permitido().is_ok() {
-                padroes::escolher(g, &e);
+            if escrita::permitido().is_ok() && !padroes::escolher(g, &e) {
+                if let Some(c) = canal {
+                    c.falhou(t!("Couldn't save this choice."));
+                }
             }
         });
     }
 }
 /// O nome e o ícone de quem abre o tipo dentro do winshell.
 fn quem_abre(t: &Tipo) -> (String, String) {
-    let grupo = padroes::grupo(t.chave);
-    match (&t.aqui, grupo.and_then(|g| g.nosso)) {
-        (Some(Escolha::Nosso), Some((_, n))) => (t!(n).into(), grupo.and_then(padroes::nosso).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()),
+    match (&t.aqui, padroes::grupo(t.chave).and_then(|g| g.nosso)) {
+        (Some(Escolha::Nosso), Some((_, n))) => (t!(n).into(), t.nosso.clone()),
         (Some(Escolha::Outro(p)), _) => {
             let c = if std::path::Path::new(&p.chave).is_absolute() { p.chave.clone() } else { format!(r"shell:AppsFolder\{}", p.chave) };
             (p.nome.clone(), c)

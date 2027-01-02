@@ -7,7 +7,7 @@ use crate::{
     legenda::{self, Fala},
     lembranca::{Item, Lembranca},
     mkv,
-    motor::{self, Aviso, Corrente, Motivo, Motor},
+    motor::{self, Aviso, Corrente, Motivo, Motor, Parte, Tocador},
     prefs::{Prefs, Repetir},
     previa::Previa,
 };
@@ -21,7 +21,7 @@ use std::{
         mpsc::*,
         Arc,
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 use winshell::ui::*;
 
@@ -39,23 +39,47 @@ pub enum Estado {
 /// O que as outras linhas mandam. O número diz de qual abertura é: o que sobrou de um arquivo anterior não vale.
 pub enum Chega {
     Arquivo(u64, windows::core::Result<Corrente>),
-    /// `true`: ainda falta abrir o atual, porque pediram uma pasta ou vários arquivos.
-    Fila(u64, Fila, bool),
+    /// Os outros da mesma pasta.
+    Vizinhos(u64, Fila),
+    /// O que pediram, já conferido no disco, e as legendas que vieram junto. O número é o do pedido: só o último vale.
+    Montada(u64, Fila, Vec<PathBuf>),
     Ficha(u64, Box<Ficha>),
     Soltas(u64, Vec<(String, Vec<Fala>)>),
-    Trilhas(u64, Vec<mkv::Trilha>),
+    /// As legendas de dentro de um .mkv, e se ele tem imagem.
+    Trilhas(u64, Vec<mkv::Trilha>, bool),
     Falas(u64, usize, Vec<Fala>),
     Pedidos(Vec<PathBuf>),
-    Legenda(Option<(String, Vec<Fala>)>),
+    Legenda(u64, Option<(String, Vec<Fala>)>),
     Recentes(Vec<Item>),
     Mini(PathBuf, Option<Pixels>),
 }
+#[derive(Default)]
 pub struct Legenda {
     pub nome: String,
     pub lingua: String,
     pub falas: Vec<Fala>,
     /// A trilha de dentro do arquivo, quando é de lá.
     pub trilha: Option<usize>,
+    /// O arquivo sugere esta.
+    pub padrao: bool,
+    /// Só traduz placas e trechos em outra língua.
+    pub parcial: bool,
+}
+/// A que aparece sozinha. Uma solta na língua da pessoa, ou com o nome igual ao do vídeo, alguém pôs ali para ele; depois vêm a de dentro
+/// na língua da pessoa, qualquer outra solta e a que o arquivo sugere. Entre iguais, a completa vem antes da que só traduz placas.
+fn escolher_legenda(v: &[Legenda], minha: &str) -> Option<usize> {
+    let ordem = |l: &Legenda| {
+        let na_minha = janela::lingua_curta(&l.lingua) == minha;
+        Some(match l.trilha {
+            None if na_minha => 0,
+            None if l.lingua.is_empty() => 1,
+            Some(_) if na_minha => 2,
+            None => 3,
+            Some(_) if l.padrao => 4,
+            Some(_) => return None,
+        })
+    };
+    v.iter().enumerate().filter_map(|(i, l)| Some((ordem(l)?, l.parcial, i))).min().map(|m| m.2)
 }
 /// Um aviso curto sobre a tela, para o que se faz pelo teclado.
 pub struct Eco {
@@ -64,8 +88,11 @@ pub struct Eco {
     pub barra: Option<f32>,
     pub em: f64,
 }
+type FazMotor = Box<dyn Fn(Avisador) -> windows::core::Result<Box<dyn Tocador>>>;
 pub struct Player {
-    pub motor: Option<Motor>,
+    pub motor: Option<Box<dyn Tocador>>,
+    /// Quem cria o tocador: nos testes, um de mentira.
+    pub faz_motor: FazMotor,
     toca: windows::core::Result<()>,
     pub estado: Estado,
     pub fila: Fila,
@@ -79,6 +106,10 @@ pub struct Player {
     pub teste: bool,
     /// Vários arquivos abertos de uma vez chegam um por um.
     juntando: Option<(Instant, Vec<PathBuf>)>,
+    chegaram: bool,
+    /// O último pedido, e se a fila dele já está no lugar: a dos vizinhos, mais lenta, não entra mais.
+    pedido: u64,
+    montou: bool,
 
     pub ficha: Ficha,
     pub capa: Option<Imagem>,
@@ -91,10 +122,27 @@ pub struct Player {
     pub cheia: bool,
     /// Toca assim que estiver pronto, neste lugar.
     comeca_em: Option<f64>,
+    /// Quanto o arquivo durava quando este lugar foi guardado.
+    durava: Option<f64>,
+    /// Quando o lugar foi guardado sozinho pela última vez.
+    guardou: f64,
     pub quer_tocar: bool,
+    /// O que o Windows não abriu neste arquivo. Costuma avisar antes de o resto ficar pronto.
+    recusadas: Vec<Parte>,
+    /// As faixas de som que ele não toca, e a escolhida, pela pessoa ou no lugar de uma dessas.
+    pub surdas: Vec<u32>,
+    pub faixa: Option<u32>,
+    /// O tocador já recebeu o arquivo desta abertura.
+    entregue: bool,
+    /// Falta abrir de novo, calado, porque a placa de vídeo levou o tocador embora.
+    reabre: bool,
+    calado: bool,
+    perdeu_a_placa: Option<Instant>,
 
     pub legendas: Vec<Legenda>,
     pub legenda: Option<usize>,
+    /// A pessoa já escolheu uma, ou nenhuma: as que ainda chegam não mudam isso.
+    pub escolheu: bool,
     pub atraso: f64,
     pub previa: Option<Previa>,
     pub mini: Option<Imagem>,
@@ -102,7 +150,13 @@ pub struct Player {
     pub recentes: Option<Vec<Item>>,
     pub minis: HashMap<PathBuf, Option<Imagem>>,
 
+    /// Para onde a linha do tempo está sendo puxada.
     pub arrasta: Option<f64>,
+    /// O botão já esteve solto com este arquivo: um arraste não passa de um para o outro.
+    pub soltou: bool,
+    /// O arquivo acabou com a linha do tempo presa pelo ponteiro.
+    acabou_no_arraste: bool,
+    /// Onde o ponteiro estava da última vez que andou.
     pub rato: Option<(f32, f32)>,
     pub mexeu: f64,
     pub sobre: bool,
@@ -116,13 +170,35 @@ pub struct Player {
 
     controle: Rc<RefCell<Option<Controle>>>,
     teclas: Receiver<TeclaMidia>,
-    manda_teclas: Option<Sender<TeclaMidia>>,
+    pub manda_teclas: Option<Sender<TeclaMidia>>,
     /// O que o Windows já sabe: tocando e quando foi dito.
     dito: Option<(bool, f64)>,
     acordado: bool,
     titulo: String,
 }
 
+/// O ponteiro andou? Um movimento lento vai somando até contar; o tremor de um mouse parado na mesa nunca chega lá.
+fn andou(de: &mut Option<(f32, f32)>, agora: Option<(f32, f32)>) -> bool {
+    let Some(b) = agora else { return false };
+    let a = *de.get_or_insert(b);
+    let sim = (a.0 - b.0).abs().max((a.1 - b.1).abs()) > 2.0;
+    if sim {
+        *de = Some(b);
+    }
+    sim
+}
+/// Dá para continuar de onde parou? Com outra duração, é outro arquivo com o mesmo nome.
+fn retomar(durava: Option<f64>, dura: Option<f64>) -> bool {
+    durava.is_none_or(|a| dura.is_some_and(|b| (a - b).abs() <= 2.0))
+}
+/// Onde o vídeo aparece: inteiro, com faixas pretas, ou enchendo a janela, com a sobra para fora.
+fn lugar_do_video(r: Ret, (l, a): (f32, f32), encher: bool, escala: f32) -> Ret {
+    let e = if encher { (r.l / l).max(r.a / a) } else { (r.l / l).min(r.a / a) };
+    let d = r.centro(l * e, a * e);
+    // Pixels inteiros: sem uma beirada borrada.
+    let p = escala.max(0.5);
+    ret((d.x * p).round() / p, (d.y * p).round() / p, (d.l * p).round() / p, (d.a * p).round() / p)
+}
 pub fn horas(s: f64) -> String {
     let s = s.max(0.0) as u64;
     let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
@@ -139,6 +215,7 @@ impl Player {
         let (manda, teclas) = channel();
         Player {
             motor: None,
+            faz_motor: Box::new(|a| Ok(Box::new(Motor::novo(a)?))),
             toca,
             estado: if pedidos.is_empty() { Estado::Vazio } else { Estado::Abrindo },
             fila: Fila::default(),
@@ -150,6 +227,9 @@ impl Player {
             comecou: false,
             teste,
             juntando: None,
+            chegaram: false,
+            pedido: 0,
+            montou: false,
             ficha: Ficha::default(),
             capa: None,
             fundo_antes: PRETO,
@@ -160,15 +240,27 @@ impl Player {
             por_cima: false,
             cheia: false,
             comeca_em: None,
+            durava: None,
+            guardou: 0.0,
             quer_tocar: true,
+            recusadas: vec![],
+            surdas: vec![],
+            faixa: None,
+            entregue: false,
+            reabre: false,
+            calado: false,
+            perdeu_a_placa: None,
             legendas: vec![],
             legenda: None,
+            escolheu: false,
             atraso: 0.0,
             previa: None,
             mini: None,
             recentes: None,
             minis: HashMap::new(),
             arrasta: None,
+            soltou: false,
+            acabou_no_arraste: false,
             rato: None,
             mexeu: 0.0,
             sobre: false,
@@ -191,17 +283,23 @@ impl Player {
             && match self.estado {
                 Estado::Vazio => false,
                 Estado::Abrindo | Estado::Falhou(_) => true,
-                Estado::Pronto | Estado::Acabou => self.motor.as_ref().is_some_and(Motor::tem_video),
+                // Sem tocador só por um instante: a placa de vídeo mudou.
+                Estado::Pronto | Estado::Acabou => self.motor.as_ref().is_none_or(|m| m.tem_video()),
             }
     }
     pub fn tocando(&self) -> bool {
-        self.estado == Estado::Pronto && self.motor.as_ref().is_some_and(Motor::tocando)
+        self.estado == Estado::Pronto && self.motor.as_ref().is_some_and(|m| m.tocando())
     }
     pub fn posicao(&self) -> f64 {
-        self.arrasta.or(self.comeca_em).unwrap_or_else(|| self.motor.as_ref().map_or(0.0, Motor::posicao))
+        self.arrasta.or(self.comeca_em).unwrap_or_else(|| self.motor.as_ref().map_or(0.0, |m| m.posicao()))
     }
-    pub fn duracao(&self) -> f64 {
-        if self.estado == Estado::Abrindo { 0.0 } else { self.motor.as_ref().map_or(0.0, Motor::duracao) }
+    /// `None`: ainda não se sabe, ou o arquivo não diz.
+    pub fn duracao(&self) -> Option<f64> {
+        self.motor.as_ref().filter(|_| self.estado != Estado::Abrindo)?.duracao()
+    }
+    /// Está aberto, mas não deixa ir a outro lugar: uma gravação interrompida, por exemplo.
+    pub fn preso(&self) -> bool {
+        matches!(self.estado, Estado::Pronto | Estado::Acabou) && self.motor.as_ref().is_some_and(|m| !m.pula())
     }
     /// O nome que aparece: o título que o arquivo diz ter só vale para músicas; em vídeos costuma ser lixo.
     pub fn nome(&self) -> String {
@@ -213,26 +311,66 @@ impl Player {
     }
 
     // Abrir ----------------------------------------------------------------------------------------------------------
-    /// Um arquivo só traz os vizinhos da pasta. A pasta é lida em outra linha.
+    /// Um arquivo só começa na hora, e os vizinhos da pasta chegam depois.
     pub fn abrir(&mut self, q: &Quadro, pedidos: Vec<PathBuf>) {
-        let Some(p) = pedidos.first().cloned() else { return };
-        // Uma legenda solta sobre o vídeo entra nele.
-        if pedidos.len() == 1 && legenda::e_legenda(&p) && self.estado != Estado::Vazio {
-            return self.ler_legenda(q, p);
+        self.pedido += 1;
+        match &pedidos[..] {
+            [] => {}
+            [p] if fila::tipo(p).is_some() => {
+                self.guardar();
+                self.fila = Fila { itens: pedidos, atual: 0 };
+                self.carregar(q, true);
+            }
+            _ => self.montar(q, pedidos),
         }
-        self.guardar();
-        self.fila = Fila { itens: vec![p.clone()], atual: 0 };
-        self.carregar(q, &pedidos);
+    }
+    /// Vários, uma pasta ou uma legenda: outra linha olha o que há no disco. Até lá, o que estava tocando continua.
+    fn montar(&mut self, q: &Quadro, pedidos: Vec<PathBuf>) {
+        let (mut legendas, pedidos): (Vec<_>, Vec<_>) = pedidos.into_iter().partition(|p| legenda::e_legenda(p));
+        if pedidos.len() > 1 {
+            // De qual vídeo seria cada uma? As que têm o nome dele são achadas quando ele abre.
+            legendas.clear();
+        }
+        if self.estado == Estado::Vazio && !pedidos.is_empty() {
+            (self.estado, self.entregue, self.mexeu) = (Estado::Abrindo, false, q.agora);
+        }
+        let (tx, av, n) = (self.tx.clone(), q.punho.avisador(), self.pedido);
+        std::thread::spawn(move || {
+            let _ = tx.send(Chega::Montada(n, Fila::de(&pedidos), legendas));
+            av.avisar();
+        });
+    }
+    fn montada(&mut self, q: &mut Quadro, f: Fila, legendas: Vec<PathBuf>) {
+        if let Some(c) = f.qual() {
+            // O que já está aberto e continua sendo o primeiro não recomeça.
+            if matches!(self.estado, Estado::Abrindo | Estado::Pronto) && self.fila.qual().is_some_and(|a| fila::mesmo(a, c)) {
+                (self.fila, self.montou) = (f, true);
+                self.contar_ao_windows();
+            } else {
+                self.guardar();
+                self.fila = f;
+                self.carregar(q, false);
+            }
+        } else if legendas.is_empty() || self.fila.itens.is_empty() || !self.video() {
+            if self.estado == Estado::Abrindo && !self.entregue {
+                self.parar();
+            }
+            self.recado = Some((t!("Nothing to play in there").into(), None, q.agora + 5.0));
+            return;
+        }
+        for l in legendas {
+            self.ler_legenda(q, l);
+        }
     }
     pub fn ir_para(&mut self, q: &Quadro, i: usize) {
         if i < self.fila.itens.len() {
             self.guardar();
             self.fila.atual = i;
-            self.carregar(q, &[]);
+            self.carregar(q, false);
         }
     }
-    /// Começa a abrir o atual da fila. Com `pedidos`, a fila é montada com eles.
-    fn carregar(&mut self, q: &Quadro, pedidos: &[PathBuf]) {
+    /// Começa a abrir o atual da fila. `vizinhos`: a fila passa a ser a pasta dele.
+    fn carregar(&mut self, q: &Quadro, vizinhos: bool) {
         let Some(c) = self.fila.qual().cloned() else { return };
         let g = self.vez.fetch_add(1, Ordering::Relaxed) + 1;
         if let Some(m) = &self.motor {
@@ -241,10 +379,13 @@ impl Player {
         self.fundo_antes = self.fundo();
         self.genero = fila::tipo(&c).unwrap_or(Genero::Video);
         (self.estado, self.ficha, self.capa) = (Estado::Abrindo, Ficha::default(), None);
-        (self.legendas, self.legenda, self.atraso) = (vec![], None, 0.0);
+        (self.legendas, self.legenda, self.escolheu, self.atraso) = (vec![], None, false, 0.0);
         (self.previa, self.mini, self.arrasta, self.recado, self.menu) = (None, None, None, None, None);
         (self.quer_tocar, self.dito) = (true, None);
-        self.comeca_em = self.lembra.onde(&c);
+        (self.recusadas, self.surdas, self.faixa) = (vec![], vec![], None);
+        (self.entregue, self.reabre, self.calado, self.montou) = (false, false, false, false);
+        (self.soltou, self.acabou_no_arraste) = (false, false);
+        (self.comeca_em, self.durava) = self.lembra.onde(&c).unzip();
         self.mexeu = q.agora;
         if let Err(e) = &self.toca {
             // Edições do Windows sem os recursos de mídia.
@@ -252,22 +393,22 @@ impl Player {
             self.estado = Estado::Falhou(Motivo::SemMidia);
             return;
         }
-        let (tx, av, vez, pedidos, inicio, genero) = (self.tx.clone(), q.punho.avisador(), self.vez.clone(), pedidos.to_vec(), self.comeca_em.unwrap_or(0.0), self.genero);
+        let (tx, av, vez, pedido, inicio, genero) = (self.tx.clone(), q.punho.avisador(), self.vez.clone(), self.pedido, self.comeca_em.unwrap_or(0.0), self.genero);
         std::thread::spawn(move || {
             let manda = |m: Chega| {
                 let ok = tx.send(m).is_ok();
                 av.avisar();
                 ok && vez.load(Ordering::Relaxed) == g
             };
-            // Uma pasta: descobre o primeiro arquivo dela antes de tudo.
-            if c.is_dir() || pedidos.len() > 1 {
-                manda(Chega::Fila(g, Fila::de(&pedidos), true));
+            // Uma pasta com nome de vídeo, como "Filme.mkv".
+            if c.is_dir() {
+                manda(Chega::Montada(pedido, Fila::de(&[c]), vec![]));
                 return;
             }
             if !manda(Chega::Arquivo(g, motor::corrente(&c))) {
                 return;
             }
-            if !pedidos.is_empty() && !manda(Chega::Fila(g, Fila::de(&pedidos), false)) {
+            if vizinhos && !manda(Chega::Vizinhos(g, Fila::de(std::slice::from_ref(&c)))) {
                 return;
             }
             if !manda(Chega::Ficha(g, Box::new(ficha::ler(&c, true)))) || genero == Genero::Som {
@@ -278,14 +419,37 @@ impl Player {
                 return;
             }
             if c.extension().is_some_and(|e| e.eq_ignore_ascii_case("mkv") || e.eq_ignore_ascii_case("webm")) {
-                mkv::ler(&c, inicio, &mut |t| manda(Chega::Trilhas(g, t.to_vec())), &mut |i, f| manda(Chega::Falas(g, i, f)));
+                mkv::ler(&c, inicio, &mut |t, imagem| manda(Chega::Trilhas(g, t.to_vec(), imagem)), &mut |i, f| manda(Chega::Falas(g, i, f)));
             }
         });
     }
-    pub fn ler_legenda(&self, q: &Quadro, p: PathBuf) {
-        let (tx, av) = (self.tx.clone(), q.punho.avisador());
+    /// O mesmo arquivo outra vez, do começo: quando ele não deixa voltar, ou o tocador já foi solto.
+    pub fn do_comeco(&mut self, q: &Quadro) {
+        self.carregar(q, false);
+        self.comeca_em = None;
+    }
+    /// Depois de um erro que pode ter passado, como um pen drive que voltou.
+    pub fn de_novo(&mut self, q: &Quadro) {
+        let em = self.comeca_em;
+        self.carregar(q, false);
+        if em.is_some() {
+            (self.comeca_em, self.durava) = (em, None);
+        }
+    }
+    /// Só o arquivo, para um tocador novo: a fila, as legendas e o resto continuam valendo.
+    fn reabrir(&mut self, q: &Quadro) {
+        let Some(c) = self.fila.qual().cloned() else { return };
+        (self.calado, self.entregue, self.mexeu) = (true, false, q.agora);
+        let (tx, av, g) = (self.tx.clone(), q.punho.avisador(), self.vez.load(Ordering::Relaxed));
         std::thread::spawn(move || {
-            let _ = tx.send(Chega::Legenda(legenda::abrir(&p).map(|f| (fila::nome(&p), f))));
+            let _ = tx.send(Chega::Arquivo(g, motor::corrente(&c)));
+            av.avisar();
+        });
+    }
+    pub fn ler_legenda(&self, q: &Quadro, p: PathBuf) {
+        let (tx, av, g) = (self.tx.clone(), q.punho.avisador(), self.vez.load(Ordering::Relaxed));
+        std::thread::spawn(move || {
+            let _ = tx.send(Chega::Legenda(g, legenda::abrir(&p).map(|f| (fila::nome(&p), f))));
             av.avisar();
         });
     }
@@ -293,6 +457,7 @@ impl Player {
     pub fn parar(&mut self) {
         self.guardar();
         self.vez.fetch_add(1, Ordering::Relaxed);
+        self.pedido += 1;
         (self.motor, self.estado, self.fila, self.recentes) = (None, Estado::Vazio, Fila::default(), None);
         (self.ficha, self.capa, self.ver_fila, self.previa) = (Ficha::default(), None, false, None);
         if let Some(c) = &*self.controle.borrow() {
@@ -301,63 +466,107 @@ impl Player {
     }
     /// Anota onde parou neste arquivo.
     pub fn guardar(&mut self) {
-        let Some(c) = self.fila.qual() else { return };
-        if self.teste || !matches!(self.estado, Estado::Pronto | Estado::Acabou) {
+        if self.anotar() {
+            let l = self.lembra.clone();
+            std::thread::spawn(move || l.gravar());
+        }
+    }
+    fn anotar(&mut self) -> bool {
+        let Some(c) = self.fila.qual() else { return false };
+        // Sem tocador não há posição: anotar zero apagaria a que já estava guardada.
+        if self.teste || self.motor.is_none() || !matches!(self.estado, Estado::Pronto | Estado::Acabou) {
+            return false;
+        }
+        let dura = self.duracao().unwrap_or(0.0);
+        self.lembra.anotar(c, if self.estado == Estado::Acabou { dura } else { self.posicao() }, dura);
+        true
+    }
+    /// Solta o tocador sem perder o lugar, nem se estava em pausa.
+    fn largar(&mut self) {
+        self.guardar();
+        if self.estado == Estado::Pronto {
+            (self.comeca_em, self.quer_tocar) = (Some(self.posicao()), self.tocando());
+        }
+        (self.motor, self.arrasta) = (None, None);
+    }
+    /// O tocador parou com um erro. Ele repete o mesmo aviso: só o primeiro conta.
+    fn falhou(&mut self, m: Motivo) {
+        match self.estado {
+            Estado::Vazio | Estado::Falhou(_) => return,
+            // Já tinha tocado tudo.
+            Estado::Acabou => return self.motor = None,
+            Estado::Abrindo | Estado::Pronto => {}
+        }
+        if m == Motivo::Placa {
+            self.largar();
+            // Uma vez: abrir sem parar em uma placa que não volta só travaria o PC.
+            self.reabre = self.perdeu_a_placa.replace(Instant::now()).is_none_or(|t| t.elapsed() > Duration::from_secs(10));
+            self.estado = if self.reabre { Estado::Abrindo } else { Estado::Falhou(m) };
             return;
         }
-        let fim = self.estado == Estado::Acabou;
-        let dura = self.duracao();
-        self.lembra.anotar(c, if fim { dura } else { self.posicao() }, dura);
-        let l = self.lembra.clone();
-        std::thread::spawn(move || l.gravar());
+        self.guardar();
+        if self.estado == Estado::Pronto {
+            self.comeca_em = Some(self.posicao());
+        }
+        (self.estado, self.arrasta) = (Estado::Falhou(m), None);
     }
 
     // O que chega ----------------------------------------------------------------------------------------------------
     fn receber(&mut self, q: &mut Quadro) {
+        if std::mem::take(&mut self.reabre) {
+            self.reabrir(q);
+        }
+        if let (true, Some((_, v))) = (std::mem::take(&mut self.chegaram), &self.juntando) {
+            self.abrir(q, v.clone());
+        }
+        let mut cresceram = vec![];
         while let Ok(m) = self.rx.try_recv() {
             let g = self.vez.load(Ordering::Relaxed);
             match m {
                 Chega::Arquivo(n, r) if n == g => self.por_arquivo(q, r),
-                Chega::Fila(n, f, abre) if n == g => {
-                    self.fila = f;
-                    if self.fila.itens.is_empty() {
-                        self.parar();
-                        self.recado = Some((t!("Nothing to play in there").into(), None, q.agora + 5.0));
-                    } else if abre {
-                        self.carregar(q, &[]);
-                    }
-                }
+                Chega::Vizinhos(n, f) if n == g && !self.montou => self.fila = f,
+                Chega::Montada(n, f, legendas) if n == self.pedido => self.montada(q, f, legendas),
                 Chega::Ficha(n, f) if n == g => {
                     self.capa = f.capa.as_ref().and_then(|p| p.para_tela().ok());
                     self.ficha = *f;
                     self.contar_ao_windows();
                 }
                 Chega::Soltas(n, v) if n == g => {
-                    self.legendas.extend(v.into_iter().map(|(l, falas)| Legenda { nome: String::new(), lingua: l, falas, trilha: None }));
-                    if self.prefs.legendas && !self.legendas.is_empty() {
-                        self.legenda = Some(self.melhor().unwrap_or(0));
+                    for (lingua, falas) in v {
+                        // Uma delas pode ter sido solta aqui junto com o vídeo.
+                        if !self.legendas.iter().any(|l| l.falas == falas) {
+                            let parcial = lingua.to_lowercase().contains("forced");
+                            self.legendas.push(Legenda { lingua, falas, parcial, ..Default::default() });
+                        }
                     }
+                    self.por_legenda();
                 }
-                Chega::Trilhas(n, t) if n == g => {
-                    let padrao = t.iter().position(|t| t.padrao).map(|i| i + self.legendas.len());
-                    self.legendas.extend(t.into_iter().enumerate().map(|(i, t)| Legenda { nome: t.nome, lingua: t.lingua, falas: vec![], trilha: Some(i) }));
-                    if self.prefs.legendas && self.legenda.is_none() {
-                        self.legenda = self.melhor().or(padrao);
+                Chega::Trilhas(n, t, imagem) if n == g => {
+                    // Com esta peça o Windows não avisa a imagem que não sabe mostrar.
+                    if imagem {
+                        self.recusadas.push(Parte::Imagem);
+                        self.partes(q);
                     }
+                    self.legendas.extend(t.into_iter().enumerate().map(|(i, t)| Legenda { nome: t.nome, lingua: t.lingua, falas: vec![], trilha: Some(i), padrao: t.padrao, parcial: t.parcial }));
+                    self.por_legenda();
                 }
                 Chega::Falas(n, i, f) if n == g => {
                     if let Some(l) = self.legendas.iter_mut().find(|l| l.trilha == Some(i)) {
                         l.falas.extend(f);
-                        legenda::arrumar(&mut l.falas);
+                        if !cresceram.contains(&i) {
+                            cresceram.push(i);
+                        }
                     }
                 }
-                Chega::Legenda(Some((nome, falas))) => {
-                    self.legendas.push(Legenda { nome, lingua: String::new(), falas, trilha: None });
-                    self.legenda = Some(self.legendas.len() - 1);
-                    self.prefs.legendas = true;
+                Chega::Legenda(n, Some((nome, falas))) if n == g => {
+                    let i = self.legendas.iter().position(|l| l.falas == falas).unwrap_or_else(|| {
+                        self.legendas.push(Legenda { nome, falas, ..Default::default() });
+                        self.legendas.len() - 1
+                    });
+                    (self.legenda, self.escolheu, self.prefs.legendas) = (Some(i), true, true);
                     self.ecoar(q.agora, ic::LEGENDA, t!("Subtitles on").into(), None);
                 }
-                Chega::Legenda(None) => self.recado = Some((t!("Couldn't read these subtitles").into(), None, q.agora + 5.0)),
+                Chega::Legenda(n, None) if n == g => self.recado = Some((t!("Couldn't read these subtitles").into(), None, q.agora + 5.0)),
                 Chega::Pedidos(v) => self.abrir(q, v),
                 Chega::Recentes(v) => self.recentes = Some(v),
                 Chega::Mini(p, m) => {
@@ -366,17 +575,31 @@ impl Player {
                 _ => {}
             }
         }
-        while let Some(a) = self.motor.as_mut().and_then(Motor::aviso) {
+        // Uma vez só: um arquivo pode entregar as falas em milhares de pedaços.
+        for l in self.legendas.iter_mut().filter(|l| l.trilha.is_some_and(|i| cresceram.contains(&i))) {
+            legenda::arrumar(&mut l.falas);
+        }
+        while let Some(a) = self.motor.as_mut().and_then(|m| m.aviso()) {
             match a {
+                // Do arquivo anterior: o novo ainda está a caminho.
+                _ if !self.entregue => {}
                 Aviso::Pronto => self.pronto(q),
+                // A pessoa ainda está escolhendo o lugar. Ao soltar, continua dali.
+                Aviso::Acabou if self.arrasta.is_some() => self.acabou_no_arraste = true,
                 Aviso::Acabou => self.acabou(q),
-                Aviso::Falhou(m) => self.estado = Estado::Falhou(m),
+                Aviso::Falhou(m) => self.falhou(m),
                 Aviso::Chegou => self.dito = None,
+                Aviso::SemParte(p) => {
+                    self.recusadas.push(p);
+                    self.partes(q);
+                }
             }
         }
         while let Ok(t) = self.teclas.try_recv() {
             use crate::acoes::Acao;
             match t {
+                // Ainda abrindo: vale para quando abrir.
+                TeclaMidia::Tocar | TeclaMidia::Pausar if self.estado == Estado::Abrindo => self.quer_tocar = t == TeclaMidia::Tocar,
                 TeclaMidia::Tocar if !self.tocando() => self.fazer(q, Acao::Tocar),
                 TeclaMidia::Pausar if self.tocando() => self.fazer(q, Acao::Tocar),
                 TeclaMidia::Proximo => self.fazer(q, Acao::Proximo),
@@ -388,26 +611,35 @@ impl Player {
             self.mini = self.previa.as_ref().and_then(|p| p.ultima.as_ref()).and_then(|p| p.1.para_tela().ok());
         }
     }
-    /// A legenda na língua do winshell.
-    fn melhor(&self) -> Option<usize> {
-        let minha = janela::lingua_curta(winshell::idioma::atual().sigla());
-        self.legendas.iter().position(|l| janela::lingua_curta(&l.lingua) == minha)
+    /// Até a pessoa escolher, cada leva que chega pode trazer uma melhor.
+    fn por_legenda(&mut self) {
+        if self.prefs.legendas && !self.escolheu {
+            self.legenda = escolher_legenda(&self.legendas, &janela::lingua_curta(winshell::idioma::atual().sigla()));
+        }
     }
     fn por_arquivo(&mut self, q: &mut Quadro, r: windows::core::Result<Corrente>) {
         let Some(c) = self.fila.qual().cloned() else { return };
+        self.entregue = true;
         let Ok(s) = r else {
             self.estado = Estado::Falhou(Motivo::Leitura);
             return;
         };
         if self.motor.is_none() {
-            self.motor = Motor::novo(q.punho.avisador()).ok();
+            match (self.faz_motor)(q.punho.avisador()) {
+                Ok(m) => self.motor = Some(m),
+                Err(e) => {
+                    self.estado = Estado::Falhou(Motivo::sem_tocador(&e));
+                    return;
+                }
+            }
             self.som();
         }
-        let ok = self.motor.as_mut().is_some_and(|m| m.por(s, &c).is_ok());
-        if !ok {
-            self.estado = Estado::Falhou(Motivo::Formato);
+        // Um arquivo ruim só se descobre depois, por um aviso. Aqui o problema é o próprio tocador: o próximo arquivo ganha um novo.
+        if self.motor.as_mut().is_some_and(|m| m.por(s, &c).is_err()) {
+            (self.motor, self.estado) = (None, Estado::Falhou(Motivo::Tocador));
+            return;
         }
-        if self.genero == Genero::Video {
+        if self.genero == Genero::Video && self.previa.is_none() {
             self.previa = Some(Previa::nova(c, q.punho.avisador()));
         }
     }
@@ -424,36 +656,82 @@ impl Player {
         }
         self.estado = Estado::Pronto;
         self.som();
-        let volta = self.comeca_em.take();
+        let (mut volta, durava, calado) = (self.comeca_em.take(), self.durava.take(), std::mem::take(&mut self.calado));
         if let Some(m) = &mut self.motor {
-            if let Some(t) = volta {
-                m.ir(t, false);
-            }
+            volta = volta.filter(|t| retomar(durava, m.duracao()) && m.ir(*t, false));
             m.tocar(self.quer_tocar);
+            // Aberto de novo por causa da placa: o som escolhido continua sendo ele.
+            if let Some(i) = self.faixa {
+                m.escolher(i);
+                self.recusadas.retain(|p| *p != Parte::Som);
+            }
         }
-        if let Some(t) = volta.filter(|_| self.quer_tocar) {
+        if let Some(t) = volta.filter(|_| self.quer_tocar && !calado) {
             self.recado = Some((tf!("Picked up at {tempo}", tempo = horas(t)), Some((t!("Start over"), crate::acoes::Acao::Comeco)), q.agora + 7.0));
-        } else if self.genero == Genero::Video && self.motor.as_ref().is_some_and(|m| !m.tem_video()) {
-            self.recado = Some((t!("Windows can't show this kind of video, so only the sound is playing").into(), None, q.agora + 9.0));
         }
+        self.partes(q);
         self.contar_ao_windows();
+    }
+    /// O que o arquivo tem e o Windows não sabe tocar. O resto segue, e a pessoa fica sabendo.
+    fn partes(&mut self, q: &Quadro) {
+        if self.estado != Estado::Pronto {
+            return;
+        }
+        for p in std::mem::take(&mut self.recusadas) {
+            match p {
+                Parte::Som => self.sem_som(q),
+                Parte::Imagem => {
+                    if self.motor.as_ref().is_some_and(|m| !m.tem_video()) {
+                        self.recado = Some((t!("Windows can't show this kind of video, so only the sound is playing").into(), None, q.agora + 9.0));
+                    }
+                }
+            }
+        }
+    }
+    /// A faixa ligada não toca: experimenta as outras, uma por vez. Filmes em DTS costumam trazer também uma que o Windows conhece.
+    fn sem_som(&mut self, q: &Quadro) {
+        let Some(m) = &self.motor else { return };
+        let faixas = m.faixas();
+        self.surdas.extend(faixas.iter().filter(|f| f.ligada).map(|f| f.indice));
+        let outra = faixas.iter().map(|f| f.indice).find(|i| !self.surdas.contains(i));
+        let (texto, agir) = match outra {
+            Some(i) => {
+                m.escolher(i);
+                (t!("Windows can't play this sound track, so another one is playing"), None)
+            }
+            None => (t!("Windows can't play the sound of this video"), Some((t!("Open with another app"), crate::acoes::Acao::AbrirCom))),
+        };
+        self.faixa = outra;
+        self.recado = Some((texto.into(), agir, q.agora + 9.0));
     }
     fn acabou(&mut self, q: &mut Quadro) {
         if self.prefs.repetir == Repetir::Um {
-            if let Some(m) = &mut self.motor {
-                m.ir(0.0, false);
+            if !self.pular(0.0) {
+                return self.do_comeco(q);
+            }
+            if let Some(m) = &self.motor {
                 m.tocar(true);
             }
             return;
         }
         self.estado = Estado::Acabou;
         self.dito = None;
-        let n = self.fila.itens.len();
-        let proximo = self.fila.vizinho(1).or((self.prefs.repetir == Repetir::Tudo && n > 0).then_some(0));
-        if let Some(i) = proximo.filter(|_| !self.video() || self.prefs.seguir) {
+        // Vídeos só seguem sozinhos se pedirem.
+        if let Some(i) = self.proximo().filter(|_| !self.video() || self.prefs.seguir || self.prefs.repetir == Repetir::Tudo) {
             self.ir_para(q, i);
         } else {
             self.guardar();
+        }
+    }
+    /// O que vem depois deste. Com "repetir tudo", depois do último vem o primeiro.
+    pub fn proximo(&self) -> Option<usize> {
+        self.fila.vizinho(1).or((self.prefs.repetir == Repetir::Tudo && !self.fila.itens.is_empty()).then_some(0))
+    }
+    /// A linha do tempo foi solta neste lugar.
+    pub fn soltar(&mut self, t: f64) {
+        self.pular(t);
+        if let (true, Some(m)) = (std::mem::take(&mut self.acabou_no_arraste), &self.motor) {
+            m.tocar(true);
         }
     }
     pub fn ecoar(&mut self, agora: f64, icone: &'static str, texto: String, barra: Option<f32>) {
@@ -462,10 +740,10 @@ impl Player {
 
     // Windows --------------------------------------------------------------------------------------------------------
     /// O nome e a capa, para o painel de mídia e para a barra.
-    fn contar_ao_windows(&self) {
+    pub fn contar_ao_windows(&self) {
         if let Some(c) = &*self.controle.borrow() {
             let _ = c.mostrar(&self.nome(), &self.ficha.artista, self.video(), self.ficha.capa.as_ref());
-            c.vizinhos(self.fila.vizinho(-1).is_some(), self.fila.vizinho(1).is_some());
+            c.vizinhos(self.fila.vizinho(-1).is_some(), self.proximo().is_some());
         }
     }
     fn manter(&mut self, q: &mut Quadro) {
@@ -478,8 +756,13 @@ impl Player {
         if self.estado != Estado::Vazio && self.estado != Estado::Abrindo && self.dito.is_none_or(|(t, em)| t != toca || q.agora - em > 5.0) {
             self.dito = Some((toca, q.agora));
             if let Some(c) = &*self.controle.borrow() {
-                c.estado(toca, self.posicao(), self.duracao());
+                c.estado(toca, self.posicao(), self.duracao().unwrap_or(0.0));
             }
+        }
+        // Uma queda de luz não passa por `fechar`.
+        if toca && q.agora - self.guardou > 20.0 {
+            self.guardou = q.agora;
+            self.guardar();
         }
         let t = match self.nome() {
             n if n.is_empty() => t!("Player").to_string(),
@@ -499,26 +782,22 @@ impl Player {
                 *guarda.borrow_mut() = Controle::novo(p.h, m, p.avisador()).ok();
             }
         });
-        let p = std::mem::take(&mut self.pedidos);
-        if !p.is_empty() {
-            self.abrir(q, p);
+        // Os que outros programas entregaram antes do primeiro quadro são da mesma leva.
+        if let Some(j) = &mut self.juntando {
+            j.0 = Instant::now();
         }
+        let p = std::mem::take(&mut self.pedidos);
+        self.reunir(p);
     }
-    /// O que o Explorador entrega. Vários escolhidos juntos chegam em mensagens separadas, quase ao mesmo tempo.
-    fn entregaram(&mut self, p: Punho, v: Vec<PathBuf>) {
+    /// O que o Explorador entrega. Vários escolhidos juntos abrem um programa cada um, e chegam em mensagens separadas, quase ao mesmo
+    /// tempo; só o primeiro vem pela linha de comando.
+    fn reunir(&mut self, v: Vec<PathBuf>) {
         if v.is_empty() {
             return;
         }
-        let v = match self.juntando.take() {
-            Some((em, mut antes)) if em.elapsed().as_millis() < 1200 => {
-                antes.extend(v);
-                antes
-            }
-            _ => v,
-        };
-        self.juntando = Some((Instant::now(), v.clone()));
-        let _ = self.tx.send(Chega::Pedidos(v));
-        p.redesenhar();
+        let antes = self.juntando.take().filter(|j| j.0.elapsed().as_millis() < 1200).map(|j| j.1).unwrap_or_default();
+        self.juntando = Some((Instant::now(), fila::juntar(antes, v)));
+        self.chegaram = true;
     }
 
     // Tela -----------------------------------------------------------------------------------------------------------
@@ -537,13 +816,8 @@ impl Player {
         q.d.ret(r, PRETO);
         if let Some(m) = &self.motor {
             if let (Some(i), Some((l, a))) = (m.imagem(), m.medida()) {
-                let e = if self.encher { (r.l / l).max(r.a / a) } else { (r.l / l).min(r.a / a) };
-                let d = r.centro(l * e, a * e);
-                // Pixels inteiros: sem uma beirada borrada.
-                let p = q.punho.escala().max(0.5);
-                let d = ret((d.x * p).round() / p, (d.y * p).round() / p, (d.l * p).round() / p, (d.a * p).round() / p);
                 q.recortar(r);
-                q.d.imagem(i, d, Ajuste::Esticar, 0.0, 1.0);
+                q.d.imagem(i, lugar_do_video(r, (l, a), self.encher, q.punho.escala()), Ajuste::Esticar, 0.0, 1.0);
                 q.soltar();
             }
         }
@@ -561,9 +835,12 @@ impl Player {
             q.animar();
         }
     }
+    /// O que a legenda escolhida mostra agora.
+    pub fn dizendo(&self) -> String {
+        self.legenda.and_then(|i| self.legendas.get(i)).map_or(String::new(), |l| legenda::agora(&l.falas, self.posicao() - self.atraso))
+    }
     fn legenda_na_tela(&self, q: &mut Quadro, r: Ret, sobe: f32) {
-        let Some(l) = self.legenda.and_then(|i| self.legendas.get(i)) else { return };
-        let t = legenda::agora(&l.falas, self.posicao() - self.atraso);
+        let t = self.dizendo();
         if t.is_empty() {
             return;
         }
@@ -591,14 +868,9 @@ impl App for Player {
             m.atualizar();
         }
         self.cheia = q.punho.em_tela_cheia();
-        // Mexer o ponteiro traz os controles de volta.
-        if let (Some(a), Some(b)) = (self.rato, q.rato()) {
-            if (a.0 - b.0).abs() + (a.1 - b.1).abs() > 1.5 {
-                self.mexeu = q.agora;
-            }
-        }
-        if q.rato().is_some() || self.rato.is_none() {
-            self.rato = q.rato();
+        // Mexer o ponteiro ou andar pelo teclado traz os controles de volta.
+        if andou(&mut self.rato, q.rato()) || matches!(q.evento(), Some(Evento::Tecla { tecla: Tecla::TAB, .. })) {
+            self.mexeu = q.agora;
         }
         if !q.em_modal() {
             self.teclado(q);
@@ -624,7 +896,10 @@ impl App for Player {
                 Estado::Acabou if video => self.fim(q, r),
                 _ => {}
             }
-            self.controles(q, r, v);
+            // Ainda vendo o que há em uma pasta: não há o que controlar.
+            if !self.fila.itens.is_empty() {
+                self.controles(q, r, v);
+            }
             if lado > 0.005 {
                 self.lado(q, painel);
             }
@@ -644,9 +919,7 @@ impl App for Player {
     }
     fn fechar(&mut self, _: Punho) -> bool {
         if !self.teste {
-            if let (Some(c), Estado::Pronto | Estado::Acabou) = (self.fila.qual().cloned(), self.estado) {
-                let d = self.duracao();
-                self.lembra.anotar(&c, if self.estado == Estado::Acabou { d } else { self.posicao() }, d);
+            if self.anotar() {
                 self.lembra.gravar();
             }
             self.prefs.gravar();
@@ -655,17 +928,21 @@ impl App for Player {
         self.motor = None;
         true
     }
-    /// A placa de vídeo reiniciou: abre de novo no mesmo lugar.
+    /// A placa de vídeo reiniciou ou foi trocada, e o tocador foi junto: abre o mesmo arquivo no mesmo lugar.
     fn dispositivo_novo(&mut self) {
         (self.capa, self.mini) = (self.ficha.capa.as_ref().and_then(|p| p.para_tela().ok()), None);
         self.minis.clear();
         self.recentes = None;
-        if matches!(self.estado, Estado::Pronto | Estado::Acabou) {
-            self.guardar();
-            self.motor = None;
-            if !self.fila.itens.is_empty() {
-                let _ = self.tx.send(Chega::Pedidos(self.fila.qual().cloned().into_iter().collect()));
-            }
+        self.reabre = match self.estado {
+            Estado::Vazio | Estado::Acabou | Estado::Falhou(Motivo::SemMidia) => false,
+            // Ainda a caminho: quando chegar, já ganha um tocador novo.
+            Estado::Abrindo => self.entregue,
+            // O erro pode ter sido esta mesma troca. Um arquivo ruim só falha de novo.
+            Estado::Pronto | Estado::Falhou(_) => true,
+        };
+        self.largar();
+        if self.reabre {
+            self.estado = Estado::Abrindo;
         }
     }
     fn mensagem(&mut self, p: Punho, m: u32, w: usize, l: isize) -> Option<isize> {
@@ -674,7 +951,8 @@ impl App for Player {
         match m {
             COPYDATA => {
                 let v = janela::recebidos(l)?;
-                self.entregaram(p, v);
+                self.reunir(v);
+                p.redesenhar();
                 Some(1)
             }
             DROPFILES => {
@@ -689,6 +967,60 @@ impl App for Player {
 #[cfg(test)]
 mod testes {
     use super::*;
+    #[test]
+    fn o_video_guarda_a_proporcao() {
+        let r = ret(0.0, 0.0, 1120.0, 690.0);
+        for (l, a) in [(1920.0, 1080.0), (1440.0, 1080.0), (1080.0, 1920.0), (2560.0, 1080.0), (16.0, 16.0)] {
+            for escala in [0.0, 1.0, 1.25, 1.5, 2.0] {
+                let (cabe, enche) = (lugar_do_video(r, (l, a), false, escala), lugar_do_video(r, (l, a), true, escala));
+                for v in [cabe, enche] {
+                    assert!((v.l / v.a - l / a).abs() < 0.02 * l / a, "{l} por {a}, {escala}: {v:?}");
+                    assert!((v.meio().0 - 560.0).abs() <= 2.0 && (v.meio().1 - 345.0).abs() <= 2.0, "{v:?}");
+                }
+                // Inteiro: encosta em dois lados e não passa de nenhum. Cheio: cobre tudo.
+                assert!(cabe.l <= 1121.0 && cabe.a <= 691.0 && (cabe.l > 1118.0 || cabe.a > 688.0), "{cabe:?}");
+                assert!(enche.l >= 1119.0 && enche.a >= 689.0, "{enche:?}");
+            }
+        }
+    }
+    #[test]
+    fn movimento_lento_conta_e_tremor_nao() {
+        let (mut a, mut vezes) = (None, 0);
+        for i in 0..100 {
+            vezes += andou(&mut a, Some((i as f32, 50.0))) as u32;
+        }
+        assert_eq!(vezes, 33);
+        let mut a = None;
+        assert!((0..1000).all(|i| !andou(&mut a, Some((50.0 + [0.0, 1.0, 0.0, -1.0][i % 4], 50.0 + [1.0, -1.0][i % 2])))));
+        // Sair e voltar ao mesmo lugar não é mexer; voltar por outro lado é.
+        assert!(!andou(&mut a, None) && !andou(&mut a, Some((50.0, 51.0))) && andou(&mut a, Some((90.0, 51.0))));
+    }
+    #[test]
+    fn a_legenda_que_aparece_sozinha() {
+        let solta = |l: &str| Legenda { lingua: l.into(), parcial: l.contains("forced"), ..Default::default() };
+        let dentro = |l: &str, padrao, parcial| Legenda { trilha: Some(0), padrao, parcial, ..solta(l) };
+        let q = |v: Vec<Legenda>| escolher_legenda(&v, "pt");
+        // Com o nome igual ao do vídeo ninguém sabe a língua, mas alguém a pôs ali para ele.
+        assert_eq!(q(vec![solta("en"), solta("")]), Some(1));
+        assert_eq!(q(vec![solta(""), solta("pt-BR"), dentro("por", true, false)]), Some(1));
+        assert_eq!(q(vec![solta(""), dentro("por", true, false)]), Some(0));
+        // A de outra língua não esconde a de dentro, mas vale mais do que uma também em outra.
+        assert_eq!(q(vec![solta("en"), dentro("eng", true, false), dentro("por", false, false)]), Some(2));
+        assert_eq!(q(vec![solta("es"), dentro("eng", true, false)]), Some(0));
+        // Sem nada de fora, a da língua, mesmo que o arquivo sugira outra; se não há, a sugerida, ou nenhuma.
+        assert_eq!(q(vec![dentro("eng", true, false), dentro("pt-BR", false, false)]), Some(1));
+        assert_eq!(q(vec![dentro("eng", false, false), dentro("jpn", true, false)]), Some(1));
+        assert_eq!((q(vec![dentro("eng", false, false)]), q(vec![])), (None, None));
+        // A que só traduz placas é a última escolha, e ainda assim melhor do que outra língua.
+        assert_eq!(q(vec![dentro("por", true, true), dentro("por", false, false)]), Some(1));
+        assert_eq!(q(vec![solta("pt-BR.forced"), solta("pt-BR")]), Some(1));
+        assert_eq!(q(vec![dentro("por", false, true), dentro("eng", true, false)]), Some(0));
+    }
+    #[test]
+    fn outra_duracao_e_outro_arquivo() {
+        assert!(retomar(None, None) && retomar(None, Some(9.0)) && retomar(Some(600.0), Some(601.9)));
+        assert!(!retomar(Some(600.0), Some(603.0)) && !retomar(Some(600.0), Some(590.0)) && !retomar(Some(600.0), None));
+    }
     #[test]
     fn tempo_curto_e_longo() {
         assert_eq!((horas(5.9), horas(65.0), horas(3725.0), horas(-3.0)), ("0:05".into(), "1:05".into(), "1:02:05".into(), "0:00".into()));

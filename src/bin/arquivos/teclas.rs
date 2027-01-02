@@ -11,6 +11,44 @@ const NADA: Mods = Mods::NADA;
 const PAUSA: f64 = 1.0;
 
 impl Arquivos {
+    /// A pessoa tocou em algo: o que o programa ia escolher sozinho deixa de valer, porque a próxima tecla é para o que ela está vendo.
+    pub fn tocou(&mut self, q: &mut Quadro) {
+        let conta = match q.evento() {
+            // Shift, Ctrl e Alt sozinhos não fazem nada.
+            Some(Evento::Tecla { tecla, .. }) => !(16..=18).contains(&tecla.0),
+            Some(Evento::Aperta { .. } | Evento::Letra(_) | Evento::Roda(_) | Evento::RodaLado(_)) => true,
+            _ => false,
+        };
+        if conta && !self.adiantar_nome(q) {
+            let n = self.numero();
+            self.am().vm().tocada = n;
+        }
+    }
+    /// O que está sendo criado e ainda não apareceu.
+    fn criando(&mut self) -> Option<&mut Criando> {
+        self.am().vista.escolher.as_mut()?.criando.as_mut()
+    }
+    /// Quem pede uma pasta nova já sai digitando o nome: guarda até o campo abrir. Na lista, as letras escolheriam outro arquivo, e Enter o
+    /// abriria.
+    fn adiantar_nome(&mut self, q: &mut Quadro) -> bool {
+        let m = q.mods();
+        if q.em_modal() || m.ctrl || m.alt {
+            return false;
+        }
+        let Some(c) = self.criando() else { return false };
+        match q.evento() {
+            Some(Evento::Letra(l)) => c.letras.push(l),
+            Some(Evento::Tecla { tecla: Tecla::ENTER, .. }) => c.pronto = true,
+            Some(Evento::Tecla { tecla: Tecla::APAGA, .. }) => _ = c.letras.pop(),
+            // Sem isto o espaço apertaria o botão que está com o teclado.
+            Some(Evento::Tecla { tecla: Tecla::ESPACO, .. }) => c.letras.push(' '),
+            // As outras seguem o caminho delas: sem isso a letra não viria.
+            Some(Evento::Tecla { tecla, .. }) => return tecla != Tecla::ESC,
+            _ => return false,
+        }
+        q.consumir();
+        true
+    }
     pub fn teclas(&mut self, q: &mut Quadro) {
         match q.evento() {
             Some(Evento::Aperta { botao: 3, .. }) if !q.em_modal() => {
@@ -26,11 +64,35 @@ impl Arquivos {
         if self.rapida || q.em_modal() {
             return;
         }
+        if self.gesto.no_meio() && q.tecla(Tecla::ESC, q.mods()) {
+            return self.desistir(q);
+        }
+        if self.renomeando.is_some() && self.teclas_do_nome(q) {
+            return;
+        }
         self.acertar_foco(q);
         self.gerais(q);
-        if !q.digitando() {
+        // Com algo no ar ou um nome para escrever a lista não ouve: Delete agora valeria para um arquivo.
+        if !q.digitando() && !self.gesto.levando() && !self.gesto.cercando() && self.renomeando.is_none() && self.criando().is_none() {
             self.do_conteudo(q);
         }
+    }
+    /// Até o campo ter o teclado, o que se digita já é do nome. Esc sempre o fecha.
+    fn teclas_do_nome(&mut self, q: &mut Quadro) -> bool {
+        if q.tecla(Tecla::ESC, NADA) {
+            self.renomeando = None;
+            self.focar_conteudo(q);
+            return true;
+        }
+        let Some(r) = self.renomeando.as_mut().filter(|r| !r.focou) else { return false };
+        if let Some(c) = q.letra() {
+            r.campo.inserir(&c.to_string(), true);
+        } else if q.tecla(Tecla::ESPACO, NADA) {
+            r.campo.inserir(" ", true);
+        } else if q.tecla(Tecla::ENTER, NADA) {
+            self.confirmar_nome();
+        }
+        false
     }
     /// O Tab trata a lista inteira como uma parada só, em vez de passar por cada arquivo.
     fn acertar_foco(&mut self, q: &mut Quadro) {
@@ -155,9 +217,6 @@ impl Arquivos {
             return self.voltar();
         }
         if q.tecla(Tecla::ESC, NADA) {
-            if self.laco.take().is_some() || self.arrastando.take().is_some() {
-                return;
-            }
             if self.a().busca.is_some() {
                 return self.fechar_busca();
             }
@@ -185,12 +244,12 @@ impl Arquivos {
         if n == 0 {
             return;
         }
-        let atual = v.lista.pos_cursor();
+        let (atual, lugar) = (v.lista.pos_cursor(), v.lista.lugar().unwrap_or(0));
         let mut alvo = None;
         for (t, r) in [(Tecla::ESQ, Rumo::Esquerda), (Tecla::DIR, Rumo::Direita), (Tecla::CIMA, Rumo::Cima), (Tecla::BAIXO, Rumo::Baixo)] {
             if q.tecla(t, m) {
-                // Sem nada marcado, a primeira seta só mostra onde você está.
-                alvo = Some(atual.map_or(0, |p| v.arranjo.vizinho(p, r).unwrap_or(p)));
+                // Sem nada marcado, a primeira seta só mostra onde você está: no começo, ou onde ficava o que saiu.
+                alvo = Some(atual.map_or(lugar, |p| v.arranjo.vizinho(p, r).unwrap_or(p)));
             }
         }
         if q.tecla(Tecla::INICIO, m) {
@@ -198,9 +257,9 @@ impl Arquivos {
         } else if q.tecla(Tecla::FIM, m) {
             alvo = Some(n - 1);
         } else if !m.ctrl && q.tecla(Tecla::PGDN, m) {
-            alvo = Some(v.arranjo.pagina(atual.unwrap_or(0), altura, true));
+            alvo = Some(v.arranjo.pagina(lugar, altura, true));
         } else if !m.ctrl && q.tecla(Tecla::PGUP, m) {
-            alvo = Some(v.arranjo.pagina(atual.unwrap_or(0), altura, false));
+            alvo = Some(v.arranjo.pagina(lugar, altura, false));
         }
         let Some(p) = alvo else { return };
         v.lista.andar(p, m.ctrl, m.shift);

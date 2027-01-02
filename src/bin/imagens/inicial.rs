@@ -1,31 +1,49 @@
 //! Tela inicial: últimas vistas, favoritas e as portas de entrada. Sem `unsafe`.
-use std::sync::Arc;
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::Arc};
 use winshell::ui::{quadro::{Mods, Papel, Tecla}, *};
 
-use crate::{comandos::Acao, lista::Foto, prefs::mesmo, visor::{Recado, Visor}};
+use crate::{acoes::de_outro_pc, comandos::Acao, lista::Foto, prefs::{mesmo, Listas}, visor::{Recado, Visor}};
 
 /// O que ainda existe das últimas vistas e das favoritas. Conferido em outra linha de execução.
 #[derive(Default)]
-pub struct Inicial { pub recentes: Vec<Arc<Foto>>, pub favoritas: Vec<Arc<Foto>>, pub leu: bool, pub pediu: bool, aba: usize }
+pub struct Inicial { pub recentes: Vec<Arc<Foto>>, pub favoritas: Vec<Arc<Foto>>, /// Tudo conferido, até o que fica em outro computador.
+    pub leu: bool, pub pediu: bool, /// Qual pedido vale, e como estavam as listas quando ele foi feito.
+    pedido: (u64, u64), aba: usize }
+
+/// O que existe de cada lista, na ordem dela. Um computador desligado leva até meio minuto para não responder: os discos daqui vêm antes, sem esperar
+/// por ele. `diz` recebe as últimas vistas, as favoritas e se acabou.
+fn conferir(l: &Listas, longe: impl Fn(&Path) -> bool, ver: impl Fn(&Path) -> Option<Foto>, mut diz: impl FnMut(Vec<Arc<Foto>>, Vec<Arc<Foto>>, bool)) {
+    let (de_la, daqui): (Vec<&PathBuf>, Vec<&PathBuf>) = l.recentes.iter().chain(&l.favoritas).partition(|p| longe(p));
+    let mut ha: HashMap<&PathBuf, Option<Arc<Foto>>> = HashMap::new();
+    for (parte, acabou) in [(daqui, de_la.is_empty()), (de_la, true)] {
+        for p in parte { ha.entry(p).or_insert_with(|| ver(p).map(Arc::new)); }
+        let as_de = |v: &[PathBuf]| v.iter().filter_map(|p| ha.get(p).cloned().flatten()).collect();
+        diz(as_de(&l.recentes), as_de(&l.favoritas), acabou);
+        if acabou { return; }
+    }
+}
 
 const VAO: f32 = 16.0;
 
 impl Visor {
-    /// Confere no disco quais ainda existem. Um disco de rede lento não trava a janela.
+    /// Lê as listas de novo, com o que outras janelas mudaram, e confere no disco o que ainda existe.
     pub fn reler_inicial(&mut self) {
-        self.inicio.pediu = true;
-        let (c, r, f) = (self.correio(), self.prefs.recentes.clone(), self.prefs.favoritas.clone());
-        std::thread::spawn(move || {
-            let ver = |v: Vec<std::path::PathBuf>| v.iter().filter_map(|p| Foto::de(p).ok().map(Arc::new)).collect::<Vec<_>>();
-            c.mandar(Recado::Inicial { recentes: ver(r), favoritas: ver(f) });
-        });
+        let i = &mut self.inicio;
+        (i.pediu, i.pedido) = (true, (i.pedido.0 + 1, self.prefs.vez));
+        let (n, c) = (i.pedido.0, self.correio());
+        self.prefs.reler(move |l| { std::thread::spawn(move || conferir(&l, de_outro_pc, |p| Foto::de(p).ok(), |recentes, favoritas, acabou| {
+            c.mandar(Recado::Inicial { pedido: n, listas: l.clone(), recentes, favoritas, acabou });
+        })); });
     }
-    pub fn chegou_inicial(&mut self, recentes: Vec<Arc<Foto>>, mut favoritas: Vec<Arc<Foto>>) {
+    pub fn chegou_inicial(&mut self, pedido: u64, listas: Listas, recentes: Vec<Arc<Foto>>, mut favoritas: Vec<Arc<Foto>>, acabou: bool) {
+        if pedido != self.inicio.pedido.0 { return; }
+        // Algo mudou aqui depois do pedido: o que está na memória é mais novo.
+        if self.prefs.vez == self.inicio.pedido.1 { self.prefs.listas = listas; } else { self.inicio.pediu = false; }
         // A última marcada vem primeiro.
         favoritas.reverse();
         self.inicio.recentes = recentes;
         self.inicio.favoritas = favoritas;
-        self.inicio.leu = true;
+        self.inicio.leu = acabou;
     }
     pub fn inicial(&mut self, q: &mut Quadro) {
         if !self.inicio.pediu { self.reler_inicial(); }
@@ -38,8 +56,11 @@ impl Visor {
         q.d.texto(ret(margem + 28.0, 9.0, 300.0, 40.0), t!("Images"), &Estilo::novo(14.0).forte(), t.texto);
         // Uma foto que não abriu ao gerar a miniatura também não tem lugar aqui.
         let (nr, nf) = (self.inicio.recentes.len(), self.inicio.favoritas.len());
-        if nr + nf == 0 { if self.inicio.leu { self.boas_vindas(q); } return; }
-        let aba = if nr == 0 { 1 } else if nf == 0 { 0 } else { self.inicio.aba };
+        let (sem_vistas, sem_favoritas) = (self.prefs.listas.recentes.is_empty(), self.prefs.listas.favoritas.is_empty());
+        let nada = nr + nf == 0;
+        if nada && (self.inicio.leu || sem_vistas && sem_favoritas) { return self.boas_vindas(q); }
+        // Enquanto confere, a página já está lá, com as portas de entrada.
+        let aba = if nada { sem_vistas as usize } else if nr == 0 { 1 } else if nf == 0 { 0 } else { self.inicio.aba };
         let mut d = q.area.recuar_xy(margem, 0.0);
         d.topo(74.0);
         let mut linha = d.topo(40.0);
@@ -58,7 +79,8 @@ impl Visor {
                 q.por_rolagem(id("início"), 0.0);
             }
         }
-        else { q.d.texto(linha.esq(260.0), if nr > 0 { t!("Last viewed") } else { t!("Favorites") }, &Estilo::novo(24.0).negrito(), t.texto); }
+        else { q.d.texto(linha.esq(260.0), if aba == 0 { t!("Last viewed") } else { t!("Favorites") }, &Estilo::novo(24.0).negrito(), t.texto); }
+        if nada { return; }
         d.topo(22.0);
         let fotos = if aba == 0 { self.inicio.recentes.clone() } else { self.inicio.favoritas.clone() };
         self.grade(q, d, &fotos, aba);
@@ -151,7 +173,35 @@ impl Visor {
     /// Tira da tela inicial uma foto que sumiu ou mudou de lugar.
     pub fn esquecer_do_inicio(&mut self) {
         self.inicio.pediu = false;
-        let p = &self.prefs;
+        let p = &self.prefs.listas;
         self.inicio.recentes.retain(|f| p.recentes.iter().any(|r| mesmo(r, &f.caminho)));
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    /// Com o outro computador desligado, as fotos daqui não esperam por ele.
+    #[test]
+    fn os_discos_daqui_vem_antes_dos_de_rede() {
+        let p = |v: &[&str]| v.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let l = Listas { recentes: p(&["a", "rede1", "b", "sumiu"]), favoritas: p(&["b", "rede2"]) };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (solta, preso) = std::sync::mpsc::channel::<()>();
+        let t = std::thread::spawn(move || {
+            let ver = |p: &Path| { if p.starts_with("rede1") { preso.recv().unwrap(); } (!p.starts_with("sumiu")).then(|| Foto::talvez(p)) };
+            conferir(&l, |p| p.to_string_lossy().starts_with("rede"), ver, |r, f, acabou| {
+                let n = |v: Vec<Arc<Foto>>| v.iter().map(|f| f.nome.clone()).collect::<Vec<_>>().join(" ");
+                tx.send((n(r), n(f), acabou)).unwrap();
+            });
+        });
+        assert_eq!(rx.recv().unwrap(), ("a b".into(), "b".into(), false));
+        solta.send(()).unwrap();
+        assert_eq!(rx.recv().unwrap(), ("a rede1 b".into(), "b rede2".into(), true));
+        t.join().unwrap();
+        // Sem nada de longe, uma resposta só.
+        let mut vezes = 0;
+        conferir(&Listas { recentes: p(&["a"]), favoritas: vec![] }, |_| false, |p| Some(Foto::talvez(p)), |r, f, acabou| { vezes += 1; assert!(r.len() == 1 && f.is_empty() && acabou); });
+        assert_eq!(vezes, 1);
     }
 }

@@ -229,6 +229,7 @@ unsafe fn filho(a: &[String]) {
         "copia" => copia(&[txt(&a[1]), (html, b"<b>isca</b>\0".to_vec())]),
         "copia-img" => copia(&[(8, dib())]),
         "copia-privada" => copia(&[txt(ISCA), (RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")), vec![0; 4])]),
+        "copia-anonima" => copia(&[txt(ISCA), (RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")), vec![0; 4])]),
         "janela" => sim(e_isca(le(janela(), 13))),
         "null" => sim(e_isca(le(None, 13))),
         "html" => sim(le(janela(), html).is_some_and(|v| v.starts_with(b"<b>isca</b>"))),
@@ -243,7 +244,9 @@ unsafe fn filho(a: &[String]) {
         }
         "sem-formato" => {
             let j = FindWindowExW(Some(HWND_MESSAGE), None, w!("WinshellPorteiro"), None).unwrap();
-            let _ = PostMessageW(Some(j), porteiro::COLAR, WPARAM(n(1)), LPARAM(0));
+            // Com a hora, porque um pedido velho não cola.
+            let agora = windows::Win32::System::SystemInformation::GetTickCount64() as usize;
+            let _ = PostMessageW(Some(j), porteiro::COLAR, WPARAM(n(1) | agora << 1), LPARAM(0));
             ms(100);
             println!("ok")
         }
@@ -430,6 +433,11 @@ unsafe fn condutor(trocas: bool, servico: bool) {
         l.x("intruso não lê cópia privada", format!("{i} janela"), "NAO");
         ms(27_500);
         l.x("cópia privada some em 30 s", format!("{p} janela"), "NAO");
+        l.roda(&format!("{i} copia-anonima"));
+        ms(32_000);
+        l.x("cópia de janela anônima continua lá", format!("{p} janela"), "LEU");
+        ms(3500);
+        l.x("  e o intruso não lê", format!("{i} janela"), "NAO");
     }
     let _ = TerminateProcess(s.p, 0);
     WaitForSingleObject(s.p, 5000);
@@ -438,7 +446,7 @@ unsafe fn condutor(trocas: bool, servico: bool) {
     let t = c.entradas.iter().map(|e| c.ler(e.id).unwrap().texto().unwrap_or(format!("img {}x{}", e.meta.largura, e.meta.altura)));
     let t: Vec<String> = t.collect();
     l.confere(
-        "histórico tem texto e imagem, sem a cópia privada",
+        "histórico tem texto e imagem, sem a privada nem a anônima",
         &format!("{t:?}"),
         &format!("{:?}", &[ISCA, "outro", "img 300x200"][..if trocas { 3 } else { 1 }]),
     );

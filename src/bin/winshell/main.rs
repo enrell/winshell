@@ -13,6 +13,8 @@ mod estado;
 #[cfg(debug_assertions)]
 mod mesa;
 mod motor;
+#[cfg(all(test, debug_assertions))]
+mod provas;
 mod telas;
 
 fn main() {
@@ -24,11 +26,17 @@ fn main() {
         testar(&args);
         return;
     }
-    // Processo separado, que só espera o outro acabar para devolver a barra do Windows.
+    // Depois de uma queda: o `winshell-guarda` já esperou, e aqui se trazem as janelas de volta. Sem ele na pasta, quem espera é este.
     if let Some(i) = args.iter().position(|a| a == "--guarda") {
         if let Some(p) = args.get(i + 1).and_then(|p| p.parse().ok()) {
             let _ = winshell::tela::iniciar();
-            motor::nativa::guardar(p);
+            if motor::nativa::esperar(p) {
+                motor::mover::resgatar();
+                // Com 0, quem chamou foi o guarda, e ele mesmo devolve a barra.
+                if p != 0 {
+                    motor::nativa::devolver_esperando();
+                }
+            }
         }
         return;
     }

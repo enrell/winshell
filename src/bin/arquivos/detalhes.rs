@@ -23,20 +23,23 @@ impl Leitor {
             trabalhar("detalhes", move || {
                 let (mut v, mut feitos) = (vec![], vec![]);
                 let mut desde = Instant::now();
-                while let Some(p) = f.tirar() {
-                    if v.is_empty() {
-                        desde = Instant::now();
-                    }
+                loop {
+                    let cheio = !v.is_empty() && desde.elapsed() > Duration::from_millis(80);
+                    let p = match if cheio { None } else { f.tirar_ja() } {
+                        Some(p) => p,
+                        // Só espera de mãos vazias: outro leitor pode ter levado o último da fila, e o que está pronto aqui não chegaria.
+                        None => {
+                            if !v.is_empty() && !c.mandar(Novidade::Extras(std::mem::take(&mut v))) {
+                                return;
+                            }
+                            feitos.drain(..).for_each(|p| f.acabou(&p));
+                            let Some(p) = f.tirar() else { return };
+                            desde = Instant::now();
+                            p
+                        }
+                    };
                     v.push((p.caminho.clone(), p.modif, ler(&p.caminho, p.tipo)));
                     feitos.push(p);
-                    if f.vazia() || desde.elapsed() > Duration::from_millis(80) {
-                        if !c.mandar(Novidade::Extras(std::mem::take(&mut v))) {
-                            return;
-                        }
-                        for p in feitos.drain(..) {
-                            f.acabou(&p);
-                        }
-                    }
                 }
             });
         }
@@ -133,6 +136,23 @@ fn de_zona(t: &str) -> Option<String> {
 #[cfg(test)]
 mod testes {
     use super::*;
+    /// Um leitor esperava o próximo pedido com detalhes prontos na mão. Se outro levava o último da fila, eles só chegavam quando a pessoa
+    /// mexesse em mais alguma coisa.
+    #[test]
+    fn nenhum_detalhe_fica_na_mao_de_quem_leu() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let l = Leitor::novo(&Canal { tx, av: winshell::ui::Punho { h: Default::default() }.avisador() });
+        for volta in 0..1500 {
+            l.0.por((0..7).map(|k| Pedido { caminho: format!(r"Q:\nada\{k}.txt").into(), modif: volta, tipo: Tipo::Documento }).collect());
+            let mut falta = 7;
+            while falta > 0 {
+                match rx.recv_timeout(Duration::from_secs(20)) {
+                    Ok(Novidade::Extras(v)) => falta -= v.iter().filter(|x| x.1 == volta).count(),
+                    _ => panic!("volta {volta}: {falta} detalhes não chegaram"),
+                }
+            }
+        }
+    }
     #[test]
     fn de_onde_veio() {
         assert_eq!(

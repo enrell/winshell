@@ -6,7 +6,7 @@ use winshell::{
     pacote::{juntar, separar, Item},
 };
 
-const PROGRAMAS: [&str; 13] = ["winshell-captura", "winshell-player", "winshell", "winshell-copias", "winshell-voz", "winshell-arquivos", "winshell-ajustes", "winshell-imagens", "winshell-inicio", "winshell-notas", "winshell-tarefas", "winshell-janelas", "winshell-sensores"];
+const PROGRAMAS: [&str; 14] = ["winshell-captura", "winshell-player", "winshell", "winshell-guarda", "winshell-copias", "winshell-voz", "winshell-arquivos", "winshell-ajustes", "winshell-imagens", "winshell-inicio", "winshell-notas", "winshell-tarefas", "winshell-janelas", "winshell-sensores"];
 /// O módulo do driver PawnIO, assinado pelo autor dele. Só entra se for exatamente o arquivo conferido.
 const MODULO: &str = "30a5a302283de1e080dfee99e686eca91d7e53e911095cb91a320fb961f1ce12";
 

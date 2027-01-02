@@ -9,7 +9,13 @@ pub fn extensao(p: &str) -> String { p.rsplit(['\\', '/']).next().unwrap_or("").
 pub fn nome_do_arquivo(p: &str) -> &str { p.rsplit(['\\', '/']).next().unwrap_or(p) }
 pub fn intermediario(p: &str) -> bool { let n = nome_do_arquivo(p).to_ascii_lowercase(); INTERMEDIARIOS.contains(&n.strip_suffix(".exe").unwrap_or(&n)) }
 /// Abrir um caminho de rede pode mandar a sua credencial a outro computador; por isso nunca é aberto.
-pub fn de_rede(p: &str) -> bool { let p = p.replace('/', "\\"); p.starts_with(r"\\") && !p.starts_with(r"\\?\") && !p.starts_with(r"\\.\") || p.to_ascii_lowercase().starts_with(r"\\?\unc\") }
+/// Depois das duas barras, só um disco com letra ou um volume são deste PC com certeza: `\\?\C:\`, `\\.\C:\` e `\\?\Volume{…}`. O resto pode
+/// dar a volta até a rede, como `\\.\UNC\` e `\\?\GLOBALROOT\Device\Mup\`, e conta como ela. `\??\` é a mesma porta, escrita do jeito do sistema.
+pub fn de_rede(p: &str) -> bool {
+    let p = p.replace('/', "\\"); let Some(r) = p.strip_prefix(r"\\").or_else(|| p.strip_prefix(r"\?").filter(|r| r.starts_with(r"?\"))) else { return false };
+    let disco = r.strip_prefix(r"?\").or_else(|| r.strip_prefix(r".\")).is_some_and(|d| matches!(d.as_bytes(), [l, b':', b'\\', ..] if l.is_ascii_alphabetic()));
+    !disco && !r.get(..9).is_some_and(|v| v.eq_ignore_ascii_case(r"?\Volume{"))
+}
 
 /// Separa programa e argumentos como o Windows: aspas mandam; sem elas, tenta cada espaço até achar um arquivo.
 pub fn partir(cmd: &str, existe: &dyn Fn(&str) -> bool) -> (String, String) {
@@ -82,5 +88,10 @@ mod testes {
         assert!(arquivos_nos_argumentos("https://a.b/c.exe x:").is_empty());
     }
     #[test] fn rede() { assert!(de_rede(r"\\s\p\a.exe") && de_rede("//s/p") && de_rede(r"\\?\UNC\s\p")); assert!(!de_rede(r"C:\a") && !de_rede(r"\\?\C:\a")); }
+    /// Cada forma abaixo abre uma pasta de outro computador, ou pode abrir.
+    #[test] fn rede_disfarcada() {
+        for p in [r"\\.\UNC\s\p\a.exe", "//./UNC/s/p/a.exe", r"\\?\unc\s\p", r"\\?\GLOBALROOT\Device\Mup\s\p\a.exe", r"\\.\GLOBALROOT\Device\Mup\s\p", r"\??\UNC\s\p\a.exe", r"\\?\", r"\\.\", r"\\", r"\\.\pipe\x", r"\\?\C:", r"\\s@SSL\DavWWWRoot\a.exe"] { assert!(de_rede(p), "{p}"); }
+        for p in [r"\\.\C:\a.exe", "//?/d:/a.exe", r"\??\C:\a.exe", r"\\?\Volume{0b1c}\a.exe", r"\SystemRoot\a.sys", r"\a\b.exe", r"C:\\a\b.exe", "a.exe", "", "é"] { assert!(!de_rede(p), "{p}"); }
+    }
     #[test] fn intermediarios() { assert!(intermediario(r"C:\W\PowerShell.EXE") && intermediario("cmd")); assert!(!intermediario(r"C:\cmd\app.exe")); }
 }

@@ -19,6 +19,24 @@ pub enum Acao {
     AbrirCom, MostrarNaPasta, PapelDeParede, Imprimir, Loja(Codec), TentarDeNovo,
 }
 
+impl Acao {
+    /// Com a tecla segura, só se repete o que anda: pela lista, pelas páginas, pelo zoom e pelo histórico.
+    fn se_repete(&self) -> bool {
+        use Acao::*;
+        matches!(self, Proxima | Anterior | Primeira | Ultima | Pagina(_) | Quadro(_) | Mais | Menos | Desfazer | Refazer)
+    }
+    /// Mexe no arquivo ou o leva para outro programa: precisa ser o que a pessoa está vendo.
+    fn do_arquivo(&self) -> bool { use Acao::*; matches!(self, Excluir | Renomear | CopiarArquivo | MostrarNaPasta | AbrirCom | Imprimir | Favoritar) }
+    /// Espera a gravação desta foto terminar. `por_cima`: o próprio arquivo está virando a versão editada, e mexer agora seria mexer na de antes.
+    fn espera_gravar(&self, por_cima: bool) -> bool {
+        use Acao::*;
+        matches!(self, SalvarCopia | SalvarPorCima | Renomear | Excluir)
+            || por_cima && matches!(self, GirarDireita | GirarEsquerda | Espelhar | EspelharVertical | Editar(_) | Desfazer | Refazer | Descartar)
+    }
+    /// Se vale agora. `chegou`: a foto pedida já é a que está na tela.
+    fn vale(&self, repetida: bool, chegou: bool) -> bool { (!repetida || self.se_repete()) && (chegou || !self.do_arquivo()) }
+}
+
 /// Acima disto, copiar a imagem ocuparia memória demais da área de transferência.
 const MAXIMO_COPIAR: u64 = 120_000_000;
 
@@ -31,7 +49,7 @@ pub const VERTICAL: Giro = Giro { quartos: 2, espelho: true };
 impl Visor {
     /// De onde sair os pixels em resolução cheia: do arquivo, da imagem colada ou do quadro do GIF que está na tela.
     pub fn origem(&self) -> Option<Origem> {
-        if let Some((_, p)) = &self.colada { return Some(Origem::Memoria(p.px.clone())); }
+        if let Some(c) = &self.colada { return Some(Origem::Memoria(c.cheia.clone())); }
         if let Some(p) = self.tocador.as_ref().and_then(|t| t.px.clone()) { return Some(Origem::Memoria(p)); }
         let f = self.foto()?;
         Some(Origem::Arquivo(f.caminho.clone(), self.pagina_pedida()))
@@ -45,10 +63,19 @@ impl Visor {
         let p = self.pronta().filter(|p| p.quadros == 1)?;
         Formato::de_extensao(&crate::ler::extensao(&f.caminho)).filter(|x| x.nome() == p.formato)
     }
+    /// O que dizer a quem quer trocar um original que não dá para trocar.
+    fn so_copia(&mut self) -> Option<&'static str> {
+        let sabemos = self.foto().is_some_and(|f| Formato::de_extensao(&crate::ler::extensao(&f.caminho)).is_some());
+        let motivo = self.pronta().and_then(|p| p.so_copia).filter(|_| sabemos);
+        motivo.or(self.formato_original().is_none().then(|| t!("This format only allows saving a copy")))
+    }
 
     pub fn fazer(&mut self, q: &mut Quadro, a: Acao) {
         let c = self.correio();
         let foto = self.foto();
+        // Enquanto a próxima não aparece, o olho ainda está na anterior.
+        if foto.is_some() && !a.vale(false, self.chegou()) { return self.dizer(t!("Wait for the photo to open")); }
+        if self.gravando_esta().is_some_and(|g| a.espera_gravar(g.por_cima)) { return self.dizer(t!("Saving…")); }
         match a {
             Acao::Abrir | Acao::AbrirPasta => {
                 let (pasta, comeca) = (a == Acao::AbrirPasta, foto.and_then(|f| f.caminho.parent().map(PathBuf::from)));
@@ -63,7 +90,10 @@ impl Visor {
             } else {
                 self.abrir(vec![p])
             },
-            Acao::Colar => q.depois("colar", move |p| c.mandar(Recado::Colou(troca::colar(p.h)))),
+            Acao::Colar => q.depois("colar", move |p| {
+                let veio = troca::colar(p.h);
+                std::thread::spawn(move || c.mandar(Recado::Colou(veio.abrir(troca::pasta_de_imagens()))));
+            }),
             Acao::Inicio => self.voltar_ao_inicio(),
             Acao::Favoritas => self.abrir_favoritas(),
             Acao::LimparRecentes => { self.prefs.limpar_recentes(); self.esquecer_do_inicio(); },
@@ -113,8 +143,8 @@ impl Visor {
             Acao::SalvarPorCima => {
                 if !self.da_para_editar() { return; }
                 if self.edicao().nenhuma() { return self.dizer(t!("Nothing changed in this photo")); }
-                if self.formato_original().is_none() { self.dizer(t!("This format only allows saving a copy")); return self.abrir_salvar(); }
-                self.janela = Janela::PorCima;
+                if let Some(m) = self.so_copia() { self.dizer(m); return self.abrir_salvar(); }
+                if let Some(k) = self.chave() { self.janela = Janela::PorCima(k); }
             }
             Acao::CopiarImagem => {
                 let Some(o) = self.origem().filter(|_| self.da_para_editar()) else { return };
@@ -129,7 +159,7 @@ impl Visor {
                     if troca::copiar_arquivo(p.h, &f.caminho) { t!("File copied") } else { t!("Another program is using the clipboard") }.into()
                 )));
             },
-            Acao::Renomear => if let Some(f) = foto { self.janela = Janela::renomear(&f.nome); self.focar = Some(id("nome novo")); },
+            Acao::Renomear => if let Some(f) = foto { self.janela = Janela::renomear(f); self.focar = Some(id("nome novo")); },
             Acao::Excluir => if let Some(f) = foto {
                 self.apagando.insert(f.caminho.clone());
                 self.direcao_livre();
@@ -153,7 +183,7 @@ impl Visor {
             Acao::MostrarNaPasta => if let Some(f) = foto {
                 q.depois("mostrar na pasta", move |_| if let Err(e) = acoes::mostrar_na_pasta(&f.caminho) { c.mandar(Recado::Disse(e)); });
             },
-            Acao::PapelDeParede => if foto.is_some() && self.da_para_editar() { self.janela = Janela::Papel; },
+            Acao::PapelDeParede => if let Some(f) = foto.filter(|_| self.da_para_editar()) { self.janela = Janela::Papel(f); },
             Acao::Imprimir => if let Some(f) = foto {
                 q.depois("imprimir", move |p| {
                     let h = p.h.0 as isize;
@@ -172,25 +202,23 @@ impl Visor {
     }
 
     fn abrir_salvar(&mut self) {
+        let Some(chave) = self.chave() else { return };
         let e = self.edicao();
         let alfa = self.pronta().is_some_and(|p| p.alfa);
         let (nome, pasta) = match self.foto() {
-            Some(f) => (
-                format!(
-                    "{} ({})", f.caminho.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-                    if e.nenhuma() { t!("copy") } else { t!("edited") }
-                ),
-                f.caminho.parent().map(PathBuf::from)
-            ),
-            None => (t!("Pasted image").into(), None)
+            Some(f) => {
+                let mut base = f.caminho.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                // Com o que vem depois, a extensão e um número, ainda tem de caber nas 255 letras de um nome.
+                while base.encode_utf16().count() > 225 { base.pop(); }
+                (format!("{base} ({})", if e.nenhuma() { t!("copy") } else { t!("edited") }), f.caminho.parent().map(PathBuf::from))
+            }
+            None => (t!("Pasted image").into(), self.colada.as_ref().and_then(|c| c.pasta.clone()))
         };
-        let pasta = pasta.or_else(
-            || std::env::var_os("USERPROFILE").map(|u| PathBuf::from(u).join("Pictures")).filter(|p| p.is_dir())
-        ).unwrap_or_else(|| PathBuf::from(r"C:\"));
+        let pasta = pasta.or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from)).unwrap_or_else(|| PathBuf::from(r"C:\"));
         // O formato do original, para a cópia não perder nada à toa; se ele não puder ser gravado, o último usado.
         let formato = self.formato_original().unwrap_or(if alfa { Formato::Png } else { self.prefs.formato });
         self.janela = Janela::Salvar(Salvar::novo(
-            nome, pasta, formato, self.prefs.qualidade, alfa, e.medida(self.medida()),
+            chave, nome, pasta, formato, self.prefs.qualidade, alfa, e.medida(self.medida()),
             self.tocador.is_some() || self.pronta().is_some_and(|p| p.quadros > 1)
         ));
         self.focar = Some(id("nome da cópia"));
@@ -272,12 +300,14 @@ impl Visor {
         const S: Mods = Mods::SHIFT;
         const CS: Mods = Mods { ctrl: true, shift: true, alt: false };
         let l = Tecla::de;
+        let repetida = matches!(q.evento(), Some(quadro::Evento::Tecla { repete: true, .. }));
+        let fazer = |v: &mut Visor, q: &mut Quadro, a: Acao| if a.vale(repetida, true) { v.fazer(q, a); };
         if !self.aberta() {
             for (t, m, a) in [
                 (l('O'), C, Acao::Abrir), (l('O'), CS, Acao::AbrirPasta), (l('V'), C, Acao::Colar), (Tecla::f(1), N, Acao::Atalhos),
                 (Tecla::f(11), N, Acao::TelaCheia)
             ] {
-                if q.tecla(t, m) { return self.fazer(q, a); }
+                if q.tecla(t, m) { return fazer(self, q, a); }
             }
             if q.letra() == Some('?') { self.fazer(q, Acao::Atalhos); }
             return;
@@ -295,7 +325,7 @@ impl Visor {
             (l('R'), N, Acao::GirarDireita), (l('R'), S, Acao::GirarEsquerda), (l('H'), N, Acao::Espelhar), (l('V'), N, Acao::EspelharVertical),
             (l('C'), N, Acao::Editar(Modo::Cortar)), (l('L'), N, Acao::Editar(Modo::Cor)), (l('T'), N, Acao::Editar(Modo::Tamanho)),
         ];
-        for (t, m, a) in geral { if q.tecla(t, m) { return self.fazer(q, a); } }
+        for (t, m, a) in geral { if q.tecla(t, m) { return fazer(self, q, a); } }
         if editando { return; }
         let toca = self.tocador.is_some();
         let ver = [
@@ -315,7 +345,7 @@ impl Visor {
         for (t, x, y) in [(Tecla::DIR, -1.0, 0.0), (Tecla::ESQ, 1.0, 0.0), (Tecla::BAIXO, 0.0, -1.0), (Tecla::CIMA, 0.0, 1.0)] {
             if q.tecla(t, C) { self.vista.lancar(x * 1400.0, y * 1400.0); q.animar(); return; }
         }
-        for (t, m, a) in ver { if q.tecla(t, m) { return self.fazer(q, a); } }
+        for (t, m, a) in ver { if q.tecla(t, m) { return fazer(self, q, a); } }
         if q.tecla(Tecla::MENU, N) { let m = q.area.meio(); self.menu = Some(self.menu_da_foto(m)); return; }
         if q.letra() == Some('?') { self.fazer(q, Acao::Atalhos); }
     }
@@ -339,18 +369,27 @@ fn inteira(o: &Origem, e: &Edicao, m: (u32, u32)) -> Option<Pixels> {
         Origem::Arquivo(p, pagina) => abrir(p, *pagina).ok()?.para_tela(None, &nunca).ok()?.px
     };
     let px = aplicar_dono(px, e, m, true);
-    match e.tamanho { Some(t) if t != (px.l, px.a) => redimensionar(px, t, true).ok(), _ => Some(px) }
+    let t = e.medida(m);
+    if t != (px.l, px.a) { redimensionar(px, t, true).ok() } else { Some(px) }
 }
 
 #[cfg(test)]
 mod testes {
     use super::*;
-    use crate::ler::testes::{cor, quadrantes};
+    use crate::{edicao::Tamanho, ler::testes::{cor, quadrantes}};
+    #[test]
+    fn apagar_uma_por_toque_e_so_a_que_esta_na_tela() {
+        assert!(Acao::Excluir.vale(false, true) && !Acao::Excluir.vale(true, true) && !Acao::Excluir.vale(false, false));
+        // Andar e ampliar continuam com a tecla segura, e sem esperar a foto aparecer.
+        for a in [Acao::Proxima, Acao::Anterior, Acao::Mais, Acao::Menos, Acao::Pagina(1), Acao::Desfazer] { assert!(a.vale(true, false), "{a:?}"); }
+        for a in [Acao::Renomear, Acao::CopiarArquivo, Acao::Imprimir, Acao::AbrirCom, Acao::MostrarNaPasta, Acao::Favoritar] { assert!(a.vale(false, true) && !a.vale(false, false) && !a.vale(true, true), "{a:?}"); }
+        for a in [Acao::Abrir, Acao::Colar, Acao::Info, Acao::GirarDireita, Acao::SalvarCopia] { assert!(a.vale(false, false) && !a.vale(true, true), "{a:?}"); }
+    }
     #[test]
     fn espelho_vertical() { let p = VERTICAL.aplicar(&quadrantes(4, 4)); assert_eq!((cor(&p, 0, 0), cor(&p, 3, 3)), ([255, 0, 0, 255], [0, 255, 0, 255])); }
     #[test]
     fn copia_leva_a_edicao() {
-        let e = Edicao { giro: DIREITA, tamanho: Some((10, 20)), ..Default::default() };
+        let e = Edicao { giro: DIREITA, tamanho: Some(Tamanho { de: (20, 40), para: (10, 20) }), ..Default::default() };
         let p = inteira(&Origem::Memoria(Arc::new(quadrantes(40, 20))), &e, (40, 20)).unwrap();
         assert_eq!((p.l, p.a, cor(&p, 1, 1), cor(&p, 8, 1)), (10, 20, [255, 0, 0, 255], [0, 0, 255, 255]));
         assert!(inteira(&Origem::Arquivo("nada.jpg".into(), None), &e, (1, 1)).is_none());

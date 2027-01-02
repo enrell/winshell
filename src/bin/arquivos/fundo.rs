@@ -29,6 +29,8 @@ pub enum Novidade {
     /// Lista inteira de novo, para comparar com a atual.
     Tudo(u32, Result<Vec<Item>, Falha>),
     Mudou(u32, Vec<(String, Option<Item>)>),
+    /// Destes já não há nada no disco: o resultado de uma busca pode ainda mostrá-los.
+    Sumiram(Vec<PathBuf>),
     /// Muita coisa mudou de uma vez: listar de novo.
     Refazer(u32),
     Extras(Vec<(PathBuf, i64, Extra)>),
@@ -37,6 +39,8 @@ pub enum Novidade {
     Destino {
         nova_aba: bool,
         destino: Destino,
+        /// A aba que pediu e a carga dela na hora.
+        de: (u32, u32),
     },
     Lateral {
         discos: Vec<Disco>,
@@ -50,11 +54,15 @@ pub enum Novidade {
     Conflito(u32, operacoes::Conflitos),
     Uso(String, super::discos::Uso),
     Programas(PathBuf, Vec<super::nativo::Programa>),
+    /// Dos atalhos abertos, as pastas a que alguns levam, e os arquivos.
+    Apontam { pastas: Vec<PathBuf>, resto: Vec<operacoes::Alvo>, na_frente: bool },
     Aviso(String),
     /// O que foi escolhido no menu do Windows.
     Escolha(super::nativo::Escolha),
     /// Caiu algo aqui vindo de outro programa.
     Solto(super::arraste::Solto),
+    /// Pastas soltas entre as fixadas, nesta posição.
+    Fixar(Vec<PathBuf>, usize),
     Arrastou(super::arraste::Fora),
 }
 
@@ -137,6 +145,13 @@ impl<T: PartialEq + Clone> Fila<T> {
         self.abrir().fechada = true;
         self.chegou.notify_all();
     }
+    /// O próximo, se já houver um.
+    pub fn tirar_ja(&self) -> Option<T> {
+        let mut d = self.abrir();
+        let x = d.fila.pop().filter(|_| !d.fechada)?;
+        d.curso.push(x.clone());
+        Some(x)
+    }
     /// Espera o próximo. `None` quando fechou. Chame `acabou` depois de entregar o resultado.
     pub fn tirar(&self) -> Option<T> {
         let mut d = self.abrir();
@@ -154,6 +169,7 @@ impl<T: PartialEq + Clone> Fila<T> {
     pub fn acabou(&self, x: &T) {
         self.abrir().curso.retain(|c| c != x);
     }
+    #[cfg(test)]
     pub fn vazia(&self) -> bool {
         self.abrir().fila.is_empty()
     }
@@ -225,5 +241,42 @@ mod testes {
         assert_eq!(e(ERROR_ACCESS_DENIED), Falha::SemPermissao);
         assert_eq!(e(ERROR_NOT_READY), Falha::Desligado);
         assert_eq!(texto_do_erro(&windows::core::Error::from_hresult(ERROR_SHARING_VIOLATION.to_hresult())), "Outro programa está usando o arquivo");
+    }
+
+    /// Com vários trabalhando na mesma fila, ninguém faz o que já está nas mãos de outro, e o último pedido é todo atendido.
+    #[test]
+    fn fila_com_varios() {
+        use std::{collections::HashSet, sync::mpsc};
+        let f = Fila::nova();
+        let (tx, rx) = mpsc::channel();
+        let maos = Arc::new(Mutex::new(HashSet::new()));
+        let linhas: Vec<_> = (0..4)
+            .map(|_| {
+                let (f, tx, maos) = (f.clone(), tx.clone(), maos.clone());
+                std::thread::spawn(move || {
+                    while let Some(x) = f.tirar() {
+                        assert!(maos.lock().unwrap().insert(x), "{x} com dois ao mesmo tempo");
+                        std::thread::yield_now();
+                        maos.lock().unwrap().remove(&x);
+                        f.acabou(&x);
+                        tx.send(x).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for k in 0..200u32 {
+            f.por((0..k % 7 + 2).collect());
+        }
+        // O último pedido: cada um destes sai uma vez, depois de tudo o que já estava em curso.
+        f.por((1000..1020).collect());
+        let mut vistos = vec![];
+        while vistos.len() < 20 {
+            vistos.extend(Some(rx.recv_timeout(std::time::Duration::from_secs(30)).expect("a fila parou")).filter(|x| *x >= 1000));
+        }
+        vistos.sort();
+        assert!(vistos == (1000..1020).collect::<Vec<u32>>() && f.vazia());
+        f.fechar();
+        linhas.into_iter().for_each(|l| l.join().unwrap());
+        assert_eq!((f.tirar(), f.tirar_ja()), (None, None));
     }
 }

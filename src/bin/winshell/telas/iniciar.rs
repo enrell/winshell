@@ -79,14 +79,16 @@ pub fn desenhar(q: &mut Quadro, e: &mut Estado, r: Ret) {
     if let Some(x) = e.iniciar.confirmar {
         confirmar(q, e, x);
     }
-    // Copiou uma conta: mostra que deu certo e sai.
-    if let Some(c) = e.iniciar.copiou {
-        let falta = 0.7 - (e.agora - c);
-        if falta <= 0.0 {
-            e.iniciar.copiou = None;
-            sair(e);
-        } else {
+    // Copiou uma conta: mostra que deu certo e sai. Se não deu, conta e fica.
+    if let Some((deu, quando)) = e.iniciar.copiou {
+        let falta = if deu { 0.7 } else { 3.0 } - (e.agora - quando);
+        if falta > 0.0 {
             q.acordar_em(falta + 0.01);
+        } else {
+            e.iniciar.copiou = None;
+            if deu {
+                sair(e);
+            }
         }
     }
 }
@@ -235,8 +237,10 @@ fn lista(q: &mut Quadro, e: &mut Estado, r: Ret, modal: bool) {
     let item = e.iniciar.itens[esc].clone();
     let atuais = busca::acoes(e, &item);
     let shift = Mods { shift: true, ..Mods::NADA };
+    // A tecla que continua apertada não faz de novo: ela fecharia as janelas uma atrás da outra.
+    let repete = matches!(q.evento(), Some(Evento::Tecla { repete: true, .. }));
     for (tecla, m, a) in [(Tecla::ENTER, Mods::NADA, "Enter"), (Tecla::ENTER, Mods::CTRL, "Ctrl+Enter"), (Tecla::DELETE, shift, "Shift+Delete")] {
-        if atuais.iter().any(|x| x.1 == a) && q.tecla_crua(tecla, m) {
+        if atuais.iter().any(|x| x.1 == a) && q.tecla_crua(tecla, m) && !repete {
             feito = atuais.iter().find(|x| x.1 == a).map(|x| x.2.clone());
         }
     }
@@ -289,7 +293,8 @@ fn rodape(q: &mut Quadro, e: &mut Estado, r: Ret) {
         }
     }
     let dica = match e.iniciar.itens.get(e.iniciar.escolhido) {
-        _ if e.iniciar.copiou.is_some() => t!("Copied").into(),
+        _ if matches!(e.iniciar.copiou, Some((true, _))) => t!("Copied").into(),
+        _ if e.iniciar.copiou.is_some() => t!("Couldn't copy").into(),
         Some(i) => {
             // Só o que não é programa precisa dizer o que é.
             let tipo = Some(i.tipo()).filter(|_| !matches!(i, busca::Item::App(_) | busca::Item::Energia(_)));
@@ -336,5 +341,29 @@ mod testes {
         assert_eq!((a(13, Tecla::CIMA), a(3, Tecla::CIMA)), (7, 3));
         assert_eq!((a(0, Tecla::PGDN), a(13, Tecla::PGUP)), (13, 1));
         assert_eq!(andar(0, 1, 6, Tecla::BAIXO), 0);
+    }
+    #[test]
+    fn o_lancador_cresce_ate_o_limite() {
+        let mut e = Estado::novo(false, true);
+        crate::amostra::por(&mut e);
+        e.abrir_lancador(Modo::Janelas);
+        let um = e.iniciar.itens[0].clone();
+        let mut antes = 0.0;
+        for (modo, por_linha) in [(Modo::Tudo, 6), (Modo::Janelas, 3), (Modo::Energia, 5)] {
+            e.iniciar.modo = modo;
+            for n in 0..200 {
+                e.iniciar.itens = vec![um.clone(); n];
+                let (l, a) = tamanho(&e);
+                assert!(l == LARGURA && a <= MAIOR, "{n}: {a}");
+                let linhas = n.div_ceil(por_linha).clamp(1, LINHAS) as f32;
+                assert_eq!(a, CAMPO + linhas * LINHA + 16.0 + PE);
+                assert!(n == 0 || a >= antes, "encolheu com mais um item");
+                antes = a;
+            }
+        }
+        // A pergunta e o menu de um item precisam da altura toda, mesmo com um resultado só.
+        e.iniciar.itens.truncate(1);
+        e.iniciar.confirmar = Some(crate::motor::sistema::Energia::Desligar);
+        assert_eq!(tamanho(&e).1, CAMPO + LINHAS as f32 * LINHA + 16.0 + PE);
     }
 }
